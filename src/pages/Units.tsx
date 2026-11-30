@@ -18,7 +18,7 @@ import { useYard } from '../store/useYard'
 import type { Unit } from '../types'
 import { useTracking, useTrackingRows, useVisibleColumns } from '../store/useTracking'
 import { CAR_COVER_KEY, carCoverColor } from '../lib/carCover'
-import { CAR_STATUS_VALUES, GROUP_LABEL, SELECT_DATA_KEYS, LOCATION_KEY, MAX_FILTERS, DEFAULT_FILTER_COLS, agingPmDays, cleanStorage, storageDays, isDateColumn, fmtSerialToDate, type ColGroup, type Column } from '../lib/trackingColumns'
+import { CAR_STATUS_VALUES, GROUP_LABEL, SELECT_DATA_KEYS, LOCATION_KEY, DASH_PHOTO_CELL, DASH_SOURCE_CELL, MAX_FILTERS, DEFAULT_FILTER_COLS, agingPmDays, cleanStorage, storageDays, isDateColumn, fmtSerialToDate, type ColGroup, type Column } from '../lib/trackingColumns'
 import { yardLocFull, byYardLocation } from '../lib/groupingImport'
 import { CAR_STATUS_META, deriveCarStatus, IN_YARD_STATUSES, PARKED_STATUSES, isWaitingRepair, finalColor, vinOfStatusColor, taxStatusColor, gateOutScanMs } from '../lib/carStatus'
 import { rowsToCsv, type TrackRow, type RowEvent } from '../lib/excelTracking'
@@ -2066,7 +2066,10 @@ function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }) {
     const meas: [string, { value: string; at?: number; by?: string }[]][] = [
       ['% SOC', own('% SOC')], ['Mileage (Km)', own('Mileage')],
       ['Voltage of 12V', own('Voltage of 12V')], ['Tire Pressure (FL/FR/RL/RR)', own('Tire Pressure')],
+      ['ที่มาของค่า (AI / แก้มือ)', own(DASH_SOURCE_CELL)],
     ]
+    // dashboard photos this station took — one per save, newest first
+    const dashShots = [...own(DASH_PHOTO_CELL)].reverse()
     return (
       <div className="space-y-4">
         <section className="panel-solid p-4">
@@ -2117,6 +2120,20 @@ function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }) {
               </div>
             ))}
           </div>
+          {dashShots.length > 0 && (
+            <div className="mt-4">
+              <div className="text-[12px] font-semibold mb-1.5" style={{ color: 'var(--muted)' }}>รูปหน้าปัด · แตะเพื่อดูเต็มจอ</div>
+              <div className="flex flex-wrap gap-2">
+                {dashShots.map((p, i) => (
+                  <button key={i} onClick={() => setLightbox({ photos: dashShots.map(x => x.value), index: i })}
+                    className="text-left" title={p.at ? fmtAt(p.at) : ''}>
+                    <img src={p.value} alt="หน้าปัด" className="rounded-lg object-cover" style={{ width: 120, height: 90, border: '1px solid var(--line)' }} />
+                    <div className="text-[10.5px] mt-0.5" style={{ color: 'var(--faint)' }}>{p.at ? fmtAt(p.at) : 'ล่าสุด'}{p.by ? ` · ${p.by}` : ''}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
 
         <section className="panel-solid p-4">

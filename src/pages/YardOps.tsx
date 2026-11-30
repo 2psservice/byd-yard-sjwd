@@ -39,11 +39,13 @@ import { compressImage } from '../lib/photo'
 import StationSheet from '../components/StationSheet'
 import StockAccessoryCheck from '../components/StockAccessoryCheck'
 import { MasterCombo } from '../components/MasterCombo'
-import { MeasurementField, TirePressureField, TIRE_WHEELS, joinTirePressure } from '../components/MeasurementField'
+import { MeasurementField, TirePressureField, TIRE_WHEELS, TIRE_LABEL, joinTirePressure } from '../components/MeasurementField'
+import { DashCapture } from '../components/DashCapture'
+import { dashSource, fieldTag } from '../lib/dashRead'
 import { FINAL_CHECK_TABS, realDefects, accessoryEntries } from '../lib/finalCheckList'
 import { yardLocCode, yardLocFull, blockCode, byYardLocation, LAST_LOCATION_KEY, parseYardLocCode } from '../lib/groupingImport'
 import { parseLane } from '../lib/laneImport'
-import { LOCATION_KEY, VIN_PHOTO_CELL } from '../lib/trackingColumns'
+import { LOCATION_KEY, VIN_PHOTO_CELL, DASH_PHOTO_CELL, DASH_SOURCE_CELL } from '../lib/trackingColumns'
 import { blockTag, blockKeyOfTag, resolveBlockByName } from '../lib/format'
 import { fetchUnitsByVins, fetchUnitsInLane, fetchTrackingRowsByVin, isConfigured, logScanSession } from '../lib/db'
 import { refreshUnitFocus } from '../lib/unitFocus'
@@ -3711,6 +3713,10 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
   const [mileage, setMileage] = useState('')
   const [voltage, setVoltage] = useState('')
   const [tire, setTire] = useState<Record<string, string>>({}) // per-wheel FL/FR/RL/RR
+  // dashboard photo: the shot, and what the AI filled (to tag edits "แก้มือ")
+  const [dashPhoto, setDashPhoto] = useState('')
+  const [aiVals, setAiVals] = useState<Record<string, string>>({})
+  const formVals: Record<string, string> = { ...tire, '% SOC': soc, Mileage: mileage }
   const [showNgForm, setShowNgForm] = useState(false)
 
   // tag the defect with the actual queue when the car is in one, else the station menu
@@ -3724,7 +3730,7 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
   // force this car to save NG forever
   const openDmgs = stationDmgs.filter(d => !d.statusRepair || d.statusRepair === 'Waiting Repair')
 
-  const clearAll = () => { setSoc(''); setMileage(''); setVoltage(''); setTire({}); setShowNgForm(false) }
+  const clearAll = () => { setSoc(''); setMileage(''); setVoltage(''); setTire({}); setDashPhoto(''); setAiVals({}); setShowNgForm(false) }
 
   const savedRef = useRef(false) // double-tap guard — a 2nd save burns another PM/RE-PDI date slot
   const save = () => {
@@ -3746,6 +3752,13 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
       const wheels = TIRE_WHEELS.filter(w => (tire[w.key] ?? '').trim())
       for (const w of wheels) updateCell(row.vin, w.key, tire[w.key].trim())
       if (wheels.length) updateCell(row.vin, 'Tire Pressure', joinTirePressure(tire))
+      // the dashboard photo goes in the history next to these readings; a
+      // data-URL (upload failed) is too big for a history line
+      if (dashPhoto) {
+        updateCell(row.vin, DASH_SOURCE_CELL, dashSource(aiVals, formVals) || 'รูปหน้าปัด')
+        if (dashPhoto.startsWith('data:')) useTracking.getState().setCellNoHistory(row.vin, DASH_PHOTO_CELL, dashPhoto)
+        else updateCell(row.vin, DASH_PHOTO_CELL, dashPhoto)
+      }
     }
     const result: 'OK' | 'NG' = openDmgs.length > 0 ? 'NG' : 'OK'
     if (activeProc) {
@@ -3779,13 +3792,21 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
           PDI / FINAL CHECK sheet */}
       <div className="p-4 space-y-3 border-b hairline">
         <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>ค่าที่วัดได้ <span style={{ color: 'var(--faint)' }}>· ล่าสุดทางขวา — แตะเพื่อดูค่าที่บันทึกไว้ทั้งหมด</span></div>
-        <MeasurementField label="% SOC" cellKey="% SOC" row={row}
+        <DashCapture photo={dashPhoto} accent={accent} onResult={r => {
+          setDashPhoto(r.photo)
+          setAiVals(r.fields)
+          if (r.fields['% SOC']) setSoc(r.fields['% SOC'])
+          if (r.fields['Mileage']) setMileage(r.fields['Mileage'])
+          setTire(s => ({ ...s, ...Object.fromEntries(TIRE_WHEELS.filter(w => r.fields[w.key]).map(w => [w.key, r.fields[w.key]])) }))
+        }} />
+        <MeasurementField label="% SOC" cellKey="% SOC" row={row} tag={fieldTag(aiVals, '% SOC', soc)}
           value={soc} onChange={setSoc} />
-        <MeasurementField label="Mileage (กม.)" cellKey="Mileage" row={row}
+        <MeasurementField label="Mileage (กม.)" cellKey="Mileage" row={row} tag={fieldTag(aiVals, 'Mileage', mileage)}
           value={mileage} onChange={setMileage} />
         <MeasurementField label="Voltage of 12V" cellKey="Voltage of 12V" row={row}
           value={voltage} onChange={setVoltage} />
-        <TirePressureField label="Tire Pressure (310–340 Kpal)" row={row} values={tire}
+        <TirePressureField label={TIRE_LABEL} row={row} values={tire}
+          tags={Object.fromEntries(TIRE_WHEELS.map(w => [w.key, fieldTag(aiVals, w.key, tire[w.key] ?? '')]))}
           onChange={(k, v) => setTire(s => ({ ...s, [k]: v }))} />
       </div>
 

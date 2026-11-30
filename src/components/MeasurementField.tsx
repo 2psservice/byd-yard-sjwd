@@ -31,7 +31,21 @@ export function readingsOf(row: TrackRow | null, cellKey: string, label?: string
   return out
 }
 
-export function MeasurementField({ label, value, onChange, row, cellKey, columnLabel }: {
+/** Small badge beside an input the dashboard photo filled: "AI" (kept) or
+ *  "แก้มือ" (staff typed over the AI value). */
+export function SourceTag({ tag }: { tag?: 'AI' | 'แก้มือ' }) {
+  if (!tag) return null
+  const ai = tag === 'AI'
+  return (
+    <span className="badge text-[9.5px] font-bold shrink-0 px-1.5"
+      style={{ background: ai ? 'rgba(37,99,235,0.12)' : 'rgba(234,88,12,0.14)', color: ai ? '#2563eb' : '#ea580c' }}>
+      {tag}
+    </span>
+  )
+}
+
+export function MeasurementField({ label, value, onChange, row, cellKey, columnLabel, tag }: {
+  tag?: 'AI' | 'แก้มือ'
   label: string
   value: string
   onChange: (v: string) => void
@@ -51,6 +65,7 @@ export function MeasurementField({ label, value, onChange, row, cellKey, columnL
         <input value={value} onChange={e => onChange(e.target.value)} inputMode="decimal" placeholder="กรอกค่า…"
           className="flex-1 min-w-0 rounded-lg px-2.5 py-2 text-[13px] outline-none"
           style={{ background: 'var(--chip)', border: '1px solid var(--line)' }} />
+        <SourceTag tag={tag} />
         {/* latest reading — tap to unfold the ones before it */}
         <button onClick={() => past.length && setOpen(v => !v)} disabled={!past.length}
           className="text-[11.5px] tabular text-right shrink-0 flex items-center justify-end gap-1"
@@ -91,14 +106,22 @@ export const TIRE_WHEELS = [
 export const joinTirePressure = (byWheel: Record<string, string>) =>
   TIRE_WHEELS.map(w => (byWheel[w.key] ?? '').trim() || '—').join(' / ')
 
-const TIRE_MIN = 310
-const TIRE_MAX = 340
+/**
+ * Unit and in-spec range for tyre pressure. The BYD cluster shows psi, and the
+ * dashboard-photo reader records what the cluster shows. Outside the range the
+ * input turns red (it still saves). Older readings typed as kPa ("320") stay in
+ * the history as they were.
+ * TODO(confirm with yard): the psi range below is a placeholder.
+ */
+export const TIRE_SPEC = { unit: 'psi' as 'psi' | 'kPa', min: 30, max: 45 }
+export const TIRE_LABEL = `Tire Pressure (${TIRE_SPEC.min}–${TIRE_SPEC.max} ${TIRE_SPEC.unit})`
 
 /**
  * Tire pressure — one reading per wheel. A single number could not say which
  * wheel was soft, which is the whole point of the check.
  */
-export function TirePressureField({ label, values, onChange, row }: {
+export function TirePressureField({ label, values, onChange, row, tags }: {
+  tags?: Record<string, 'AI' | 'แก้มือ' | undefined>
   label: string
   values: Record<string, string>
   onChange: (key: string, v: string) => void
@@ -119,7 +142,7 @@ export function TirePressureField({ label, values, onChange, row }: {
           {TIRE_WHEELS.map(w => {
             const v = (values[w.key] ?? '').trim()
             const n = Number(v)
-            const off = v !== '' && (!Number.isFinite(n) || n < TIRE_MIN || n > TIRE_MAX)
+            const off = v !== '' && (!Number.isFinite(n) || n < TIRE_SPEC.min || n > TIRE_SPEC.max)
             const last = (row?.cells[w.key] ?? '').trim()
             return (
               <div key={w.key} className="flex items-center gap-1.5">
@@ -133,6 +156,7 @@ export function TirePressureField({ label, values, onChange, row }: {
                     border: `1px solid ${off ? '#dc2626' : 'var(--line)'}`,
                     color: off ? '#dc2626' : undefined,
                   }} />
+                <SourceTag tag={tags?.[w.key]} />
               </div>
             )
           })}
