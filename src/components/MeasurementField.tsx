@@ -109,14 +109,13 @@ export const joinTirePressure = (byWheel: Record<string, string>) =>
   `${TIRE_WHEELS.map(w => (byWheel[w.key] ?? '').trim() || '—').join(' / ')} ${TIRE_SPEC.unit}`
 
 /**
- * Unit and in-spec range for tyre pressure. The BYD cluster shows psi, and the
- * dashboard-photo reader records what the cluster shows. Outside the range the
- * input turns red (it still saves). Older readings typed as kPa ("320") stay in
+ * Unit for tyre pressure: psi, what the BYD cluster shows and what the
+ * dashboard-photo reader records. No pass/fail range — the yard asked for no
+ * warning colour, just the reading. Older readings typed as kPa ("320") stay in
  * the history as they were.
- * TODO(confirm with yard): the psi range below is a placeholder.
  */
-export const TIRE_SPEC = { unit: 'psi' as 'psi' | 'kPa', min: 30, max: 45 }
-export const TIRE_LABEL = `Tire Pressure (${TIRE_SPEC.min}–${TIRE_SPEC.max} ${TIRE_SPEC.unit})`
+export const TIRE_SPEC = { unit: 'psi' as 'psi' | 'kPa' }
+export const TIRE_LABEL = `Tire Pressure (${TIRE_SPEC.unit})`
 
 /**
  * Tire pressure — one reading per wheel. A single number could not say which
@@ -144,7 +143,7 @@ export function TirePressureField({ label, values, onChange, row, tags }: {
           {TIRE_WHEELS.map(w => {
             const v = (values[w.key] ?? '').trim()
             const n = Number(v)
-            const off = v !== '' && (!Number.isFinite(n) || n < TIRE_SPEC.min || n > TIRE_SPEC.max)
+            const off = v !== '' && !Number.isFinite(n) // only a non-number is flagged
             const last = (row?.cells[w.key] ?? '').trim()
             return (
               <div key={w.key} className="flex items-center gap-1.5">

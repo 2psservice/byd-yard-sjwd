@@ -65,5 +65,8 @@ describe('ช่องลมยาง', () => {
     expect(host.textContent).toContain('psi')
     expect(host.textContent).toContain('AI')
     expect(host.textContent).toContain('แก้มือ')
+    // no pass/fail range (yard's call) — any number is plain, only text is red
+    const inputs = [...host.querySelectorAll('input')] as HTMLInputElement[]
+    expect(inputs.every(i => !i.style.border.includes('rgb(220, 38, 38)'))).toBe(true)
   })
 })
