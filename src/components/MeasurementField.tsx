@@ -102,9 +102,11 @@ export const TIRE_WHEELS = [
   { key: 'Tire Pressure RR', th: 'หลังขวา', en: 'RR' },
 ] as const
 
-/** Combined value written to the plain "Tire Pressure" cell: "320 / 318 / 315 / 316". */
+/** Combined value written to the plain "Tire Pressure" cell: "37 / 36 / 37 / 36 psi".
+ *  The unit is written in, so psi readings can be told apart from the older
+ *  kPa ones ("320 / 318 / 315 / 316") in the same history. */
 export const joinTirePressure = (byWheel: Record<string, string>) =>
-  TIRE_WHEELS.map(w => (byWheel[w.key] ?? '').trim() || '—').join(' / ')
+  `${TIRE_WHEELS.map(w => (byWheel[w.key] ?? '').trim() || '—').join(' / ')} ${TIRE_SPEC.unit}`
 
 /**
  * Unit and in-spec range for tyre pressure. The BYD cluster shows psi, and the

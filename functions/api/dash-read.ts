@@ -9,8 +9,9 @@
 // press Save, and any value they change is marked "แก้มือ".
 //
 // One-time setup: Cloudflare Pages → byd-yard-sjwd → Settings → Variables →
-// add secret ANTHROPIC_API_KEY (from platform.claude.com). Until it exists this
-// API answers 501 and the app falls back to typing as before.
+// add secret ANTHROPIC_API_KEY (from platform.claude.com, with a spend limit).
+// SUPABASE_URL / SUPABASE_ANON_KEY must be set too (login check). Until the key
+// exists this API answers 501 and staff type the values as before.
 
 import Anthropic from '@anthropic-ai/sdk'
 import { sessionOk } from './photos/[[path]]' // shared 5-min token cache
@@ -64,18 +65,19 @@ note: one short sentence in Thai only when something is missing or unclear, othe
 
 export const onRequestPost = async ({ request, env }: Ctx): Promise<Response> => {
   if (!env.ANTHROPIC_API_KEY) return new Response('AI not configured', { status: 501 })
-  if (env.SUPABASE_URL && env.SUPABASE_ANON_KEY) {
-    const token = request.headers.get('x-sjwd-token') || ''
-    let ok = false
-    try { ok = !!token && await sessionOk(env, token) } catch { return new Response('session check failed', { status: 503 }) }
-    if (!ok) return new Response('login required', { status: 401 })
-  }
+  // Every call spends API credit, so the login check is required here (unlike
+  // the photo upload, which skips it when the Supabase vars are missing).
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) return new Response('session check not configured', { status: 503 })
+  const token = request.headers.get('x-sjwd-token') || ''
+  let ok = false
+  try { ok = !!token && await sessionOk(env, token) } catch { return new Response('session check failed', { status: 503 }) }
+  if (!ok) return new Response('login required', { status: 401 })
   const ct = (request.headers.get('content-type') || '').split(';')[0].trim()
   if (!TYPES.has(ct)) return new Response('unsupported type', { status: 415 })
   const buf = await request.arrayBuffer()
   if (!buf.byteLength || buf.byteLength > MAX_BYTES) return new Response('bad size', { status: 413 })
 
-  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: 40_000 })
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0, timeout: 40_000 })
   let res: Anthropic.Beta.BetaMessage
   try {
     res = await client.beta.messages.create({

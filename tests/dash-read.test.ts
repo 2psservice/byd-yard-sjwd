@@ -20,8 +20,12 @@ vi.mock('@anthropic-ai/sdk', () => {
 const { onRequestPost } = await import('../functions/api/dash-read')
 const { readingToFields, dashSource, fieldTag, toTireUnit } = await import('../src/lib/dashRead')
 
-const env = (extra: Record<string, string> = {}) => ({ ANTHROPIC_API_KEY: 'sk-test', ...extra })
-const req = (body: BodyInit = new Uint8Array([1, 2, 3]), type = 'image/jpeg', token?: string) =>
+const SB = { SUPABASE_URL: 'https://x.supabase.co', SUPABASE_ANON_KEY: 'anon' }
+const env = (extra: Record<string, string> = {}) => ({ ANTHROPIC_API_KEY: 'sk-test', ...SB, ...extra })
+// the session RPC says yes to token "good"
+const sessionRpc = () => vi.spyOn(globalThis, 'fetch').mockImplementation(async (_u, init) =>
+  new Response(JSON.stringify(JSON.parse(String((init as RequestInit).body)).p_token === 'good')))
+const req = (body: BodyInit = new Uint8Array([1, 2, 3]), type = 'image/jpeg', token = 'good') =>
   new Request('https://app/api/dash-read', { method: 'POST', body, headers: { 'content-type': type, ...(token ? { 'x-sjwd-token': token } : {}) } })
 const aiSays = (json: object, stop = 'end_turn') =>
   create.mockResolvedValue({ stop_reason: stop, content: [{ type: 'text', text: JSON.stringify(json) }] })
@@ -30,17 +34,21 @@ const aiSays = (json: object, stop = 'end_turn') =>
 const PHOTO_ANSWER = { soc: 46, odo: 33131, unit: 'psi', FL: 37, FR: 36, RL: 37, RR: 36, readable: true, note: '' }
 
 describe('POST /api/dash-read', () => {
-  beforeEach(() => create.mockReset())
+  beforeEach(() => { create.mockReset(); sessionRpc() })
   afterEach(() => vi.restoreAllMocks())
+
+  it('ตั้ง API key แต่ไม่ได้ตั้งตัวตรวจเซสชัน → 503 (ไม่ยอมเปิดให้ใครก็ได้ใช้เครดิต)', async () => {
+    const res = await onRequestPost({ request: req(), env: { ANTHROPIC_API_KEY: 'sk-test' } })
+    expect(res.status).toBe(503); expect(create).not.toHaveBeenCalled()
+  })
 
   it('ยังไม่ตั้ง API key → 501 (แอปกลับไปกรอกเอง)', async () => {
     const res = await onRequestPost({ request: req(), env: {} })
     expect(res.status).toBe(501); expect(create).not.toHaveBeenCalled()
   })
 
-  it('ตั้งตัวตรวจเซสชันแล้ว แต่ไม่มีโทเค็น → 401', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('true'))
-    const res = await onRequestPost({ request: req(), env: env({ SUPABASE_URL: 'https://x.supabase.co', SUPABASE_ANON_KEY: 'anon' }) })
+  it('โทเค็นใช้ไม่ได้ → 401', async () => {
+    const res = await onRequestPost({ request: req(undefined, 'image/jpeg', 'bad'), env: env() })
     expect(res.status).toBe(401); expect(create).not.toHaveBeenCalled()
   })
 

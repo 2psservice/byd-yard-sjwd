@@ -48,7 +48,7 @@ export function DashCapture({ photo, onResult, accent }: {
           : err
             ? <span style={{ color: '#dc2626' }}>{err}</span>
             : photo
-              ? <span style={{ color: 'var(--muted)' }}>{note || 'AI กรอกค่าให้แล้ว — เทียบกับรูปก่อนกด Save'}</span>
+              ? <span style={{ color: note ? '#b45309' : 'var(--muted)' }}>{note || 'AI กรอกค่าให้แล้ว — เทียบกับรูปก่อนกด Save'}</span>
               : <span style={{ color: 'var(--muted)' }}>ถ่ายรูปหน้าปัดให้เห็น SOC · ODO · ลมยาง 4 ล้อ แล้ว AI จะกรอกให้</span>}
       </div>
       <button onClick={() => fileRef.current?.click()} disabled={busy}

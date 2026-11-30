@@ -78,7 +78,13 @@ export function fieldTag(ai: Record<string, string>, key: string, value: string)
 export async function readDashboard(file: File): Promise<DashResult> {
   // larger than the 900 px damage photos — the small psi digits must stay legible
   const dataUrl = await compressToDataUrl(file, 1280)
-  const [photo, reading] = await Promise.all([storePhoto(dataUrl), askAi(dataUrl)])
+  // keep the photo even when the AI can't help — it is the evidence either way
+  const [stored, asked] = await Promise.allSettled([storePhoto(dataUrl), askAi(dataUrl)])
+  const photo = stored.status === 'fulfilled' ? stored.value : dataUrl
+  if (asked.status === 'rejected') {
+    return { photo, fields: {}, note: asked.reason instanceof Error ? asked.reason.message : 'AI อ่านหน้าปัดไม่สำเร็จ — กรอกเอง' }
+  }
+  const reading = asked.value
   if (!reading.readable) return { photo, fields: {}, note: reading.note || 'อ่านหน้าปัดไม่ได้ — ถ่ายใหม่ให้เห็นหน้าปัดชัด ๆ หรือกรอกเอง' }
   const fields = readingToFields(reading)
   const missing = ['% SOC', 'Mileage', ...TIRE_WHEELS.map(w => w.key)].filter(k => !(k in fields))
@@ -100,7 +106,7 @@ async function askAi(dataUrl: string): Promise<DashReading> {
   } catch {
     throw new Error('ส่งรูปให้ AI ไม่ได้ (เน็ตหลุดหรือช้าเกินไป) — ลองใหม่ หรือกรอกเอง')
   } finally { clearTimeout(timer) }
-  if (res.status === 501) throw new Error('ยังไม่ได้เปิดใช้ AI อ่านหน้าปัด — กรอกเอง')
+  if (res.status === 501 || res.status === 404) throw new Error('ยังไม่ได้เปิดใช้ AI อ่านหน้าปัด — เก็บรูปไว้แล้ว กรอกค่าเอง')
   if (res.status === 401) throw new Error('ต้องล็อกอินใหม่ก่อนใช้ AI อ่านหน้าปัด')
   if (!res.ok) throw new Error('AI อ่านหน้าปัดไม่สำเร็จ — ลองถ่ายใหม่ หรือกรอกเอง')
   return (await res.json()) as DashReading
