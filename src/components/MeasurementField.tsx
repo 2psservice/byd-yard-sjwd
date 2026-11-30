@@ -31,21 +31,7 @@ export function readingsOf(row: TrackRow | null, cellKey: string, label?: string
   return out
 }
 
-/** Small badge beside an input the dashboard photo filled: "AI" (kept) or
- *  "แก้มือ" (staff typed over the AI value). */
-export function SourceTag({ tag }: { tag?: 'AI' | 'แก้มือ' }) {
-  if (!tag) return null
-  const ai = tag === 'AI'
-  return (
-    <span className="badge text-[9.5px] font-bold shrink-0 px-1.5"
-      style={{ background: ai ? 'rgba(37,99,235,0.12)' : 'rgba(234,88,12,0.14)', color: ai ? '#2563eb' : '#ea580c' }}>
-      {tag}
-    </span>
-  )
-}
-
-export function MeasurementField({ label, value, onChange, row, cellKey, columnLabel, tag }: {
-  tag?: 'AI' | 'แก้มือ'
+export function MeasurementField({ label, value, onChange, row, cellKey, columnLabel }: {
   label: string
   value: string
   onChange: (v: string) => void
@@ -65,7 +51,6 @@ export function MeasurementField({ label, value, onChange, row, cellKey, columnL
         <input value={value} onChange={e => onChange(e.target.value)} inputMode="decimal" placeholder="กรอกค่า…"
           className="flex-1 min-w-0 rounded-lg px-2.5 py-2 text-[13px] outline-none"
           style={{ background: 'var(--chip)', border: '1px solid var(--line)' }} />
-        <SourceTag tag={tag} />
         {/* latest reading — tap to unfold the ones before it */}
         <button onClick={() => past.length && setOpen(v => !v)} disabled={!past.length}
           className="text-[11.5px] tabular text-right shrink-0 flex items-center justify-end gap-1"
@@ -102,27 +87,22 @@ export const TIRE_WHEELS = [
   { key: 'Tire Pressure RR', th: 'หลังขวา', en: 'RR' },
 ] as const
 
-/** Combined value written to the plain "Tire Pressure" cell: "37 / 36 / 37 / 36 psi".
- *  The unit is written in, so psi readings can be told apart from the older
- *  kPa ones ("320 / 318 / 315 / 316") in the same history. */
-export const joinTirePressure = (byWheel: Record<string, string>) =>
-  `${TIRE_WHEELS.map(w => (byWheel[w.key] ?? '').trim() || '—').join(' / ')} ${TIRE_SPEC.unit}`
+/** Tyre pressure is recorded in psi — the unit the BYD dashboard shows (the
+ *  yard's choice). No pass/fail range: any number is kept as typed. */
+export const TIRE_UNIT = 'psi'
+export const TIRE_LABEL = `Tire Pressure (${TIRE_UNIT})`
 
-/**
- * Unit for tyre pressure: psi, what the BYD cluster shows and what the
- * dashboard-photo reader records. No pass/fail range — the yard asked for no
- * warning colour, just the reading. Older readings typed as kPa ("320") stay in
- * the history as they were.
- */
-export const TIRE_SPEC = { unit: 'psi' as 'psi' | 'kPa' }
-export const TIRE_LABEL = `Tire Pressure (${TIRE_SPEC.unit})`
+/** Combined value written to the plain "Tire Pressure" cell: "37 / 36 / 37 / 36 psi".
+ *  The unit is written in, so these can be told apart from the older kPa
+ *  readings ("320 / 318 / 315 / 316") in the same history. */
+export const joinTirePressure = (byWheel: Record<string, string>) =>
+  `${TIRE_WHEELS.map(w => (byWheel[w.key] ?? '').trim() || '—').join(' / ')} ${TIRE_UNIT}`
 
 /**
  * Tire pressure — one reading per wheel. A single number could not say which
  * wheel was soft, which is the whole point of the check.
  */
-export function TirePressureField({ label, values, onChange, row, tags }: {
-  tags?: Record<string, 'AI' | 'แก้มือ' | undefined>
+export function TirePressureField({ label, values, onChange, row }: {
   label: string
   values: Record<string, string>
   onChange: (key: string, v: string) => void
@@ -148,20 +128,15 @@ export function TirePressureField({ label, values, onChange, row, tags }: {
             return (
               <div key={w.key} className="flex items-center gap-1.5">
                 <span className="text-[10.5px] font-bold shrink-0 text-right" style={{ color: 'var(--faint)', width: 20 }}>{w.en}</span>
-                {/* the AI / แก้มือ tag sits on the input's corner — beside it,
-                    it squeezed four wheels on a phone until digits were cut off */}
-                <div className="relative flex-1 min-w-0">
-                  <input value={values[w.key] ?? ''} onChange={e => onChange(w.key, e.target.value)}
-                    inputMode="decimal" placeholder={last || w.th}
-                    title={w.th}
-                    className="w-full min-w-0 rounded-lg px-2 py-2 text-[13px] tabular outline-none"
-                    style={{
-                      background: 'var(--chip)',
-                      border: `1px solid ${off ? '#dc2626' : 'var(--line)'}`,
-                      color: off ? '#dc2626' : undefined,
-                    }} />
-                  {tags?.[w.key] && <span className="absolute -top-2 right-1 pointer-events-none"><SourceTag tag={tags[w.key]} /></span>}
-                </div>
+                <input value={values[w.key] ?? ''} onChange={e => onChange(w.key, e.target.value)}
+                  inputMode="decimal" placeholder={last || w.th}
+                  title={w.th}
+                  className="w-full min-w-0 rounded-lg px-2 py-2 text-[13px] tabular outline-none"
+                  style={{
+                    background: 'var(--chip)',
+                    border: `1px solid ${off ? '#dc2626' : 'var(--line)'}`,
+                    color: off ? '#dc2626' : undefined,
+                  }} />
               </div>
             )
           })}

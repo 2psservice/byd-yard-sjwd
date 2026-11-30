@@ -31,7 +31,7 @@ const MAX_BYTES = 2 * 1024 * 1024 // photos arrive pre-compressed at ~100-300 KB
 const OK_TTL_MS = 5 * 60_000
 const okTokens = new Map<string, number>()
 
-export async function sessionOk(env: Pick<Env, 'SUPABASE_URL' | 'SUPABASE_ANON_KEY'>, token: string): Promise<boolean> {
+async function sessionOk(env: Env, token: string): Promise<boolean> {
   const at = okTokens.get(token)
   if (at && Date.now() - at < OK_TTL_MS) return true
   const res = await fetch(`${env.SUPABASE_URL!.replace(/\/$/, '')}/rest/v1/rpc/sjwd_session_ok`, {

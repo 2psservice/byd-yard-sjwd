@@ -60,11 +60,9 @@ export const LOCATION_KEY = '__location'
  *  Not a real table column — it lives only in the cells blob. */
 export const VIN_PHOTO_CELL = 'Vin Photo'
 
-/** Hidden cells written by a PM / PDI / FINAL save that used the dashboard
- *  photo: the photo itself (its history = one photo per measuring), and which
- *  readings the AI filled vs. which staff typed over ("AI · แก้มือ: FL"). */
+/** Hidden cell holding the dashboard photo every PM / PDI / FINAL save must
+ *  carry — its history keeps one photo per save, next to that save's readings. */
 export const DASH_PHOTO_CELL = 'Dash Photo'
-export const DASH_SOURCE_CELL = 'Dash Source'
 
 /** The 15 PM date columns, in order (PM1 … PM15). */
 export const PM_KEYS = Array.from({ length: 15 }, (_, i) => `PM${i + 1}`)

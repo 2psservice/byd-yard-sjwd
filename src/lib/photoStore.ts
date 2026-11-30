@@ -14,8 +14,6 @@ const TIMEOUT_MS = 15_000
 // โทเค็นเซสชันของผู้ที่ล็อกอิน — useYard ตั้งตัวอ่านให้ (ไฟล์นี้ไม่ import store เพื่อไม่ให้วนกัน)
 let sessionToken: () => string | null = () => null
 export function setPhotoSessionToken(get: () => string | null): void { sessionToken = get }
-/** Same login token, for the other same-origin APIs (AI dashboard reader). */
-export const photoSessionToken = (): string | null => sessionToken()
 
 export async function storePhoto(dataUrl: string): Promise<string> {
   // already a URL (re-edit of an uploaded photo) → nothing to do

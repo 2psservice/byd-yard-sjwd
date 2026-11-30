@@ -19,11 +19,10 @@ import { useMasterDefect } from '../store/useMasterDefect'
 import { checkItemId, type CheckItemState, type CheckTab } from '../lib/checkSheet'
 import { MeasurementField, TirePressureField, TIRE_WHEELS, TIRE_LABEL, joinTirePressure } from './MeasurementField'
 import { DashCapture } from './DashCapture'
-import { dashSource, fieldTag } from '../lib/dashRead'
 import { MasterCombo } from './MasterCombo'
 import { CheckItemRow } from './CheckItemRow'
 import { REPAIR_STATUSES } from '../lib/damageLabel'
-import { VIN_PHOTO_CELL, DASH_PHOTO_CELL, DASH_SOURCE_CELL } from '../lib/trackingColumns'
+import { VIN_PHOTO_CELL, DASH_PHOTO_CELL } from '../lib/trackingColumns'
 import type { Unit, DamageInput } from '../types'
 import type { TrackRow } from '../lib/excelTracking'
 import type { WorkQueue, QueueItem, QueueType } from '../store/useOps'
@@ -62,9 +61,9 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
   const masterDefects = useMasterDefect((s) => s.defects)
 
   const [meas, setMeas] = useState<Record<string, string>>({})
-  // dashboard photo: the shot, and what the AI filled (to tag edits "แก้มือ")
+  // dashboard photo — required on every save, the evidence behind the readings
   const [dashPhoto, setDashPhoto] = useState('')
-  const [aiVals, setAiVals] = useState<Record<string, string>>({})
+  const [dashMissing, setDashMissing] = useState(false)
   const [tab, setTab] = useState(0)
   const [state, setState] = useState<Record<string, CheckItemState>>({})
   const [ngList, setNgList] = useState<NgEntry[]>([])
@@ -145,6 +144,11 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
       toast('err', `กรุณาถ่ายรูปรายการ NG: ${noPhoto.slice(0, 3).join(', ')}${noPhoto.length > 3 ? ` และอีก ${noPhoto.length - 3} รายการ` : ''}`)
       return
     }
+    if (!dashPhoto) {
+      setDashMissing(true)
+      toast('err', 'กรุณาถ่ายรูปหน้าปัด 1 รูปก่อนบันทึก')
+      return
+    }
     if (needVinPhoto) {
       toast('err', 'กรุณาถ่ายรูปเลขวิน (Export Label) 1 รูป — บังคับเฉพาะครั้งแรกของคันนี้')
       return
@@ -181,11 +185,8 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
       if (wheels.length) patch['Tire Pressure'] = joinTirePressure(meas)
       // the dashboard photo goes in the history next to these readings; a
       // data-URL (upload failed) is too big for a history line
-      if (dashPhoto) {
-        patch[DASH_SOURCE_CELL] = dashSource(aiVals, meas) || 'รูปหน้าปัด'
-        if (dashPhoto.startsWith('data:')) useTracking.getState().setCellNoHistory(row.vin, DASH_PHOTO_CELL, dashPhoto)
-        else patch[DASH_PHOTO_CELL] = dashPhoto
-      }
+      if (dashPhoto.startsWith('data:')) useTracking.getState().setCellNoHistory(row.vin, DASH_PHOTO_CELL, dashPhoto)
+      else patch[DASH_PHOTO_CELL] = dashPhoto
       updateCells(row.vin, patch)
     }
 
@@ -284,18 +285,12 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
         <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
           ค่าที่วัดได้ <span style={{ color: 'var(--faint)' }}>· ล่าสุดทางขวา — แตะเพื่อดูค่าที่บันทึกไว้ทั้งหมด</span>
         </div>
-        <DashCapture photo={dashPhoto} accent={accent} onResult={r => {
-          setDashPhoto(r.photo)
-          setAiVals(r.fields)
-          setMeas(s => ({ ...s, ...r.fields }))
-        }} />
+        <DashCapture photo={dashPhoto} onPhoto={setDashPhoto} accent={accent} missing={dashMissing} />
         {MEASUREMENTS.map(m => (
           <MeasurementField key={m.key} label={m.label} cellKey={m.key} columnLabel={colLabel(m.key)} row={row}
-            tag={fieldTag(aiVals, m.key, meas[m.key] ?? '')}
             value={meas[m.key] ?? ''} onChange={v => setMeas(s => ({ ...s, [m.key]: v }))} />
         ))}
         <TirePressureField label={TIRE_LABEL} row={row} values={meas}
-          tags={Object.fromEntries(TIRE_WHEELS.map(w => [w.key, fieldTag(aiVals, w.key, meas[w.key] ?? '')]))}
           onChange={(k, v) => setMeas(s => ({ ...s, [k]: v }))} />
       </div>
 

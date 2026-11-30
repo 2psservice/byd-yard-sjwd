@@ -18,7 +18,7 @@ import { useYard } from '../store/useYard'
 import type { Unit } from '../types'
 import { useTracking, useTrackingRows, useVisibleColumns } from '../store/useTracking'
 import { CAR_COVER_KEY, carCoverColor } from '../lib/carCover'
-import { CAR_STATUS_VALUES, GROUP_LABEL, SELECT_DATA_KEYS, LOCATION_KEY, DASH_PHOTO_CELL, DASH_SOURCE_CELL, MAX_FILTERS, DEFAULT_FILTER_COLS, agingPmDays, cleanStorage, storageDays, isDateColumn, fmtSerialToDate, type ColGroup, type Column } from '../lib/trackingColumns'
+import { CAR_STATUS_VALUES, GROUP_LABEL, SELECT_DATA_KEYS, LOCATION_KEY, DASH_PHOTO_CELL, MAX_FILTERS, DEFAULT_FILTER_COLS, agingPmDays, cleanStorage, storageDays, isDateColumn, fmtSerialToDate, type ColGroup, type Column } from '../lib/trackingColumns'
 import { yardLocFull, byYardLocation } from '../lib/groupingImport'
 import { CAR_STATUS_META, deriveCarStatus, IN_YARD_STATUSES, PARKED_STATUSES, isWaitingRepair, finalColor, vinOfStatusColor, taxStatusColor, gateOutScanMs } from '../lib/carStatus'
 import { rowsToCsv, type TrackRow, type RowEvent } from '../lib/excelTracking'
@@ -2067,14 +2067,8 @@ function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }) {
       ['% SOC', own('% SOC')], ['Mileage (Km)', own('Mileage')],
       ['Voltage of 12V', own('Voltage of 12V')], ['Tire Pressure (FL/FR/RL/RR)', own('Tire Pressure')],
     ]
-    // dashboard photos this station took — one per save, newest first. Each
-    // carries the save's "AI / แก้มือ" note: an unchanged note ("AI" again)
-    // logs no history line, so take the latest note at or before the photo.
-    const sources = readingsHist(DASH_SOURCE_CELL)
-    const dashShots = [...own(DASH_PHOTO_CELL)].reverse().map(p => ({
-      ...p,
-      source: [...sources].reverse().find(x => p.at === undefined || x.at === undefined || x.at <= p.at + 5_000)?.value ?? '',
-    }))
+    // dashboard photos this station took — one per save, newest first
+    const dashShots = [...own(DASH_PHOTO_CELL)].reverse()
     return (
       <div className="space-y-4">
         <section className="panel-solid p-4">
@@ -2134,7 +2128,6 @@ function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }) {
                     className="text-left" title={p.at ? fmtAt(p.at) : ''}>
                     <img src={p.value} alt="หน้าปัด" className="rounded-lg object-cover" style={{ width: 120, height: 90, border: '1px solid var(--line)' }} />
                     <div className="text-[10.5px] mt-0.5" style={{ color: 'var(--faint)' }}>{p.at ? fmtAt(p.at) : 'ล่าสุด'}{p.by ? ` · ${p.by}` : ''}</div>
-                    {p.source && <div className="text-[10.5px] font-semibold" style={{ color: p.source.includes('แก้มือ') ? '#ea580c' : '#2563eb' }}>{p.source}</div>}
                   </button>
                 ))}
               </div>
