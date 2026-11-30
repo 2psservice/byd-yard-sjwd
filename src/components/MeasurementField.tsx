@@ -87,12 +87,16 @@ export const TIRE_WHEELS = [
   { key: 'Tire Pressure RR', th: 'หลังขวา', en: 'RR' },
 ] as const
 
-/** Combined value written to the plain "Tire Pressure" cell: "320 / 318 / 315 / 316". */
-export const joinTirePressure = (byWheel: Record<string, string>) =>
-  TIRE_WHEELS.map(w => (byWheel[w.key] ?? '').trim() || '—').join(' / ')
+/** Tyre pressure is recorded in psi — the unit the BYD dashboard shows (the
+ *  yard's choice). No pass/fail range: any number is kept as typed. */
+export const TIRE_UNIT = 'psi'
+export const TIRE_LABEL = `Tire Pressure (${TIRE_UNIT})`
 
-const TIRE_MIN = 310
-const TIRE_MAX = 340
+/** Combined value written to the plain "Tire Pressure" cell: "37 / 36 / 37 / 36 psi".
+ *  The unit is written in, so these can be told apart from the older kPa
+ *  readings ("320 / 318 / 315 / 316") in the same history. */
+export const joinTirePressure = (byWheel: Record<string, string>) =>
+  `${TIRE_WHEELS.map(w => (byWheel[w.key] ?? '').trim() || '—').join(' / ')} ${TIRE_UNIT}`
 
 /**
  * Tire pressure — one reading per wheel. A single number could not say which
@@ -119,7 +123,7 @@ export function TirePressureField({ label, values, onChange, row }: {
           {TIRE_WHEELS.map(w => {
             const v = (values[w.key] ?? '').trim()
             const n = Number(v)
-            const off = v !== '' && (!Number.isFinite(n) || n < TIRE_MIN || n > TIRE_MAX)
+            const off = v !== '' && !Number.isFinite(n) // only a non-number is flagged
             const last = (row?.cells[w.key] ?? '').trim()
             return (
               <div key={w.key} className="flex items-center gap-1.5">

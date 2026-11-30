@@ -39,11 +39,12 @@ import { compressImage } from '../lib/photo'
 import StationSheet from '../components/StationSheet'
 import StockAccessoryCheck from '../components/StockAccessoryCheck'
 import { MasterCombo } from '../components/MasterCombo'
-import { MeasurementField, TirePressureField, TIRE_WHEELS, joinTirePressure } from '../components/MeasurementField'
+import { MeasurementField, TirePressureField, TIRE_WHEELS, TIRE_LABEL, joinTirePressure } from '../components/MeasurementField'
+import { DashCapture } from '../components/DashCapture'
 import { FINAL_CHECK_TABS, realDefects, accessoryEntries } from '../lib/finalCheckList'
 import { yardLocCode, yardLocFull, blockCode, byYardLocation, LAST_LOCATION_KEY, parseYardLocCode } from '../lib/groupingImport'
 import { parseLane } from '../lib/laneImport'
-import { LOCATION_KEY, VIN_PHOTO_CELL } from '../lib/trackingColumns'
+import { LOCATION_KEY, VIN_PHOTO_CELL, DASH_PHOTO_CELL } from '../lib/trackingColumns'
 import { blockTag, blockKeyOfTag, resolveBlockByName } from '../lib/format'
 import { fetchUnitsByVins, fetchUnitsInLane, fetchTrackingRowsByVin, isConfigured, logScanSession } from '../lib/db'
 import { refreshUnitFocus } from '../lib/unitFocus'
@@ -3711,6 +3712,9 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
   const [mileage, setMileage] = useState('')
   const [voltage, setVoltage] = useState('')
   const [tire, setTire] = useState<Record<string, string>>({}) // per-wheel FL/FR/RL/RR
+  // dashboard photo — required on every save, the evidence behind the readings
+  const [dashPhoto, setDashPhoto] = useState('')
+  const [dashMissing, setDashMissing] = useState(false)
   const [showNgForm, setShowNgForm] = useState(false)
 
   // tag the defect with the actual queue when the car is in one, else the station menu
@@ -3724,7 +3728,7 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
   // force this car to save NG forever
   const openDmgs = stationDmgs.filter(d => !d.statusRepair || d.statusRepair === 'Waiting Repair')
 
-  const clearAll = () => { setSoc(''); setMileage(''); setVoltage(''); setTire({}); setShowNgForm(false) }
+  const clearAll = () => { setSoc(''); setMileage(''); setVoltage(''); setTire({}); setDashPhoto(''); setDashMissing(false); setShowNgForm(false) }
 
   const savedRef = useRef(false) // double-tap guard — a 2nd save burns another PM/RE-PDI date slot
   const save = () => {
@@ -3734,6 +3738,11 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
     // PdiView) บล็อกไว้ก่อน ให้รอสักครู่แล้วลองใหม่ ดีกว่าให้ข้อมูลหายแบบกู้คืนไม่ได้
     if (!row) {
       toast('err', 'ยังโหลดข้อมูลรถคันนี้ไม่ครบ — รอสักครู่แล้วลองบันทึกใหม่ (ไม่งั้นวันที่ตรวจ/ค่าที่วัดจะหาย)')
+      return
+    }
+    if (!dashPhoto) {
+      setDashMissing(true)
+      toast('err', 'กรุณาถ่ายรูปหน้าปัด 1 รูปก่อนบันทึก')
       return
     }
     savedRef.current = true
@@ -3746,6 +3755,10 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
       const wheels = TIRE_WHEELS.filter(w => (tire[w.key] ?? '').trim())
       for (const w of wheels) updateCell(row.vin, w.key, tire[w.key].trim())
       if (wheels.length) updateCell(row.vin, 'Tire Pressure', joinTirePressure(tire))
+      // the dashboard photo goes in the history next to these readings; a
+      // data-URL (upload failed) is too big for a history line
+      if (dashPhoto.startsWith('data:')) useTracking.getState().setCellNoHistory(row.vin, DASH_PHOTO_CELL, dashPhoto)
+      else updateCell(row.vin, DASH_PHOTO_CELL, dashPhoto)
     }
     const result: 'OK' | 'NG' = openDmgs.length > 0 ? 'NG' : 'OK'
     if (activeProc) {
@@ -3779,13 +3792,14 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
           PDI / FINAL CHECK sheet */}
       <div className="p-4 space-y-3 border-b hairline">
         <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>ค่าที่วัดได้ <span style={{ color: 'var(--faint)' }}>· ล่าสุดทางขวา — แตะเพื่อดูค่าที่บันทึกไว้ทั้งหมด</span></div>
+        <DashCapture photo={dashPhoto} onPhoto={setDashPhoto} accent={accent} missing={dashMissing} />
         <MeasurementField label="% SOC" cellKey="% SOC" row={row}
           value={soc} onChange={setSoc} />
         <MeasurementField label="Mileage (กม.)" cellKey="Mileage" row={row}
           value={mileage} onChange={setMileage} />
         <MeasurementField label="Voltage of 12V" cellKey="Voltage of 12V" row={row}
           value={voltage} onChange={setVoltage} />
-        <TirePressureField label="Tire Pressure (310–340 Kpal)" row={row} values={tire}
+        <TirePressureField label={TIRE_LABEL} row={row} values={tire}
           onChange={(k, v) => setTire(s => ({ ...s, [k]: v }))} />
       </div>
 

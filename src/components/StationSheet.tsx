@@ -17,11 +17,12 @@ import { CAR_STATUS_META } from '../lib/carStatus'
 import { resolvePart, resolveDefect } from '../lib/masterDefect'
 import { useMasterDefect } from '../store/useMasterDefect'
 import { checkItemId, type CheckItemState, type CheckTab } from '../lib/checkSheet'
-import { MeasurementField, TirePressureField, TIRE_WHEELS, joinTirePressure } from './MeasurementField'
+import { MeasurementField, TirePressureField, TIRE_WHEELS, TIRE_LABEL, joinTirePressure } from './MeasurementField'
+import { DashCapture } from './DashCapture'
 import { MasterCombo } from './MasterCombo'
 import { CheckItemRow } from './CheckItemRow'
 import { REPAIR_STATUSES } from '../lib/damageLabel'
-import { VIN_PHOTO_CELL } from '../lib/trackingColumns'
+import { VIN_PHOTO_CELL, DASH_PHOTO_CELL } from '../lib/trackingColumns'
 import type { Unit, DamageInput } from '../types'
 import type { TrackRow } from '../lib/excelTracking'
 import type { WorkQueue, QueueItem, QueueType } from '../store/useOps'
@@ -37,8 +38,6 @@ const MEASUREMENTS = [
   { key: 'Mileage', label: 'Mileage (Km)', unit: 'กม.' },
   { key: 'Voltage of 12V', label: 'Voltage of 12V / Date', unit: 'V' },
 ] as const
-
-const TIRE_LABEL = 'Tire Pressure (310–340 Kpal)'
 
 let ngSeq = 0
 
@@ -62,6 +61,9 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
   const masterDefects = useMasterDefect((s) => s.defects)
 
   const [meas, setMeas] = useState<Record<string, string>>({})
+  // dashboard photo — required on every save, the evidence behind the readings
+  const [dashPhoto, setDashPhoto] = useState('')
+  const [dashMissing, setDashMissing] = useState(false)
   const [tab, setTab] = useState(0)
   const [state, setState] = useState<Record<string, CheckItemState>>({})
   const [ngList, setNgList] = useState<NgEntry[]>([])
@@ -142,6 +144,11 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
       toast('err', `กรุณาถ่ายรูปรายการ NG: ${noPhoto.slice(0, 3).join(', ')}${noPhoto.length > 3 ? ` และอีก ${noPhoto.length - 3} รายการ` : ''}`)
       return
     }
+    if (!dashPhoto) {
+      setDashMissing(true)
+      toast('err', 'กรุณาถ่ายรูปหน้าปัด 1 รูปก่อนบันทึก')
+      return
+    }
     if (needVinPhoto) {
       toast('err', 'กรุณาถ่ายรูปเลขวิน (Export Label) 1 รูป — บังคับเฉพาะครั้งแรกของคันนี้')
       return
@@ -176,6 +183,10 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
       const wheels = TIRE_WHEELS.filter(w => (meas[w.key] ?? '').trim())
       for (const w of wheels) patch[w.key] = meas[w.key].trim()
       if (wheels.length) patch['Tire Pressure'] = joinTirePressure(meas)
+      // the dashboard photo goes in the history next to these readings; a
+      // data-URL (upload failed) is too big for a history line
+      if (dashPhoto.startsWith('data:')) useTracking.getState().setCellNoHistory(row.vin, DASH_PHOTO_CELL, dashPhoto)
+      else patch[DASH_PHOTO_CELL] = dashPhoto
       updateCells(row.vin, patch)
     }
 
@@ -274,6 +285,7 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
         <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
           ค่าที่วัดได้ <span style={{ color: 'var(--faint)' }}>· ล่าสุดทางขวา — แตะเพื่อดูค่าที่บันทึกไว้ทั้งหมด</span>
         </div>
+        <DashCapture photo={dashPhoto} onPhoto={setDashPhoto} accent={accent} missing={dashMissing} />
         {MEASUREMENTS.map(m => (
           <MeasurementField key={m.key} label={m.label} cellKey={m.key} columnLabel={colLabel(m.key)} row={row}
             value={meas[m.key] ?? ''} onChange={v => setMeas(s => ({ ...s, [m.key]: v }))} />
