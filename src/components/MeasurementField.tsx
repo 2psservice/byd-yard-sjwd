@@ -148,16 +148,20 @@ export function TirePressureField({ label, values, onChange, row, tags }: {
             return (
               <div key={w.key} className="flex items-center gap-1.5">
                 <span className="text-[10.5px] font-bold shrink-0 text-right" style={{ color: 'var(--faint)', width: 20 }}>{w.en}</span>
-                <input value={values[w.key] ?? ''} onChange={e => onChange(w.key, e.target.value)}
-                  inputMode="decimal" placeholder={last || w.th}
-                  title={w.th}
-                  className="w-full min-w-0 rounded-lg px-2 py-2 text-[13px] tabular outline-none"
-                  style={{
-                    background: 'var(--chip)',
-                    border: `1px solid ${off ? '#dc2626' : 'var(--line)'}`,
-                    color: off ? '#dc2626' : undefined,
-                  }} />
-                <SourceTag tag={tags?.[w.key]} />
+                {/* the AI / แก้มือ tag sits on the input's corner — beside it,
+                    it squeezed four wheels on a phone until digits were cut off */}
+                <div className="relative flex-1 min-w-0">
+                  <input value={values[w.key] ?? ''} onChange={e => onChange(w.key, e.target.value)}
+                    inputMode="decimal" placeholder={last || w.th}
+                    title={w.th}
+                    className="w-full min-w-0 rounded-lg px-2 py-2 text-[13px] tabular outline-none"
+                    style={{
+                      background: 'var(--chip)',
+                      border: `1px solid ${off ? '#dc2626' : 'var(--line)'}`,
+                      color: off ? '#dc2626' : undefined,
+                    }} />
+                  {tags?.[w.key] && <span className="absolute -top-2 right-1 pointer-events-none"><SourceTag tag={tags[w.key]} /></span>}
+                </div>
               </div>
             )
           })}
