@@ -15,7 +15,7 @@ import { haversineM } from '../lib/geo'
 import type { Unit } from '../types'
 
 export function DrivingScreen({
-  unit, driverName, dest, destLabel, fromLabel = 'Preload', onArrive, onCancel,
+  unit, driverName, dest, destLabel, fromLabel = 'Preload', onArrive, onCancel, arriveLabel,
 }: {
   unit: Unit
   driverName: string
@@ -24,6 +24,8 @@ export function DrivingScreen({
   fromLabel?: string
   onArrive: () => void
   onCancel: () => void
+  /** text of the big bottom button (default "ถึงแล้ว · ยืนยันจอด <destLabel>") */
+  arriveLabel?: string
 }) {
   const appendGps = useYard((s) => s.appendGps)
   const trips = useTrips()
@@ -169,7 +171,7 @@ export function DrivingScreen({
         <button onClick={onArrive}
           className="w-full h-16 rounded-2xl text-[17px] font-bold flex items-center justify-center gap-2 transition-all active:scale-95"
           style={{ background: '#16a34a', color: '#fff', boxShadow: '0 10px 30px -6px rgba(22,163,74,0.6)' }}>
-          <CheckCircle2 size={22} /> ถึงแล้ว · ยืนยันจอด {destLabel}
+          <CheckCircle2 size={22} /> {arriveLabel ?? `ถึงแล้ว · ยืนยันจอด ${destLabel}`}
         </button>
       </div>
     </div>
