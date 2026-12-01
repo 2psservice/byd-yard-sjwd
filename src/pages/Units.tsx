@@ -40,6 +40,7 @@ import { visitToTrackRow, type Visit } from '../lib/visits'
 import { buildWorkRows, buildEventLog, readingsHist as libReadingsHist, histOf, fmtHistAt, filledDates, PDI_DATE_KEYS, PM_DATE_KEYS, stationReadingsHist } from '../lib/carHistory'
 import { roundHistory } from '../lib/tripHistory'
 import { fetchDamagePhotos } from '../lib/db'
+import { DriverTripsTab, useCarTrips } from '../components/DriverTripsTab'
 
 const DMG_SRC: Record<string, string> = { walkaround: 'Walk-around', pdi: 'PDI', mechanic: 'ช่าง', update: 'Update', yardDefect: 'Defect-Yard', factoryDefect: 'Defect-Factory', whaleDefect: 'Defect-Whale', manual: 'เพิ่มเอง' }
 
@@ -1940,7 +1941,8 @@ function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }) {
   // เครื่องมีรูปของแถวนี้ไหม — ถ้าไม่มีแล้วคนเพิ่มรูป ต้องดึงรูปจริงมารวมก่อนบันทึก
   const [editPhotosDirty, setEditPhotosDirty] = useState(false)
   const editHadPhotos = useRef(false)
-  const [tab, setTab] = useState<'overview' | 'work' | 'timeline' | 'location' | 'pdi' | 'final' | 'pm' | 'damages' | 'event'>('overview')
+  const [tab, setTab] = useState<'overview' | 'work' | 'timeline' | 'location' | 'driver' | 'pdi' | 'final' | 'pm' | 'damages' | 'event'>('overview')
+  const carTrips = useCarTrips(vin)
   const [lightbox, setLightbox] = useState<{ photos: string[]; index: number } | null>(null)
   // close on a click that STARTED on the backdrop — a drag-select inside the popup that ends outside it
   // also fires a click on the backdrop, and used to close the popup the moment the text was highlighted
@@ -2049,6 +2051,7 @@ function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }) {
     { id: 'work' as const, label: 'Work', icon: <CheckSquare size={14} />, n: workDone },
     { id: 'timeline' as const, label: 'Timeline', icon: <Clock size={14} />, n: events.length },
     { id: 'location' as const, label: 'Location', icon: <Route size={14} />, n: moves.length + posMoves.length },
+    { id: 'driver' as const, label: 'Driver', icon: <Car size={14} />, n: carTrips.trips.length },
     { id: 'pdi' as const, label: 'PDI', icon: <ShieldCheck size={14} />, n: pdiDates.length },
     { id: 'final' as const, label: 'Final Check', icon: <ShieldCheck size={14} />, n: fcDate ? 1 : 0 },
     { id: 'pm' as const, label: 'PM', icon: <ShieldCheck size={14} />, n: pmDates.length },
@@ -2369,6 +2372,8 @@ function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }) {
               )}
             </div>
           )}
+
+          {tab === 'driver' && <DriverTripsTab trips={carTrips.trips} cloud={carTrips.cloud} />}
 
           {tab === 'pdi' && <StationTab title="PDI" dates={pdiDates} types={['PDI']} match="PDI" dateKeys={PDI_DATE_KEYS} />}
           {tab === 'final' && <StationTab title="Final Check" dates={fcDate ? [{ k: 'Final check date', v: fcDate }] : []} types={['FINAL']} match="FINAL" dateKeys={['Final check date']} />}

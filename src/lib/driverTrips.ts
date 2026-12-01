@@ -1,0 +1,67 @@
+/**
+ * Driver trips in the cloud (01/12). A drive used to live only on the phone that drove it — the
+ * Tracking page and the car popup on an admin PC read 0 trips / 0 drivers. Each finished drive is
+ * now saved to the `driver_trips` table (supabase-driver-trips.sql): who, from → to, start/end,
+ * distance, speed, and the GPS path thinned to a few hundred points for the route map.
+ */
+import type { GpsPoint, Trip } from '../types'
+import { haversineM } from './geo'
+
+export const TRIP_PATH_MAX = 200
+
+/** Keep at most `max` points, evenly spaced, always the first and the last. */
+export function thinPath(path: GpsPoint[], max = TRIP_PATH_MAX): GpsPoint[] {
+  if (path.length <= max) return path
+  const out: GpsPoint[] = []
+  const step = (path.length - 1) / (max - 1)
+  for (let i = 0; i < max; i++) out.push(path[Math.round(i * step)])
+  return out
+}
+
+export interface TripSummary { durationSec: number; distanceM: number; avgKmh: number; maxKmh: number }
+
+export function tripSummary(t: Trip): TripSummary {
+  const end = t.endedAt ?? t.path[t.path.length - 1]?.t ?? t.startedAt
+  const durationSec = Math.max(0, Math.round((end - t.startedAt) / 1000))
+  let distanceM = t.distanceM ?? 0
+  if (!t.distanceM) for (let i = 1; i < t.path.length; i++) distanceM += haversineM(t.path[i - 1], t.path[i])
+  distanceM = Math.round(distanceM)
+  const maxKmh = Math.round(t.path.reduce((m, p) => Math.max(m, p.speed ?? 0), 0))
+  const avgKmh = durationSec > 0 ? Math.round((distanceM / durationSec) * 3.6) : 0
+  return { durationSec, distanceM, avgKmh, maxKmh }
+}
+
+/** cloud row ⇄ Trip */
+export interface DriverTripRow {
+  id: string; vin: string; site_id: string | null; driver: string
+  from_label: string | null; to_label: string | null
+  started_at: string; ended_at: string | null
+  distance_m: number | null; avg_kmh: number | null; max_kmh: number | null
+  sim: boolean | null; path: GpsPoint[] | null
+}
+export function tripToRow(t: Trip, site?: string | null): DriverTripRow {
+  const s = tripSummary(t)
+  return {
+    id: t.id, vin: t.vin, site_id: site ?? null, driver: t.driver,
+    from_label: t.from ?? null, to_label: t.to ?? null,
+    started_at: new Date(t.startedAt).toISOString(), ended_at: t.endedAt ? new Date(t.endedAt).toISOString() : null,
+    distance_m: s.distanceM, avg_kmh: s.avgKmh, max_kmh: s.maxKmh, sim: !!t.sim,
+    path: thinPath(t.path),
+  }
+}
+export function rowToTrip(r: DriverTripRow): Trip {
+  return {
+    id: r.id, vin: r.vin, driver: r.driver ?? '',
+    startedAt: Date.parse(r.started_at), endedAt: r.ended_at ? Date.parse(r.ended_at) : undefined,
+    from: r.from_label ?? undefined, to: r.to_label ?? undefined,
+    path: Array.isArray(r.path) ? r.path : [], distanceM: r.distance_m ?? undefined, sim: r.sim ?? undefined,
+  }
+}
+
+/** This device's trips and the cloud's, one per id (this device's copy keeps its full path), oldest first. */
+export function mergeTrips(local: Trip[], cloud: Trip[]): Trip[] {
+  const by = new Map<string, Trip>()
+  for (const t of cloud) by.set(t.id, t)
+  for (const t of local) by.set(t.id, t)
+  return [...by.values()].sort((a, b) => a.startedAt - b.startedAt)
+}

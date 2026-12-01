@@ -1923,3 +1923,35 @@ export async function fetchEvTimes(siteId: string | null, fromMs: number, toMs: 
   }
   return out
 }
+
+// ── driver_trips (เที่ยวขับของ Driver — supabase-driver-trips.sql) ─────────────────────────────
+import { tripToRow, rowToTrip, type DriverTripRow } from './driverTrips'
+import type { Trip } from '../types'
+let driverTripsMissing = false
+const tripTableMissing = (e: { code?: string; message?: string } | null) =>
+  !!e && (e.code === '42P01' || e.code === 'PGRST205' || /driver_trips/.test(e.message ?? ''))
+
+/** Save one finished drive. false = not saved (table not created yet, or the write failed). */
+export async function upsertDriverTrip(t: Trip, site?: string | null): Promise<boolean> {
+  if (!isConfigured() || driverTripsMissing) return false
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { error } = await supabase.from('driver_trips').upsert(tripToRow(t, site), { onConflict: 'id' })
+    if (!error) return true
+    if (tripTableMissing(error)) { driverTripsMissing = true; console.warn('[db] driver_trips table missing — run supabase-driver-trips.sql'); return false }
+    console.error('[db] upsertDriverTrip', error)
+    await sleep(400 * (attempt + 1))
+  }
+  return false
+}
+
+/** One car's drives, oldest first. null = cloud unavailable (table missing / offline). */
+export async function fetchDriverTrips(vin: string): Promise<Trip[] | null> {
+  if (!isConfigured() || driverTripsMissing) return null
+  const { data, error } = await supabase.from('driver_trips').select('*').eq('vin', vin).order('started_at').limit(200)
+  if (error) {
+    if (tripTableMissing(error)) driverTripsMissing = true
+    else console.error('[db] fetchDriverTrips', error)
+    return null
+  }
+  return (data as DriverTripRow[]).map(rowToTrip)
+}
