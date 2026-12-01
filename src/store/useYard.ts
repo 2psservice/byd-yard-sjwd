@@ -327,7 +327,8 @@ interface YardState {
   // --- gps ---
   startTrip: (vin: string, driver: string, from: string, to: string) => void
   appendGps: (vin: string, p: GpsPoint, sim?: boolean) => void
-  endTrip: (vin: string) => void
+  /** close the car's open drive; `to` = where it actually ended up (a free drive learns it only at จอด) */
+  endTrip: (vin: string, to?: string) => void
   purgeNonTracking: (realVins: Set<string>) => void
   ensureUnitSites: () => void
   /** One-time correction for sites named in `pendingSiteCleanup`: clears the
@@ -1791,7 +1792,8 @@ export const useYard = create<YardState>()(
           }
         }),
 
-      endTrip: (vin) =>
+      endTrip: (vin, to) => {
+        let done: Trip | null = null
         set((s) => {
           let idx = -1
           for (let i = s.trips.length - 1; i >= 0; i--) {
@@ -1802,9 +1804,14 @@ export const useYard = create<YardState>()(
           let dist = 0
           for (let i = 1; i < trip.path.length; i++) dist += haversineM(trip.path[i - 1], trip.path[i])
           const trips = s.trips.slice()
-          trips[idx] = { ...trip, endedAt: Date.now(), distanceM: Math.round(dist) }
+          done = { ...trip, endedAt: Date.now(), distanceM: Math.round(dist), ...(to ? { to } : {}) }
+          trips[idx] = done
           return { trips }
-        }),
+        })
+        // every other device (the car popup's Driver tab, Tracking) reads the drive from the cloud (01/12)
+        const t = done as Trip | null
+        if (t) void db.upsertDriverTrip(t, get().units[vin]?.site ?? get().currentSite)
+      },
 
       purgeNonTracking: (realVins) =>
         set((s) => ({

@@ -3304,7 +3304,8 @@ function DriverView() {
 
   const startFree = () => {
     if (!unit) return
-    const from = unit.block && unit.slot && unit.row ? slotLabelOf(unit) : 'Gate'
+    // the trip reads "Preload → M02" / "M02 → A08" in the car popup's Driver tab
+    const from = unit.status === 'GATE_IN' || !unit.block ? 'Preload' : laneCodeOf(unit)
     startTrip(unit.vin, driverName, from, 'ตำแหน่งที่จอดจริง')
     setFree({ from, at: Date.now(), wasGateIn: unit.status === 'GATE_IN' })
     setParkAsk(false)
@@ -3325,7 +3326,7 @@ function DriverView() {
       useTracking.getState().appendHistory(vinNow, { at, by: driverName, field: 'Location', src: 'scan', from, to })
     })
     if (!placed) return
-    endTrip(vinNow)
+    endTrip(vinNow, laneCodeOf(slot)) // the drive's real destination, known only now
     confirmParked(vinNow)
     // a car just through the gate is now In Yard; a car moved inside the yard keeps its status
     if (free.wasGateIn) updateCell(vinNow, 'Car Status', 'In Yard')
