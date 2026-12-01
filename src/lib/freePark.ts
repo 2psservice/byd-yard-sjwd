@@ -30,5 +30,6 @@ export function freeParkTarget(code: string, units: Unit[], blocks: Block[], vin
   let row = 0
   for (let r = 1; r <= depth; r++) if (!taken.has(r)) { row = r; break }
   if (!row) return { ok: false, why: `แถว ${blockCode(blockId)}${slot} เต็มแล้ว (${depth} คัน)` }
-  return { ok: true, block: blockId, slot, row, label: `${blockCode(blockId)}${slot}.${row}` }
+  // the lane as the yard writes it ("A05") — คันที่ is shown beside it
+  return { ok: true, block: blockId, slot, row, label: `${blockCode(blockId)}${String(slot).padStart(2, '0')}` }
 }

@@ -524,6 +524,9 @@ const stationResultLabel = (queue: string, r: 'OK' | 'NG') => `${queue} ${r}` //
 // so the column leads (e.g. RR38.5 = block RR, column 38, car 5).
 const slotLabelOf = (u: { block?: string; row?: number; slot?: number }) =>
   u.block ? `${blockCode(u.block)}${u.slot}.${u.row}` : '—'
+/** The lane the yard writes and the driver types: block + 2-digit column, "A05" (คันที่ shown beside it). */
+const laneCodeOf = (u: { block?: string; slot?: number }) =>
+  u.block ? `${blockCode(u.block)}${String(u.slot ?? 0).padStart(2, '0')}` : '—'
 
 /**
  * Live status pill for one car in a station queue. Blue = a driver has it right
@@ -3191,7 +3194,9 @@ function DriverView() {
   const activeProc = useMemo(() => (unit ? activeProcess(unit.vin, queues.filter(q => !isPreGateInQueue(q))) : null), [unit, queues])
   const procStage = activeProc ? stageOf(activeProc.item) : null
   // a slot proposal is needed both for the gate-in first-park AND for returning a checked car
-  const needsSlot = !!unit && (unit.status === 'GATE_IN' || (unit.status === 'PARKED' && procStage === 'checked'))
+  // a gate-in car no longer gets a planned slot (01/12: the driver parks, then types the spot) — only a car
+  // coming back from a station does
+  const needsSlot = !!unit && unit.status === 'PARKED' && procStage === 'checked'
   // Resolve the model the parking policy is keyed by. ALWAYS run it through
   // matchModel (the same way the Rules page keys each policy) — trusting the
   // stored unit.model is unreliable: it can be empty (placeholder unit) OR a
@@ -3221,23 +3226,6 @@ function DriverView() {
     setVin(res.vin)
   }
   onScanRef.current = onScan
-  const doAssign = (slot: { block: string; row: number; slot: number }) => {
-    if (!unit) return
-    const from = unit.block && unit.row && unit.slot ? yardLocFull(unit) : ''
-    const at = Date.now()
-    // the parking assignment IS a position edit — log it like any relocation, so no screen can ever hold a position that
-    // no history line explains — but only AFTER the cloud has answered (ok / queued for retry): the line used to be written
-    // the instant the button was tapped, even when assign() refused (slot already taken) or the write then failed
-    const placed = assign(unit.vin, slot, driverName, planMode, () => {
-      useTracking.getState().appendHistory(unit.vin, {
-        at, by: driverName, field: 'Location', src: 'scan',
-        from, to: yardLocFull({ block: slot.block, slot: slot.slot, row: slot.row }),
-      })
-    })
-    if (!placed) return // ช่องชน/ไม่มีรถ — assign แจ้งแล้ว ไม่เริ่มทริป ไม่ลงประวัติ ไม่แจ้งสำเร็จ
-    startTrip(unit.vin, driverName, 'Gate', `${blockCode(slot.block)}${slot.slot}.${slot.row}`)
-    toast('ok', `${unit.vin.slice(-6)} → ${blockCode(slot.block)}${slot.slot}.${slot.row}`)
-  }
   const doPark = () => {
     if (!unit) return
     const since = unit.drivingStartedAt
@@ -3343,7 +3331,7 @@ function DriverView() {
     if (free.wasGateIn) updateCell(vinNow, 'Car Status', 'In Yard')
     setJustParked({ vin: vinNow, sec: Math.floor((Date.now() - free.at) / 1000) })
     setFree(null); setParkAsk(false)
-    toast('ok', `จอดสำเร็จ · ${vinNow.slice(-6)} → ${blockCode(slot.block)}${slot.slot}.${slot.row}`)
+    toast('ok', `จอดสำเร็จ · ${vinNow.slice(-6)} → ${laneCodeOf(slot)} คันที่ ${slot.row}`)
   }
 
   // summary after park
@@ -3376,9 +3364,9 @@ function DriverView() {
         <div className="panel p-4 text-center">
           <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>ตำแหน่งจอด</div>
           <div className="display text-[36px] font-black leading-none mt-1" style={{ color: 'var(--brand)' }}>
-            {blockCode(unit.block ?? '')}{unit.slot}.{unit.row}
+            {laneCodeOf(unit)}
           </div>
-          <div className="text-[11px] mt-1.5" style={{ color: 'var(--faint)' }}>Block {blockCode(unit.block ?? '')} · ช่อง {unit.slot} · แถว {unit.row}</div>
+          <div className="text-[12px] mt-1.5" style={{ color: 'var(--muted)' }} data-park-done>Block {blockCode(unit.block ?? '')} · ช่อง {unit.slot} · คันที่ {unit.row}</div>
         </div>
 
         {/* driving summary */}
@@ -3387,7 +3375,7 @@ function DriverView() {
             <Gauge size={15} style={{ color: 'var(--st-yard)' }} />
             <span className="font-semibold text-[13.5px]">สรุปการขับขี่</span>
             <span className="ml-auto text-[11px] flex items-center gap-1" style={{ color: 'var(--muted)' }}>
-              <Navigation size={11} /> Gate → {blockCode(unit.block ?? '')}{unit.slot}.{unit.row}
+              <Navigation size={11} /> {lastTrip?.from || 'Gate'} → {laneCodeOf(unit)}
             </span>
           </div>
           <div className="grid grid-cols-4 divide-x" style={{ borderColor: 'var(--line)' }}>
@@ -3626,48 +3614,30 @@ function DriverView() {
 
       {unit && !seqHit && (
         <div className="space-y-3 fade-up">
-          {/* AUTO PLAN card first (top) — car detail card below it */}
-          {unit.status === 'GATE_IN' && proposal && (
-            <div className="panel overflow-hidden">
-              {/* FROM → TO */}
+          {/* gate-in car (01/12): the parking spot is not known before the drive — ONE button, เริ่มขับ.
+              Preload → Parking; the driver types the real spot when parking (จอด). */}
+          {unit.status === 'GATE_IN' && (
+            <div className="panel overflow-hidden" data-gatein-drive>
               <div className="p-5" style={{ background: 'linear-gradient(135deg,#0d1f0f,#1a3b1d)' }}>
-                <div className="text-[11px] font-bold uppercase tracking-wider mb-4" style={{ color: 'rgba(255,255,255,0.5)' }}>
-                  {planMode === 'AUTO' ? <span className="flex items-center gap-1"><Zap size={11} /> AUTO PLAN</span> : <span className="flex items-center gap-1"><Hand size={11} /> SEMI PLAN</span>}
-                </div>
                 <div className="flex items-center justify-between gap-4">
                   <div className="text-center">
                     <div className="text-[10.5px] font-bold uppercase mb-1" style={{ color: 'rgba(255,255,255,0.45)' }}>FROM</div>
-                    <div className="text-[16px] font-bold text-white">Preload</div>
+                    <div className="text-[18px] font-bold text-white">Preload</div>
                     <div className="text-[11px]" style={{ color: 'rgba(255,255,255,0.45)' }}>บริเวณ Gate</div>
                   </div>
                   <ArrowRight size={24} style={{ color: 'rgba(255,255,255,0.3)', flexShrink: 0 }} />
                   <div className="text-center">
                     <div className="text-[10.5px] font-bold uppercase mb-1" style={{ color: 'rgba(255,255,255,0.45)' }}>TO</div>
-                    <div className="text-[28px] font-black leading-none" style={{ color: '#4ade80' }}>
-                      {blockCode(proposal.block)}{proposal.slot}.{proposal.row}
-                    </div>
-                    <div className="text-[11px] mt-0.5" style={{ color: 'rgba(255,255,255,0.45)' }}>Block {blockCode(proposal.block)} · ช่อง {proposal.slot} · แถว {proposal.row}</div>
+                    <div className="text-[24px] font-black leading-none" style={{ color: '#4ade80' }}>Parking</div>
+                    <div className="text-[11px] mt-1" style={{ color: 'rgba(255,255,255,0.45)' }}>ใส่ตำแหน่งตอนจอด</div>
                   </div>
                 </div>
-                {proposal.reason && (
-                  <div className="mt-3 text-[11.5px] text-center" style={{ color: 'rgba(255,255,255,0.4)' }}>{proposal.reason}</div>
-                )}
               </div>
-              <div className="p-4 space-y-2">
-                <button onClick={() => doAssign(proposal)}
+              <div className="p-4">
+                <button onClick={startFree} data-free-drive
                   className="w-full h-14 rounded-2xl text-[16px] font-bold flex items-center justify-center gap-2 transition-all active:scale-95"
                   style={{ background: 'var(--st-yard)', color: '#fff', boxShadow: '0 6px 20px -4px rgba(22,163,74,0.5)' }}>
-                  <Navigation size={20} /> เริ่มขับ → {blockCode(proposal.block)}{proposal.slot}.{proposal.row}
-                </button>
-                <button onClick={() => setAltIdx(i => (i + 1) % Math.max(1, cands.length))}
-                  disabled={cands.length < 2}
-                  className="w-full h-11 rounded-xl text-[13.5px] font-semibold btn">
-                  <RefreshCw size={15} /> ขอตำแหน่งอื่น
-                </button>
-                <button onClick={startFree} data-free-drive
-                  className="w-full h-12 rounded-xl text-[14px] font-bold flex items-center justify-center gap-2 transition-all active:scale-95"
-                  style={{ background: 'var(--panel)', color: 'var(--st-yard)', border: '1.5px solid var(--st-yard)' }}>
-                  <Navigation size={18} /> เริ่มขับ · เลือกที่จอดเอง
+                  <Navigation size={20} /> เริ่มขับ · เลือกที่จอดเอง
                 </button>
               </div>
             </div>
@@ -3675,17 +3645,6 @@ function DriverView() {
 
           <UnitCard unit={unit} accent="var(--st-yard)" />
 
-          {unit.status === 'GATE_IN' && !proposal && (
-            <div className="panel p-4 text-center space-y-3">
-              <div className="text-[13.5px]" style={{ color: 'var(--st-damage)' }}>ไม่มีตำแหน่งว่างตามกฎ</div>
-              <div className="text-[12px]" style={{ color: 'var(--muted)' }}>ขับไปจอดตามหน้างาน แล้วกด จอด เพื่อใส่ตำแหน่งที่จอด</div>
-              <button onClick={startFree} data-free-drive
-                  className="w-full h-12 rounded-xl text-[14px] font-bold flex items-center justify-center gap-2 transition-all active:scale-95"
-                  style={{ background: 'var(--panel)', color: 'var(--st-yard)', border: '1.5px solid var(--st-yard)' }}>
-                  <Navigation size={18} /> เริ่มขับ
-                </button>
-            </div>
-          )}
 
           {unit.status === 'ASSIGNED' && (
             <DrivingScreen
@@ -5229,7 +5188,7 @@ function ParkLocationForm({ unit, units, blocks, onSave, onBack, onCancel }: {
         {target && (target.ok
           ? <div className="rounded-xl p-3 text-center" style={{ background: 'rgba(22,163,74,0.1)' }}>
               <div className="text-[11px] font-bold uppercase" style={{ color: 'var(--muted)' }}>ตำแหน่งที่จะบันทึก</div>
-              <div className="display text-[30px] font-black leading-none mt-1" style={{ color: 'var(--st-yard)' }} data-park-target>{target.label}</div>
+              <div className="display text-[30px] font-black leading-none mt-1" style={{ color: 'var(--st-yard)' }} data-park-target>{target.label} <span className="text-[16px] font-bold">· คันที่ {target.row}</span></div>
               <div className="text-[11.5px] mt-1" style={{ color: 'var(--muted)' }}>Block {blockCode(target.block)} · ช่อง {target.slot} · คันที่ {target.row}</div>
             </div>
           : <div className="rounded-xl p-3 text-center text-[13px] font-semibold" style={{ background: 'rgba(220,38,38,0.08)', color: '#b91c1c' }} data-park-error>{target.why}</div>)}
