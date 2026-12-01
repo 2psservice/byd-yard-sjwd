@@ -38,3 +38,17 @@ describe('เที่ยวขับของ Driver', () => {
     expect(merged[0].path).toHaveLength(6)
   })
 })
+
+describe('ส่งเที่ยวขับเก่าในเครื่องขึ้นคลาวด์ (ครั้งเดียวต่อเที่ยว)', () => {
+  it('เฉพาะเที่ยวที่จบแล้ว · ของรถจริง · ที่ยังไม่เคยส่ง', async () => {
+    localStorage.clear()
+    const { tripsToBackfill, markTripsSynced, syncedTripIds } = await import('../src/lib/driverTrips')
+    const done = trip('a', 3), open = { ...trip('b', 3), endedAt: undefined }, demo = { ...trip('c', 3), vin: 'DEMO1' }, sent = trip('d', 3)
+    markTripsSynced(['d'])
+    const todo = tripsToBackfill([done, open, demo, sent], (vin) => vin === 'V')
+    expect(todo.map((t) => t.id)).toEqual(['a'])
+    markTripsSynced(['a'])
+    expect(syncedTripIds().has('a')).toBe(true)
+    expect(tripsToBackfill([done], () => true)).toEqual([])
+  })
+})

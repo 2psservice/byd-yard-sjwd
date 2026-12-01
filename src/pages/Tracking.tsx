@@ -4,7 +4,7 @@
  * a searchable car list, and for a selected car: its full trip history timeline
  * (who drove it, when, where) with the GPS path drawn on the map.
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Radar, Search, MapPin, Route, User, Clock, Navigation, Gauge,
   Car, History, Crosshair, X, ChevronRight,
@@ -16,6 +16,8 @@ import { PageHead, cx } from '../components/ui'
 import { STATUS_META, timeAgo, clock } from '../lib/format'
 import { modelById } from '../lib/sampleData'
 import type { Trip, Unit } from '../types'
+import { fetchSiteDriverTrips, fetchDriverTrips } from '../lib/db'
+import { mergeTrips } from '../lib/driverTrips'
 
 const fmtDur = (a: number, b?: number) => {
   if (!b) return '—'
@@ -29,13 +31,24 @@ const dayKey = (t: number) => new Date(t).toLocaleDateString('th-TH', { day: '2-
 export function Tracking() {
   const lang = useYard((s) => s.lang)
   const allUnits = useUnits()
-  const allTrips = useTrips()
+  const localTrips = useTrips()
   // แยกข้อมูลยาร์ดใครยาร์ดมัน — แผนที่/เที่ยวขับของรถในยาร์ดนี้เท่านั้น
   const currentSite = useYard((s) => s.currentSite)
   const units = useMemo(
     () => (currentSite ? allUnits.filter((u) => !u.site || u.site === currentSite) : allUnits),
     [allUnits, currentSite],
   )
+  // drives from the cloud (driver_trips, 01/12) — a drive made on a Driver phone used to be visible only on
+  // that phone, so this page on the office PC read 0 trips / 0 drivers / 0 m for every car
+  const [cloudTrips, setCloudTrips] = useState<Trip[]>([])
+  useEffect(() => {
+    if (!currentSite) { setCloudTrips([]); return }
+    let dead = false
+    const since = new Date(Date.now() - 30 * 86400_000).toISOString()
+    fetchSiteDriverTrips(currentSite, since).then((r) => { if (!dead && r) setCloudTrips(r) })
+    return () => { dead = true }
+  }, [currentSite, localTrips.length])
+  const allTrips = useMemo(() => mergeTrips(localTrips, cloudTrips), [localTrips, cloudTrips])
   const trips = useMemo(() => {
     if (!currentSite) return allTrips
     const mine = new Set(units.map((u) => u.vin))
@@ -69,7 +82,17 @@ export function Tracking() {
   }, [tracked, q, driversByVin])
 
   const selUnit = selVin ? units.find((u) => u.vin === selVin) ?? null : null
-  const selTrips = useMemo(() => (selVin ? tripsForVin(trips, selVin) : []), [trips, selVin])
+  // the picked car's whole drive history (older than the 30 days loaded above too)
+  const [selCloud, setSelCloud] = useState<Trip[]>([])
+  useEffect(() => {
+    setSelCloud([])
+    if (!selVin) return
+    let dead = false
+    fetchDriverTrips(selVin).then((r) => { if (!dead && r) setSelCloud(r) })
+    return () => { dead = true }
+  }, [selVin])
+  const selTrips = useMemo(() => (selVin ? tripsForVin(mergeTrips(trips, selCloud), selVin) : []), [trips, selCloud, selVin])
+  const tripsPerVin = useMemo(() => { const m: Record<string, number> = {}; for (const t of trips) m[t.vin] = (m[t.vin] ?? 0) + 1; return m }, [trips])
   const activeTrip = useMemo(
     () => selTrips.find((t) => t.id === selTripId) ?? selTrips[0] ?? null,
     [selTrips, selTripId],
@@ -150,7 +173,7 @@ export function Tracking() {
                   <div className="text-right shrink-0">
                     <span className="badge" style={{ color: m.color, background: m.bg }}>{lang === 'th' ? m.th : m.en}</span>
                     <div className="text-[10px] mt-1 flex items-center justify-end gap-0.5" style={{ color: 'var(--faint)' }}>
-                      <User size={9} /> {drivers} คน · {u.tripCount ?? 0} เที่ยว
+                      <User size={9} /> {drivers} คน · {Math.max(tripsPerVin[u.vin] ?? 0, u.tripCount ?? 0)} เที่ยว
                     </div>
                   </div>
                 </button>
