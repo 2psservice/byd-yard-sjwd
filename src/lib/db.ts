@@ -1925,7 +1925,7 @@ export async function fetchEvTimes(siteId: string | null, fromMs: number, toMs: 
 }
 
 // ── driver_trips (เที่ยวขับของ Driver — supabase-driver-trips.sql) ─────────────────────────────
-import { tripToRow, rowToTrip, type DriverTripRow } from './driverTrips'
+import { tripToRow, rowToTrip, markTripsSynced, type DriverTripRow } from './driverTrips'
 import type { Trip } from '../types'
 let driverTripsMissing = false
 const tripTableMissing = (e: { code?: string; message?: string } | null) =>
@@ -1933,10 +1933,16 @@ const tripTableMissing = (e: { code?: string; message?: string } | null) =>
 
 /** Save one finished drive. false = not saved (table not created yet, or the write failed). */
 export async function upsertDriverTrip(t: Trip, site?: string | null): Promise<boolean> {
-  if (!isConfigured() || driverTripsMissing) return false
+  return upsertDriverTrips([{ trip: t, site }])
+}
+
+/** Save finished drives (one batch). Marks them synced on this device when the cloud accepts them. */
+export async function upsertDriverTrips(items: { trip: Trip; site?: string | null }[]): Promise<boolean> {
+  if (!isConfigured() || driverTripsMissing || !items.length) return false
+  const rows = items.map(({ trip, site }) => tripToRow(trip, site))
   for (let attempt = 0; attempt < 3; attempt++) {
-    const { error } = await supabase.from('driver_trips').upsert(tripToRow(t, site), { onConflict: 'id' })
-    if (!error) return true
+    const { error } = await supabase.from('driver_trips').upsert(rows, { onConflict: 'id' })
+    if (!error) { markTripsSynced(rows.map((r) => r.id)); return true }
     if (tripTableMissing(error)) { driverTripsMissing = true; console.warn('[db] driver_trips table missing — run supabase-driver-trips.sql'); return false }
     console.error('[db] upsertDriverTrip', error)
     await sleep(400 * (attempt + 1))
@@ -1951,6 +1957,19 @@ export async function fetchDriverTrips(vin: string): Promise<Trip[] | null> {
   if (error) {
     if (tripTableMissing(error)) driverTripsMissing = true
     else console.error('[db] fetchDriverTrips', error)
+    return null
+  }
+  return (data as DriverTripRow[]).map(rowToTrip)
+}
+
+/** A yard's drives since `sinceIso`, oldest first (Tracking page). null = cloud unavailable. */
+export async function fetchSiteDriverTrips(siteId: string, sinceIso: string): Promise<Trip[] | null> {
+  if (!isConfigured() || driverTripsMissing) return null
+  const { data, error } = await supabase.from('driver_trips').select('*')
+    .eq('site_id', siteId).gte('started_at', sinceIso).order('started_at').limit(2000)
+  if (error) {
+    if (tripTableMissing(error)) driverTripsMissing = true
+    else console.error('[db] fetchSiteDriverTrips', error)
     return null
   }
   return (data as DriverTripRow[]).map(rowToTrip)

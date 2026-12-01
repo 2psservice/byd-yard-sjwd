@@ -22,7 +22,8 @@ import { yardLocCode, LAST_LOCATION_KEY } from './lib/groupingImport'
 import { matchModel } from './lib/sampleData'
 import { isPhone } from './lib/device'
 import { buildHeartbeat, deviceId, shouldSendHeartbeat } from './lib/heartbeat'
-import { reportHeartbeat, logDeviceReport } from './lib/db'
+import { reportHeartbeat, logDeviceReport, upsertDriverTrips } from './lib/db'
+import { tripsToBackfill } from './lib/driverTrips'
 import { readDeviceInfo, dailyReportDue, markDailyReport, compactMarks, getLongTasks, startWedgeWatch } from './lib/deviceInfo'
 import { getBootMarks } from './lib/loadMarks'
 import { useMasterDefect } from './store/useMasterDefect'
@@ -281,6 +282,21 @@ export default function App() {
   // tracking rows AND the yard-plan units both boot from IndexedDB — the plan
   // paints its cars from the local cache before any network answer
   useEffect(() => { loadFromIdb(); useYard.getState().loadUnitsFromIdb(); useVisits.getState().load().catch(() => {}) }, [loadFromIdb])
+  // เที่ยวขับเก่าที่ยังอยู่ในเครื่องนี้ (ก่อนมีตาราง driver_trips, 01/12) → ส่งขึ้นคลาวด์ครั้งเดียวต่อเที่ยว
+  // เฉพาะรถจริงที่มีแถวในชีต (ข้อมูลตัวอย่าง/เดโมไม่ส่ง) · ส่งไม่ได้ (ยังไม่มีตาราง/ออฟไลน์) = รอบหน้าลองใหม่
+  useEffect(() => {
+    if (!loggedInUserId || !trackingLoaded) return
+    const t = setTimeout(() => {
+      const rows = useTracking.getState().rows
+      const ys = useYard.getState()
+      const todo = tripsToBackfill(ys.trips, (vin) => !!rows[vin])
+      if (!todo.length) return
+      void upsertDriverTrips(todo.map((trip) => ({ trip, site: ys.units[trip.vin]?.site ?? rows[trip.vin]?.site ?? ys.currentSite })))
+        .then((ok) => { if (ok) console.info(`[trips] uploaded ${todo.length} earlier drive(s) from this device`) })
+    }, 8_000)
+    return () => clearTimeout(t)
+  }, [loggedInUserId, trackingLoaded])
+
   // แยกยาร์ด แยกงาน ขั้นที่ 1: รอบที่ปิดไปแล้วซึ่งยังซ่อนอยู่ในก้อน __trips ของแถวสด
   // → สร้างเป็นแถวรอบจริงของยาร์ดต้นทาง (ทำซ้ำได้ ไม่สร้างซ้ำ) — รันหลังแถวสดโหลดแล้ว
   // และรันซ้ำหลังซิงก์คลาวด์ครั้งแรก เผื่อแถวที่เพิ่งมาถึง · รอแถวรอบโหลดครบก่อน (ดู useVisits.migrateFromTrips)

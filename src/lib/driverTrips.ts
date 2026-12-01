@@ -65,3 +65,20 @@ export function mergeTrips(local: Trip[], cloud: Trip[]): Trip[] {
   for (const t of local) by.set(t.id, t)
   return [...by.values()].sort((a, b) => a.startedAt - b.startedAt)
 }
+
+// ── which of this device's drives are already in the cloud (so a boot upload sends each one once) ──
+const SYNCED_KEY = 'sjwd-trips-synced'
+export function syncedTripIds(): Set<string> {
+  try { return new Set(JSON.parse(localStorage.getItem(SYNCED_KEY) || '[]') as string[]) } catch { return new Set() }
+}
+export function markTripsSynced(ids: string[]): void {
+  if (!ids.length) return
+  try {
+    const all = [...syncedTripIds(), ...ids]
+    localStorage.setItem(SYNCED_KEY, JSON.stringify(all.slice(-500))) // the device keeps ≤30 trips; 500 is plenty
+  } catch { /* storage full / private mode — the next boot simply re-sends (upsert by id, no duplicates) */ }
+}
+/** Finished drives this device holds that the cloud does not have yet (real cars only). */
+export function tripsToBackfill(trips: Trip[], isRealCar: (vin: string) => boolean, synced = syncedTripIds()): Trip[] {
+  return trips.filter((t) => t.endedAt && !synced.has(t.id) && isRealCar(t.vin))
+}
