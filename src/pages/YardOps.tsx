@@ -87,10 +87,11 @@ async function copyVin(vin: string, toast: (k: 'ok' | 'err', m: string) => void)
 }
 import { fmtSerialToDate } from '../lib/trackingColumns'
 import { matchModel } from '../lib/sampleData'
-import type { Damage, DamageInput, DamageSource, Unit } from '../types'
+import type { Block, Damage, DamageInput, DamageSource, Unit } from '../types'
 import type { TrackRow } from '../lib/excelTracking'
 import { isScanLocationEntry } from '../lib/excelTracking'
 import { SeqQueuePicker } from '../components/SeqQueueList'
+import { freeParkTarget } from '../lib/freePark'
 import { CAR_COVER_KEY, COVERED, UNCOVERED, type CarCover } from '../lib/carCover'
 
 /** camera scan frame + zoom slider colour (LINE-style green, 23/11) */
@@ -3135,6 +3136,11 @@ function DriverView() {
     slot?: { block: string; row: number; slot: number }; prevStatus: string
   } | null>(null)
   const [procDone, setProcDone] = useState<{ label: string; sub: string; accent: string } | null>(null)
+  // ── free drive (01/12): เริ่มขับ → GPS + speed while driving → จอด → the driver types where the car
+  // was parked (A01, M05 … — Block + column, same as Re-location) and the car takes the next free spot
+  // in that column. For a car the plan has no slot for ("ไม่มีตำแหน่งว่างตามกฎ"), or one being moved.
+  const [free, setFree] = useState<{ from: string; at: number; wasGateIn: boolean } | null>(null)
+  const [parkAsk, setParkAsk] = useState(false)
 
   // the trip that was just recorded (latest for the parked vin)
   const lastTrip = useMemo(() => {
@@ -3308,6 +3314,38 @@ function DriverView() {
   }
   const finishProc = () => { setProcDone(null); setVin(null) }
 
+  const startFree = () => {
+    if (!unit) return
+    const from = unit.block && unit.slot && unit.row ? slotLabelOf(unit) : 'Gate'
+    startTrip(unit.vin, driverName, from, 'ตำแหน่งที่จอดจริง')
+    setFree({ from, at: Date.now(), wasGateIn: unit.status === 'GATE_IN' })
+    setParkAsk(false)
+  }
+  const cancelFree = () => {
+    if (unit) endTrip(unit.vin)
+    setFree(null); setParkAsk(false)
+  }
+  const saveFreePark = (slot: { block: string; row: number; slot: number }) => {
+    if (!unit || !free) return
+    const vinNow = unit.vin
+    const from = unit.block && unit.row && unit.slot ? yardLocFull(unit) : ''
+    const to = yardLocFull(slot)
+    const at = Date.now()
+    // same write path as an AUTO-plan park: assign refuses a slot another car already holds (and says so);
+    // the Location line is logged only once the cloud has answered
+    const placed = assign(vinNow, slot, driverName, planMode, () => {
+      useTracking.getState().appendHistory(vinNow, { at, by: driverName, field: 'Location', src: 'scan', from, to })
+    })
+    if (!placed) return
+    endTrip(vinNow)
+    confirmParked(vinNow)
+    // a car just through the gate is now In Yard; a car moved inside the yard keeps its status
+    if (free.wasGateIn) updateCell(vinNow, 'Car Status', 'In Yard')
+    setJustParked({ vin: vinNow, sec: Math.floor((Date.now() - free.at) / 1000) })
+    setFree(null); setParkAsk(false)
+    toast('ok', `จอดสำเร็จ · ${vinNow.slice(-6)} → ${blockCode(slot.block)}${slot.slot}.${slot.row}`)
+  }
+
   // summary after park
   if (justParked && unit) {
     const m = Math.floor(justParked.sec / 60)
@@ -3445,6 +3483,25 @@ function DriverView() {
           <CheckCircle2 size={20} /> เสร็จสิ้น · ขับคันต่อไป
         </button>
       </div>
+    )
+  }
+
+  // free drive: GPS / speed HUD, then the park-location form
+  if (free && unit) {
+    return parkAsk ? (
+      <ParkLocationForm unit={unit} units={units} blocks={blocks}
+        onSave={saveFreePark} onBack={() => setParkAsk(false)} onCancel={cancelFree} />
+    ) : (
+      <DrivingScreen
+        unit={unit}
+        driverName={driverName}
+        dest={null}
+        destLabel="ตำแหน่งที่จอดจริง"
+        fromLabel={free.from}
+        arriveLabel="จอด · ใส่ตำแหน่งที่จอด"
+        onArrive={() => setParkAsk(true)}
+        onCancel={cancelFree}
+      />
     )
   }
 
@@ -3607,6 +3664,11 @@ function DriverView() {
                   className="w-full h-11 rounded-xl text-[13.5px] font-semibold btn">
                   <RefreshCw size={15} /> ขอตำแหน่งอื่น
                 </button>
+                <button onClick={startFree} data-free-drive
+                  className="w-full h-12 rounded-xl text-[14px] font-bold flex items-center justify-center gap-2 transition-all active:scale-95"
+                  style={{ background: 'var(--panel)', color: 'var(--st-yard)', border: '1.5px solid var(--st-yard)' }}>
+                  <Navigation size={18} /> เริ่มขับ · เลือกที่จอดเอง
+                </button>
               </div>
             </div>
           )}
@@ -3614,8 +3676,14 @@ function DriverView() {
           <UnitCard unit={unit} accent="var(--st-yard)" />
 
           {unit.status === 'GATE_IN' && !proposal && (
-            <div className="panel p-6 text-center" style={{ color: 'var(--st-damage)' }}>
-              ไม่มีตำแหน่งว่างตามกฎ
+            <div className="panel p-4 text-center space-y-3">
+              <div className="text-[13.5px]" style={{ color: 'var(--st-damage)' }}>ไม่มีตำแหน่งว่างตามกฎ</div>
+              <div className="text-[12px]" style={{ color: 'var(--muted)' }}>ขับไปจอดตามหน้างาน แล้วกด จอด เพื่อใส่ตำแหน่งที่จอด</div>
+              <button onClick={startFree} data-free-drive
+                  className="w-full h-12 rounded-xl text-[14px] font-bold flex items-center justify-center gap-2 transition-all active:scale-95"
+                  style={{ background: 'var(--panel)', color: 'var(--st-yard)', border: '1.5px solid var(--st-yard)' }}>
+                  <Navigation size={18} /> เริ่มขับ
+                </button>
             </div>
           )}
 
@@ -3666,7 +3734,14 @@ function DriverView() {
             />
           )}
           {unit.status === 'PARKED' && activeProc && procStage === 'checked' && !proposal && (
-            <div className="panel p-6 text-center" style={{ color: 'var(--st-damage)' }}>ไม่มีตำแหน่งว่างตามกฎ</div>
+            <div className="panel p-4 text-center space-y-3">
+              <div className="text-[13.5px]" style={{ color: 'var(--st-damage)' }}>ไม่มีตำแหน่งว่างตามกฎ</div>
+              <button onClick={startFree} data-free-drive
+                  className="w-full h-12 rounded-xl text-[14px] font-bold flex items-center justify-center gap-2 transition-all active:scale-95"
+                  style={{ background: 'var(--panel)', color: 'var(--st-yard)', border: '1.5px solid var(--st-yard)' }}>
+                  <Navigation size={18} /> เริ่มขับ · เลือกที่จอดเอง
+                </button>
+            </div>
           )}
 
           {/* ── parked, no pending station task ── */}
@@ -3674,7 +3749,12 @@ function DriverView() {
             <div className="panel p-6 text-center" style={{ borderColor: 'var(--st-yard)' }}>
               <CheckCircle2 size={32} className="mx-auto mb-2" style={{ color: 'var(--st-yard)' }} />
               <div className="font-bold text-[15px]">จอดแล้ว · {slotLabelOf(unit)}</div>
-              <div className="text-[12px] mt-1" style={{ color: 'var(--muted)' }}>ไม่มีคิวงานค้าง</div>
+              <div className="text-[12px] mt-1 mb-3" style={{ color: 'var(--muted)' }}>ไม่มีคิวงานค้าง</div>
+              <button onClick={startFree} data-free-drive
+                  className="w-full h-12 rounded-xl text-[14px] font-bold flex items-center justify-center gap-2 transition-all active:scale-95"
+                  style={{ background: 'var(--panel)', color: 'var(--st-yard)', border: '1.5px solid var(--st-yard)' }}>
+                  <Navigation size={18} /> เริ่มขับ · ย้ายไปจอดที่อื่น
+                </button>
             </div>
           )}
         </div>
@@ -5122,6 +5202,47 @@ function GateOutView({ day }: { day: string }) {
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+// ── Driver: where was the car parked? (after a free drive) ─────────────────────
+function ParkLocationForm({ unit, units, blocks, onSave, onBack, onCancel }: {
+  unit: Unit; units: Unit[]; blocks: Block[]
+  onSave: (slot: { block: string; row: number; slot: number }) => void
+  onBack: () => void; onCancel: () => void
+}) {
+  const [code, setCode] = useState('')
+  const target = freeParkTarget(code, units, blocks, unit.vin)
+  const ok = target?.ok === true
+  const save = () => { if (target?.ok) onSave({ block: target.block, row: target.row, slot: target.slot }) }
+  return (
+    <div className="space-y-4 fade-up">
+      <UnitCard unit={unit} accent="var(--st-yard)" />
+      <div className="panel p-4 space-y-3">
+        <div className="text-[15px] font-bold flex items-center gap-2"><MapPin size={17} style={{ color: 'var(--st-yard)' }} /> จอดที่ไหน?</div>
+        <input autoFocus data-park-code value={code} onChange={(e) => setCode(e.target.value.toUpperCase())}
+          onKeyDown={(e) => { if (e.key === 'Enter') save() }}
+          placeholder="เช่น A01, M05" autoCapitalize="characters" autoComplete="off" spellCheck={false}
+          className="input vin text-center text-[22px] font-bold tracking-widest" style={{ height: 56 }} />
+        <div className="text-[12px]" style={{ color: 'var(--muted)' }}>Block + เลขช่อง แบบเดียวกับ Re-location · ระบบใส่เป็นคันถัดไปในแถวนั้นให้</div>
+        {target && (target.ok
+          ? <div className="rounded-xl p-3 text-center" style={{ background: 'rgba(22,163,74,0.1)' }}>
+              <div className="text-[11px] font-bold uppercase" style={{ color: 'var(--muted)' }}>ตำแหน่งที่จะบันทึก</div>
+              <div className="display text-[30px] font-black leading-none mt-1" style={{ color: 'var(--st-yard)' }} data-park-target>{target.label}</div>
+              <div className="text-[11.5px] mt-1" style={{ color: 'var(--muted)' }}>Block {blockCode(target.block)} · ช่อง {target.slot} · คันที่ {target.row}</div>
+            </div>
+          : <div className="rounded-xl p-3 text-center text-[13px] font-semibold" style={{ background: 'rgba(220,38,38,0.08)', color: '#b91c1c' }} data-park-error>{target.why}</div>)}
+        <button onClick={save} disabled={!ok}
+          className="w-full h-14 rounded-2xl text-[16px] font-bold flex items-center justify-center gap-2 transition-all active:scale-95"
+          style={ok ? { background: 'var(--st-yard)', color: '#fff', boxShadow: '0 6px 20px -4px rgba(22,163,74,0.5)' } : { background: 'var(--chip)', color: 'var(--faint)', cursor: 'not-allowed' }}>
+          <CheckCircle2 size={20} /> บันทึกตำแหน่ง · จอดเสร็จ
+        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button onClick={onBack} className="h-11 rounded-xl text-[13px] font-semibold btn justify-center">กลับไปขับต่อ</button>
+          <button onClick={onCancel} className="h-11 rounded-xl text-[13px] font-semibold btn justify-center" style={{ color: 'var(--st-damage)' }}>ยกเลิกการขับ</button>
+        </div>
+      </div>
     </div>
   )
 }
