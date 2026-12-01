@@ -10,10 +10,10 @@ const car = (vin: string, block: string, slot: number, row: number) => ({ vin, b
 
 describe('ใส่ตำแหน่งที่จอดหลังขับ', () => {
   it('A01 ว่าง → คันที่ 1 · มีรถ 2 คันแล้ว → คันที่ 3', () => {
-    expect(freeParkTarget('a01', [], blocks, 'V')).toMatchObject({ ok: true, slot: 1, row: 1, label: 'A1.1' })
+    expect(freeParkTarget('a01', [], blocks, 'V')).toMatchObject({ ok: true, slot: 1, row: 1, label: 'A01' })
     const units = [car('X1', 'A', 1, 1), car('X2', 'A', 1, 2)]
     expect(freeParkTarget('A01', units, blocks, 'V')).toMatchObject({ ok: true, slot: 1, row: 3 })
-    expect(freeParkTarget('M05', units, blocks, 'V')).toMatchObject({ ok: true, slot: 5, row: 1, label: 'M5.1' })
+    expect(freeParkTarget('M05', units, blocks, 'V')).toMatchObject({ ok: true, slot: 5, row: 1, label: 'M05' })
   })
 
   it('ช่องที่ว่างกลางแถวถูกใช้ก่อน · รถคันที่กำลังย้ายเองไม่นับว่าจองช่อง', () => {
