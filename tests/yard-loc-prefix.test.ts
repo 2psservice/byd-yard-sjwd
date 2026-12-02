@@ -10,7 +10,7 @@ describe('ตัวย่อยาร์ดของ Location', () => {
   it('ใบพิมพ์ใช้ตัวย่อใหม่ · การเลือก sheet ในไฟล์ยังเหมือนเดิม', () => {
     expect(siteGroupingConfig('3D LCB')).toEqual({ sheetKeys: ['3dl'], prefix: '3DL' })
     expect(siteGroupingConfig('NYB2 Phase 2')).toEqual({ sheetKeys: ['nyb'], prefix: 'NYB' })
-    expect(siteGroupingConfig('Rayong')).toEqual({ sheetKeys: ['ry', 'rayong'], prefix: 'RAY' })
+    expect(siteGroupingConfig('Rayong')).toEqual({ sheetKeys: ['ry', 'rayong'], notKeys: ['ry2', 'rayong2'], prefix: 'RAY' })
     expect(siteGroupingConfig('60 RAI').prefix).toBe('60')
   })
 })
