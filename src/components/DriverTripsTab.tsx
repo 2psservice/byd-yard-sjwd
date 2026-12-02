@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ChevronRight, Gauge, Route, User, Map as MapIcon } from 'lucide-react'
 import { useYard } from '../store/useYard'
 import { fetchDriverTrips } from '../lib/db'
-import { mergeTrips, tripSummary } from '../lib/driverTrips'
+import { mergeTrips, tripSummary, labelTrips } from '../lib/driverTrips'
 import { LiveTrackingMap } from './LiveTrackingMap'
 import type { Trip } from '../types'
 
@@ -16,7 +16,7 @@ const hm = (t: number) => { const d = new Date(t); return `${String(d.getHours()
 const dur = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`
 
 /** This car's drives (this device + cloud), oldest first, and whether the cloud answered. */
-export function useCarTrips(vin: string): { trips: Trip[]; cloud: 'loading' | 'ok' | 'unavailable' } {
+export function useCarTrips(vin: string, history?: { at?: number; field?: string; to?: string }[]): { trips: Trip[]; cloud: 'loading' | 'ok' | 'unavailable' } {
   const all = useYard((s) => s.trips)
   const local = useMemo(() => all.filter((t) => t.vin === vin), [all, vin])
   const [cloud, setCloud] = useState<Trip[] | null | undefined>(undefined)
@@ -26,7 +26,7 @@ export function useCarTrips(vin: string): { trips: Trip[]; cloud: 'loading' | 'o
     fetchDriverTrips(vin).then((r) => { if (!dead) setCloud(r) }).catch(() => { if (!dead) setCloud(null) })
     return () => { dead = true }
   }, [vin, local.length])
-  const trips = useMemo(() => mergeTrips(local, cloud ?? []), [local, cloud])
+  const trips = useMemo(() => labelTrips(mergeTrips(local, cloud ?? []), history), [local, cloud, history])
   return { trips, cloud: cloud === undefined ? 'loading' : cloud === null ? 'unavailable' : 'ok' }
 }
 

@@ -17,7 +17,8 @@ import { STATUS_META, timeAgo, clock } from '../lib/format'
 import { modelById } from '../lib/sampleData'
 import type { Trip, Unit } from '../types'
 import { fetchSiteDriverTrips, fetchDriverTrips } from '../lib/db'
-import { mergeTrips } from '../lib/driverTrips'
+import { mergeTrips, labelTrips } from '../lib/driverTrips'
+import { useTracking } from '../store/useTracking'
 
 const fmtDur = (a: number, b?: number) => {
   if (!b) return '—'
@@ -91,7 +92,8 @@ export function Tracking() {
     fetchDriverTrips(selVin).then((r) => { if (!dead && r) setSelCloud(r) })
     return () => { dead = true }
   }, [selVin])
-  const selTrips = useMemo(() => (selVin ? tripsForVin(mergeTrips(trips, selCloud), selVin) : []), [trips, selCloud, selVin])
+  const selHistory = useTracking((st) => (selVin ? st.rows[selVin]?.history : undefined))
+  const selTrips = useMemo(() => (selVin ? labelTrips(tripsForVin(mergeTrips(trips, selCloud), selVin), selHistory) : []), [trips, selCloud, selVin, selHistory])
   const tripsPerVin = useMemo(() => { const m: Record<string, number> = {}; for (const t of trips) m[t.vin] = (m[t.vin] ?? 0) + 1; return m }, [trips])
   const activeTrip = useMemo(
     () => selTrips.find((t) => t.id === selTripId) ?? selTrips[0] ?? null,
