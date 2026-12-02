@@ -25,11 +25,32 @@ export function freeParkTarget(code: string, units: Unit[], blocks: Block[], vin
   const depth = blk?.rows ?? 8
   // the column's cars (any status that holds a spot), this car excluded — it may be moving within the lane
   const taken = new Set(units
-    .filter((u) => u.vin !== vin && u.block && u.slot === slot && blockKeyOfTag(u.block) === blockId)
+    .filter((u) => u.vin !== vin && holdsSpot(u) && u.slot === slot && blockKeyOfTag(u.block) === blockId)
     .map((u) => u.row))
   let row = 0
   for (let r = 1; r <= depth; r++) if (!taken.has(r)) { row = r; break }
   if (!row) return { ok: false, why: `แถว ${blockCode(blockId)}${slot} เต็มแล้ว (${depth} คัน)` }
   // the lane as the yard writes it ("A05") — คันที่ is shown beside it
   return { ok: true, block: blockId, slot, row, label: `${blockCode(blockId)}${String(slot).padStart(2, '0')}` }
+}
+
+/** a car that holds a spot in a lane (parked / on its way / loaded) */
+const holdsSpot = (u: Unit) => !!u.block && !!u.row && !!u.slot && (u.status === 'PARKED' || u.status === 'ASSIGNED' || u.status === 'LOADED')
+const recordedAt = (u: Unit) => u.parkedAt ?? u.assignedAt ?? u.importedAt ?? 0
+
+/**
+ * After this car was saved into a lane: does another car hold the SAME spot? "ใครบันทึกก่อนเป็นคันก่อน" —
+ * the car recorded first keeps it (VIN breaks a tie, so every device agrees), and the later one goes to
+ * the first free spot of that lane. Returns the spot this car must move to, or null when it may stay.
+ */
+export function laterCarMove(lane: Unit[], me: Unit, depth: number): number | null | 'full' {
+  if (!me.block || !me.row || !me.slot) return null
+  const key = blockKeyOfTag(me.block)
+  const inLane = lane.filter((u) => holdsSpot(u) && u.slot === me.slot && blockKeyOfTag(u.block) === key)
+  const rivals = inLane.filter((u) => u.vin !== me.vin && u.row === me.row)
+  const iWin = rivals.every((o) => recordedAt(me) < recordedAt(o) || (recordedAt(me) === recordedAt(o) && me.vin < o.vin))
+  if (!rivals.length || iWin) return null
+  const taken = new Set(inLane.filter((u) => u.vin !== me.vin).map((u) => u.row))
+  for (let r = 1; r <= depth; r++) if (!taken.has(r)) return r
+  return 'full'
 }

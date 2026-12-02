@@ -46,7 +46,7 @@ import { yardLocCode, yardLocFull, blockCode, byYardLocation, LAST_LOCATION_KEY,
 import { parseLane } from '../lib/laneImport'
 import { LOCATION_KEY, VIN_PHOTO_CELL, DASH_PHOTO_CELL } from '../lib/trackingColumns'
 import { blockTag, blockKeyOfTag, resolveBlockByName } from '../lib/format'
-import { fetchUnitsByVins, fetchUnitsInLane, fetchTrackingRowsByVin, isConfigured, logScanSession } from '../lib/db'
+import { fetchUnitsByVins, fetchUnitsInLane, fetchTrackingRowsByVin, isConfigured, logScanSession, updatePlacementIfUnchanged } from '../lib/db'
 import { refreshUnitFocus } from '../lib/unitFocus'
 import { laneFromCloudStrict } from '../lib/laneCloud'
 import { createScanDecoder, decodeImageFile, type ScanDecoder, IS_IOS, sampleFrame, BLANK_RANGE, nextScanStep, grabLuma, type FramePath, type ScanFault } from '../lib/scanDecoder'
@@ -91,7 +91,7 @@ import type { Block, Damage, DamageInput, DamageSource, Unit } from '../types'
 import type { TrackRow } from '../lib/excelTracking'
 import { isScanLocationEntry } from '../lib/excelTracking'
 import { SeqQueuePicker } from '../components/SeqQueueList'
-import { freeParkTarget } from '../lib/freePark'
+import { freeParkTarget, laterCarMove } from '../lib/freePark'
 import { CAR_COVER_KEY, COVERED, UNCOVERED, type CarCover } from '../lib/carCover'
 
 /** camera scan frame + zoom slider colour (LINE-style green, 23/11) */
@@ -3314,16 +3314,33 @@ function DriverView() {
     if (unit) endTrip(unit.vin)
     setFree(null); setParkAsk(false)
   }
-  const saveFreePark = (slot: { block: string; row: number; slot: number }) => {
-    if (!unit || !free) return
+  const [parkSaving, setParkSaving] = useState(false)
+  const saveFreePark = async (want: { block: string; row: number; slot: number }) => {
+    if (!unit || !free || parkSaving) return
     const vinNow = unit.vin
+    // ── no two cars on one spot (02/12 M1004): the spot is handed out from the CLOUD's view of the lane,
+    // not this phone's — another driver may have parked in that lane a moment ago on another phone.
+    // Can't read the lane (bad wifi) = don't guess, ask to save again.
+    setParkSaving(true)
+    let lane: Unit[]
+    try { lane = await laneFromCloudStrict(units, currentSite ?? null, want.block, want.slot) }
+    catch { setParkSaving(false); toast('err', 'อ่านแถวจากระบบไม่ได้ (สัญญาณไม่ดี) — กดบันทึกอีกครั้ง'); return }
+    setParkSaving(false)
+    const fresh = freeParkTarget(`${blockCode(want.block)}${String(want.slot).padStart(2, '0')}`, lane, blocks, vinNow)
+    if (!fresh || !fresh.ok) { toast('err', fresh && !fresh.ok ? fresh.why : 'แถวนี้ใช้ไม่ได้'); return }
+    const slot = { block: fresh.block, row: fresh.row, slot: fresh.slot }
+    if (slot.row !== want.row) toast('info', `แถว ${laneCodeOf(slot)} มีคนจอดเพิ่มก่อนหน้า — บันทึกเป็นคันที่ ${slot.row}`)
     const from = unit.block && unit.row && unit.slot ? yardLocFull(unit) : ''
     const to = yardLocFull(slot)
     const at = Date.now()
+    const depth = blocks.find((b) => blockTag(b) === slot.block)?.rows ?? 8
     // same write path as an AUTO-plan park: assign refuses a slot another car already holds (and says so);
     // the Location line is logged only once the cloud has answered
-    const placed = assign(vinNow, slot, driverName, planMode, () => {
+    const placed = assign(vinNow, slot, driverName, planMode, (status) => {
       useTracking.getState().appendHistory(vinNow, { at, by: driverName, field: 'Location', src: 'scan', from, to })
+      // two phones saving into the same lane in the same second can still pick the same spot — check the
+      // lane once more after this write landed: whoever was recorded first keeps it, the later car moves on
+      if (status === 'ok') setTimeout(() => { void settleSameSpot(vinNow, depth) }, 1500)
     })
     if (!placed) return
     endTrip(vinNow, laneCodeOf(slot)) // the drive's real destination, known only now
@@ -3333,6 +3350,25 @@ function DriverView() {
     setJustParked({ vin: vinNow, sec: Math.floor((Date.now() - free.at) / 1000) })
     setFree(null); setParkAsk(false)
     toast('ok', `จอดสำเร็จ · ${vinNow.slice(-6)} → ${laneCodeOf(slot)} คันที่ ${slot.row}`)
+  }
+
+  /** after a park: if another car holds the same spot and was recorded first, move this car to the lane's
+   *  first free spot (compare-and-set, so a car somebody moved meanwhile is never dragged back) */
+  const settleSameSpot = async (vinNow: string, depth: number) => {
+    const me = useYard.getState().units[vinNow]
+    if (!me?.block || !me.row || !me.slot) return
+    let lane: Unit[]
+    try { lane = await laneFromCloudStrict(Object.values(useYard.getState().units), me.site ?? currentSite ?? null, me.block, me.slot) } catch { return }
+    const move = laterCarMove(lane, me, depth)
+    if (move === null) return
+    if (move === 'full') { toast('err', `แถว ${laneCodeOf(me)} มีรถจอดซ้ำช่องกัน และแถวเต็ม — แจ้งแอดมินแก้ตำแหน่ง`); return }
+    const next: Unit = { ...me, row: move }
+    const res = await updatePlacementIfUnchanged({ vin: vinNow, from: { block: me.block, row: me.row, slot: me.slot } }, next)
+    if (!res.applied) return // the car was moved by someone else meanwhile — leave it
+    useYard.setState((st) => ({ units: { ...st.units, [vinNow]: { ...(st.units[vinNow] ?? me), row: move } } }))
+    useTracking.getState().appendHistory(vinNow, { at: Date.now(), by: driverName, field: 'Location', src: 'scan',
+      from: yardLocFull(me), to: yardLocFull(next) })
+    toast('info', `${laneCodeOf(me)} คันที่ ${me.row} มีรถคันอื่นบันทึกก่อน — ย้ายเป็นคันที่ ${move}`)
   }
 
   // summary after park
@@ -3479,7 +3515,7 @@ function DriverView() {
   if (free && unit) {
     return parkAsk ? (
       <ParkLocationForm unit={unit} units={units} blocks={blocks}
-        onSave={saveFreePark} onBack={() => setParkAsk(false)} onCancel={cancelFree} />
+        onSave={saveFreePark} saving={parkSaving} onBack={() => setParkAsk(false)} onCancel={cancelFree} />
     ) : (
       <DrivingScreen
         unit={unit}
@@ -5167,15 +5203,16 @@ function GateOutView({ day }: { day: string }) {
 }
 
 // ── Driver: where was the car parked? (after a free drive) ─────────────────────
-function ParkLocationForm({ unit, units, blocks, onSave, onBack, onCancel }: {
+function ParkLocationForm({ unit, units, blocks, onSave, saving, onBack, onCancel }: {
   unit: Unit; units: Unit[]; blocks: Block[]
   onSave: (slot: { block: string; row: number; slot: number }) => void
+  saving?: boolean
   onBack: () => void; onCancel: () => void
 }) {
   const [code, setCode] = useState('')
   const target = freeParkTarget(code, units, blocks, unit.vin)
-  const ok = target?.ok === true
-  const save = () => { if (target?.ok) onSave({ block: target.block, row: target.row, slot: target.slot }) }
+  const ok = target?.ok === true && !saving
+  const save = () => { if (target?.ok && !saving) onSave({ block: target.block, row: target.row, slot: target.slot }) }
   return (
     <div className="space-y-4 fade-up">
       <UnitCard unit={unit} accent="var(--st-yard)" />
@@ -5196,7 +5233,7 @@ function ParkLocationForm({ unit, units, blocks, onSave, onBack, onCancel }: {
         <button onClick={save} disabled={!ok}
           className="w-full h-14 rounded-2xl text-[16px] font-bold flex items-center justify-center gap-2 transition-all active:scale-95"
           style={ok ? { background: 'var(--st-yard)', color: '#fff', boxShadow: '0 6px 20px -4px rgba(22,163,74,0.5)' } : { background: 'var(--chip)', color: 'var(--faint)', cursor: 'not-allowed' }}>
-          <CheckCircle2 size={20} /> บันทึกตำแหน่ง · จอดเสร็จ
+          <CheckCircle2 size={20} /> {saving ? 'กำลังตรวจแถว…' : 'บันทึกตำแหน่ง · จอดเสร็จ'}
         </button>
         <div className="grid grid-cols-2 gap-2">
           <button onClick={onBack} className="h-11 rounded-xl text-[13px] font-semibold btn justify-center">กลับไปขับต่อ</button>

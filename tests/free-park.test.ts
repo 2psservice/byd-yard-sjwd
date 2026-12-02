@@ -30,3 +30,29 @@ describe('ใส่ตำแหน่งที่จอดหลังขับ'
     expect(freeParkTarget('  ', [], blocks, 'V')).toBeNull()
   })
 })
+
+describe('ห้ามรถสองคันอยู่ช่องเดียวกัน (02/12 M1004) · ใครบันทึกก่อนเป็นคันก่อน', () => {
+  const at = (vin: string, slot: number, row: number, parkedAt: number) => ({ ...car(vin, 'M', slot, row), parkedAt }) as any
+  it('อีกคันบันทึกก่อน → คันนี้ย้ายไปคันที่ว่างแรกในแถวเดิม', async () => {
+    const { laterCarMove } = await import('../src/lib/freePark')
+    const lane = [at('A', 10, 1, 100), at('B', 10, 2, 100), at('C', 10, 3, 100), at('D', 10, 4, 200), at('ME', 10, 4, 300)]
+    expect(laterCarMove(lane, lane[4], 8)).toBe(5)
+  })
+  it('คันนี้บันทึกก่อน → อยู่ที่เดิม · ไม่มีคันอื่นในช่อง → อยู่ที่เดิม', async () => {
+    const { laterCarMove } = await import('../src/lib/freePark')
+    const lane = [at('D', 10, 4, 500), at('ME', 10, 4, 300)]
+    expect(laterCarMove(lane, lane[1], 8)).toBeNull()
+    expect(laterCarMove([at('ME', 10, 4, 300)], at('ME', 10, 4, 300), 8)).toBeNull()
+  })
+  it('เวลาเท่ากัน → ตัดสินด้วย VIN ทุกเครื่องได้ผลเดียวกัน · แถวเต็ม → บอกว่าเต็ม', async () => {
+    const { laterCarMove } = await import('../src/lib/freePark')
+    const a = at('AAA', 10, 1, 100), b = at('BBB', 10, 1, 100)
+    expect(laterCarMove([a, b], a, 8)).toBeNull()
+    expect(laterCarMove([a, b], b, 8)).toBe(2)
+    expect(laterCarMove([a, b], b, 1)).toBe('full')
+  })
+  it('รถที่ยังไม่ได้จอด (Gate in) ไม่นับว่าจองช่อง', () => {
+    const units = [car('X1', 'A', 1, 1), { ...car('G', 'A', 1, 2), status: 'GATE_IN' }]
+    expect(freeParkTarget('A01', units as any, blocks, 'V')).toMatchObject({ ok: true, row: 2 })
+  })
+})
