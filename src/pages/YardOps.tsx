@@ -92,6 +92,7 @@ import type { TrackRow } from '../lib/excelTracking'
 import { isScanLocationEntry } from '../lib/excelTracking'
 import { SeqQueuePicker } from '../components/SeqQueueList'
 import { freeParkTarget, laterCarMove } from '../lib/freePark'
+import { DriverTripHistory } from '../components/DriverTripsTab'
 import { CAR_COVER_KEY, COVERED, UNCOVERED, type CarCover } from '../lib/carCover'
 
 /** camera scan frame + zoom slider colour (LINE-style green, 23/11) */
@@ -3752,6 +3753,11 @@ function DriverView() {
                   <Navigation size={18} /> เริ่มขับ · ย้ายไปจอดที่อื่น
                 </button>
             </div>
+          )}
+
+          {/* every drive of this car — when, who, from → to (02/12) */}
+          {(unit.status === 'PARKED' || unit.status === 'GATE_IN') && (
+            <DriverTripHistory vin={unit.vin} history={trackingRows.find(r => r.vin === unit.vin)?.history} />
           )}
         </div>
       )}
