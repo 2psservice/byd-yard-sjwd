@@ -55,11 +55,14 @@ export function yardLocPrefix(siteName: string): string {
 }
 
 /** Per-site config: which workbook sheet to read + the yard-location prefix (yardLocPrefix). */
-export function siteGroupingConfig(siteName: string): { sheetKeys: string[]; prefix: string } {
+export function siteGroupingConfig(siteName: string): { sheetKeys: string[]; prefix: string; notKeys?: string[] } {
   const n = (siteName || '').toLowerCase()
   const prefix = yardLocPrefix(siteName)
   if (n.includes('nyb')) return { sheetKeys: ['nyb'], prefix }
-  if (n.includes('rayong')) return { sheetKeys: ['ry', 'rayong'], prefix }
+  // two Rayong yards (02/12): RAYONG #2 (72 Rai) reads the "RY2 …" sheet, the first Rayong yard "RY …" —
+  // "ry" alone matched both, so the 72 Rai yard imported the other yard's cars
+  if (n.includes('rayong') && /#\s*2|rayong\s*2\b|72/.test(n)) return { sheetKeys: ['ry2', 'rayong2'], prefix }
+  if (n.includes('rayong')) return { sheetKeys: ['ry', 'rayong'], notKeys: ['ry2', 'rayong2'], prefix }
   // the Auto Tran yards are told apart by their RAI number
   if (n.includes('38')) return { sheetKeys: ['38'], prefix }
   if (n.includes('20')) return { sheetKeys: ['20'], prefix }
@@ -136,9 +139,13 @@ const isVin = (s: string) => /^[A-Z0-9]{11,20}$/.test(s) && !/[IOQ]/.test(s)
 
 /** Every workbook sheet whose (normalised) name matches the site, for the first site key that has any.
  *  Skips the raw master "Sheet3"-style dumps by requiring a key hit. */
-function siteSheets(sheetNames: string[], keys: string[]): string[] {
+function siteSheets(sheetNames: string[], keys: string[], notKeys: string[] = []): string[] {
+  // the sheet's own yard tag is its first word ("RY2 02.12.26" → "ry2"); a key that carries a yard number
+  // ("ry2") must equal that tag exactly — matching it anywhere in the name would also hit "RY 2.12.26"
+  const head = (nm: string) => norm(nm.trim().split(/\s+/)[0] ?? '')
+  const excluded = (nm: string) => notKeys.some((k) => head(nm) === k)
   for (const key of keys) {
-    const hits = sheetNames.filter((nm) => norm(nm).includes(key))
+    const hits = sheetNames.filter((nm) => !excluded(nm) && (/\d/.test(key) ? head(nm) === key : norm(nm).includes(key)))
     if (hits.length) return hits
   }
   return []
@@ -177,12 +184,12 @@ export async function parseGroupingWorkbook(file: File, siteName: string, sheetO
   const buf = await file.arrayBuffer()
   const wb = XLSX.read(buf, { type: 'array' })
 
-  const { sheetKeys } = siteGroupingConfig(siteName)
+  const { sheetKeys, notKeys } = siteGroupingConfig(siteName)
   const titleOf = (nm: string) => {
     const a = XLSX.utils.sheet_to_json<any[]>(wb.Sheets[nm], { header: 1, defval: '', raw: false, blankrows: false })
     return String(a.find((r) => String(r?.[0] ?? '').trim())?.[0] ?? '').trim()
   }
-  const candidates = siteSheets(wb.SheetNames, sheetKeys).map((nm) => ({ sheet: nm, title: titleOf(nm) }))
+  const candidates = siteSheets(wb.SheetNames, sheetKeys, notKeys).map((nm) => ({ sheet: nm, title: titleOf(nm) }))
   const sheetName = sheetOverride && wb.SheetNames.includes(sheetOverride)
     ? sheetOverride
     : pickSiteSheet(candidates)?.sheet ?? null
