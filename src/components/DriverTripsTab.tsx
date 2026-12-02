@@ -78,3 +78,58 @@ export function DriverTripsTab({ trips, cloud }: { trips: Trip[]; cloud: 'loadin
     </div>
   )
 }
+
+/**
+ * Driver station (02/12): under a scanned car, its drive history — newest first, each line when, who,
+ * from → to. Every drive of the car accumulates here, from every phone (cloud + this device).
+ * Tap a line to see its route.
+ */
+export function DriverTripHistory({ vin, history }: { vin: string; history?: { at?: number; field?: string; to?: string }[] }) {
+  const { trips, cloud } = useCarTrips(vin, history)
+  const [open, setOpen] = useState<string | null>(null)
+  const list = useMemo(() => [...trips].reverse(), [trips])
+  return (
+    <div className="panel overflow-hidden" data-drive-history>
+      <div className="px-4 py-2.5 border-b hairline flex items-center gap-2">
+        <Route size={15} style={{ color: 'var(--st-yard)' }} />
+        <span className="font-semibold text-[13.5px]">ประวัติการขับ</span>
+        <span className="text-[11.5px]" style={{ color: 'var(--muted)' }}>· {trips.length} เที่ยว</span>
+      </div>
+      {list.length === 0 ? (
+        <div className="p-5 text-center text-[12.5px]" style={{ color: 'var(--faint)' }}>{cloud === 'loading' ? 'กำลังโหลด…' : 'ยังไม่มีประวัติการขับ'}</div>
+      ) : list.map((t, i) => {
+        const s = tripSummary(t)
+        const isOpen = open === t.id
+        const last = t.path[t.path.length - 1]
+        return (
+          <div key={t.id} className="border-b hairline last:border-b-0">
+            <button type="button" onClick={() => setOpen(isOpen ? null : t.id)} data-history-row
+              className="w-full px-4 py-2.5 text-left flex items-start gap-3 active:bg-[var(--chip)]">
+              <span className="badge mt-0.5 shrink-0" style={{ background: 'var(--chip)', color: 'var(--muted)' }}>{trips.length - i}</span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 text-[14px] font-bold">
+                  <span>{t.from || '—'}</span>
+                  <ChevronRight size={14} style={{ color: 'var(--faint)' }} />
+                  <span style={{ color: 'var(--st-yard)' }}>{t.endedAt ? (t.to || '—') : 'กำลังขับ…'}</span>
+                </div>
+                <div className="text-[12px] mt-0.5 flex flex-wrap gap-x-2" style={{ color: 'var(--muted)' }}>
+                  <span className="flex items-center gap-1"><User size={11} /> {t.driver || '—'}</span>
+                  <span className="tabular">{dmy(t.startedAt)} {hm(t.startedAt)}–{t.endedAt ? hm(t.endedAt) : '…'}</span>
+                  <span className="tabular">· {s.maxKmh} km/h สูงสุด</span>
+                </div>
+              </div>
+              <MapIcon size={15} className="mt-1 shrink-0" style={{ color: isOpen ? 'var(--brand)' : 'var(--faint)' }} />
+            </button>
+            {isOpen && (
+              <div className="px-3 pb-3">
+                {t.path.length > 1 && last
+                  ? <LiveTrackingMap height={180} compact path={t.path} focusVin={t.vin} markers={[{ vin: t.vin, lat: last.lat, lng: last.lng, color: 'var(--brand)', label: t.to || '' }]} />
+                  : <div className="text-center text-[12px] py-3 rounded-xl" style={{ background: 'var(--chip)', color: 'var(--muted)' }}>ไม่มีจุด GPS ของเที่ยวนี้</div>}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
