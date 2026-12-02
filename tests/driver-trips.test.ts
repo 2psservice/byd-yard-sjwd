@@ -52,3 +52,20 @@ describe('ส่งเที่ยวขับเก่าในเครื่�
     expect(tripsToBackfill([done], () => true)).toEqual([])
   })
 })
+
+describe('ป้ายต้นทาง/ปลายทางของเที่ยวขับ', () => {
+  it('เที่ยวเก่าที่ปลายทางยังเป็น "ตำแหน่งที่จอดจริง" → อ่านตำแหน่งที่ Driver ใส่จากประวัติ Location (M0601 → M06) · Gate → Preload', async () => {
+    const { labelTrips } = await import('../src/lib/driverTrips')
+    const S = Date.parse('2026-12-01T15:39:00+07:00')
+    const t = { id: 'x', vin: 'V', driver: 'ชัยญากร', startedAt: S, endedAt: S + 62_000, from: 'Gate', to: 'ตำแหน่งที่จอดจริง', path: [] } as any
+    const history = [
+      { at: S - 86400_000, field: 'Location', from: '', to: 'A0101' }, // an older move — not this drive
+      { at: S + 63_500, field: 'Location', from: '', to: 'M0601' },
+    ]
+    expect(labelTrips([t], history)[0]).toMatchObject({ from: 'Preload', to: 'M06' })
+    // no matching history line → left as it was
+    expect(labelTrips([t], [])[0].to).toBe('ตำแหน่งที่จอดจริง')
+    // new drives already carry the lane
+    expect(labelTrips([{ ...t, from: 'M02', to: 'A08' }], history)[0]).toMatchObject({ from: 'M02', to: 'A08' })
+  })
+})

@@ -1942,7 +1942,7 @@ function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }) {
   const [editPhotosDirty, setEditPhotosDirty] = useState(false)
   const editHadPhotos = useRef(false)
   const [tab, setTab] = useState<'overview' | 'work' | 'timeline' | 'location' | 'driver' | 'pdi' | 'final' | 'pm' | 'damages' | 'event'>('overview')
-  const carTrips = useCarTrips(vin)
+  const carTrips = useCarTrips(vin, storedRow?.history)
   const [lightbox, setLightbox] = useState<{ photos: string[]; index: number } | null>(null)
   // close on a click that STARTED on the backdrop — a drag-select inside the popup that ends outside it
   // also fires a click on the backdrop, and used to close the popup the moment the text was highlighted

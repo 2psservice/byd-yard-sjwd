@@ -5,6 +5,7 @@
  * distance, speed, and the GPS path thinned to a few hundred points for the route map.
  */
 import type { GpsPoint, Trip } from '../types'
+import { parseYardLocCode, blockCode } from './groupingImport'
 import { haversineM } from './geo'
 
 export const TRIP_PATH_MAX = 200
@@ -81,4 +82,35 @@ export function markTripsSynced(ids: string[]): void {
 /** Finished drives this device holds that the cloud does not have yet (real cars only). */
 export function tripsToBackfill(trips: Trip[], isRealCar: (vin: string) => boolean, synced = syncedTripIds()): Trip[] {
   return trips.filter((t) => t.endedAt && !synced.has(t.id) && isRealCar(t.vin))
+}
+
+// ── labels: where a drive started / ended ─────────────────────────────────────────
+/** placeholder destination a free drive carried until the driver typed the spot (01/12 builds) */
+export const PENDING_DEST = 'ตำแหน่งที่จอดจริง'
+const LOC_FIELDS = new Set(['Location', 'location', '__location'])
+/** "M0601" → "M06" (the lane, as the yard writes it); anything else as is */
+export const laneOfLoc = (loc: string): string => {
+  const p = parseYardLocCode(loc)
+  return p ? `${blockCode(p.block)}${String(p.slot).padStart(2, '0')}` : loc
+}
+/**
+ * Drives saved before the destination was written back (01/12, between #733 and #735) read
+ * "Gate → ตำแหน่งที่จอดจริง". The spot the driver typed IS in the car's history — the Location line
+ * logged when the drive ended — so read it from there ("M06"); "Gate" reads as "Preload".
+ */
+export function labelTrips(trips: Trip[], history: { at?: number; field?: string; from?: string; to?: string }[] = []): Trip[] {
+  const locs = history.filter((h) => h.field && LOC_FIELDS.has(h.field) && h.at && (h.to ?? '').trim())
+  return trips.map((t) => {
+    let to = t.to
+    if ((!to || to === PENDING_DEST) && t.endedAt) {
+      const end = t.endedAt
+      // the Location line is written as the drive ends (after the cloud answers) — the closest one around it
+      const hit = locs
+        .filter((h) => (h.at as number) >= t.startedAt - 60_000 && (h.at as number) <= end + 5 * 60_000)
+        .sort((a, b) => Math.abs((a.at as number) - end) - Math.abs((b.at as number) - end))[0]
+      to = hit ? laneOfLoc(hit.to as string) : to
+    } else if (to) to = laneOfLoc(to)
+    const from = t.from === 'Gate' ? 'Preload' : t.from ? laneOfLoc(t.from) : t.from
+    return to === t.to && from === t.from ? t : { ...t, to, from }
+  })
 }
