@@ -11,6 +11,12 @@ describe('tireReadings (Check → ข้อมูล)', () => {
       'Tire Pressure FL': '32', 'Tire Pressure FR': '33', 'Tire Pressure RL': '', 'Tire Pressure RR': '31',
     })).toEqual({ values: ['32', '33', '', '31'], unit: 'psi' })
   })
+  it('kPa numbers in the per-wheel cells are kPa, not psi (04/12: 322 psi)', () => {
+    expect(tireReadings({
+      'Tire Pressure': '322 / 320 / 328 / 329 psi',
+      'Tire Pressure FL': '322', 'Tire Pressure FR': '320', 'Tire Pressure RL': '328', 'Tire Pressure RR': '329',
+    })).toEqual({ values: ['322', '320', '328', '329'], unit: 'kPa' })
+  })
   it('older readings with no unit and large numbers are kPa', () => {
     expect(tireReadings({ 'Tire Pressure': '320 / 321 / 330 / 300' }).unit).toBe('kPa')
   })
