@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { compressImage } from '../lib/photo'
 import { CarTopView } from '../components/CarTopView'
+import { CarReadings } from '../components/CarReadings'
 import { printIr, printDn, printIrPaper, dealerCell, type DestOf } from '../lib/dnir'
 import { markPrinted } from '../lib/printMarks'
 import { latestQueueDest } from '../store/useOps'
@@ -2230,7 +2231,10 @@ function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }) {
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[12px] font-bold" style={{ color: pill.color, background: 'rgba(255,255,255,0.06)', border: `1px solid ${pill.color}40` }}>
                       <span className="dot" style={{ background: pill.color }} />{(finalStatus || '').toUpperCase()}
                     </span>
-                    <CarTopView color={carColor} width={120} />
+                    {/* battery % · mileage across the top, tyre pressure beside each wheel (same as Check → ข้อมูล) */}
+                    <CarReadings cells={c} tone="dark" className="w-[300px]">
+                      <CarTopView color={carColor} width={120} />
+                    </CarReadings>
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[12px] font-semibold" style={{ color: '#86efac', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(134,239,172,0.3)' }}>
                       <MapPin size={12} /> {pos}
                     </span>
