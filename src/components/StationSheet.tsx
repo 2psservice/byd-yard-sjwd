@@ -23,6 +23,8 @@ import { MasterCombo } from './MasterCombo'
 import { CheckItemRow } from './CheckItemRow'
 import { REPAIR_STATUSES } from '../lib/damageLabel'
 import { VIN_PHOTO_CELL, DASH_PHOTO_CELL } from '../lib/trackingColumns'
+import { MileageWarn } from './MileageWarn'
+import { MILEAGE_LIMIT_KM, mileageKm } from '../lib/mileage'
 import type { Unit, DamageInput } from '../types'
 import type { TrackRow } from '../lib/excelTracking'
 import type { WorkQueue, QueueItem, QueueType } from '../store/useOps'
@@ -128,6 +130,8 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
     setNgList(l => l.map(e => (e.id === id ? { ...e, ...patch } : e)))
 
   const savedRef = useRef(false) // double-tap guard — a 2nd save duplicates defects
+  const [mileAsk, setMileAsk] = useState<number | null>(null) // mileage over the limit, waiting for "ยืนยันบันทึก"
+  const mileOkRef = useRef<number | null>(null)               // the over-limit value the operator already confirmed
   const save = () => {
     if (savedRef.current) return
 
@@ -161,6 +165,9 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
       toast('err', 'ยังโหลดข้อมูลรถคันนี้ไม่ครบ — รอสักครู่แล้วลองบันทึกใหม่ (ไม่งั้นวันที่ตรวจ/ค่าที่วัดจะหาย)')
       return
     }
+    // เลขไมล์เกิน 30 km (04/12): ถามก่อนบันทึก — พิมพ์ผิดก็กลับไปแก้ได้ ถ้าเป็นเลขจริงก็กดยืนยันบันทึก
+    const km = mileageKm(meas['Mileage'])
+    if (km != null && km > MILEAGE_LIMIT_KM && mileOkRef.current !== km) { setMileAsk(km); return }
     savedRef.current = true
 
     // stash the once-per-car VIN-label shot (no history line — it can be a big
@@ -252,6 +259,13 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
 
   return (
     <div className="panel overflow-hidden">
+      {mileAsk != null && (
+        <MileageWarn vin={unit.vin} model={unit.modelName} km={mileAsk}
+          note="เลขไมล์ที่กรอกเกิน 30 km · ถ้าพิมพ์ผิดให้กลับไปแก้ ถ้าถูกต้องกดยืนยันบันทึก"
+          confirmLabel="ยืนยันบันทึก" cancelLabel="กลับไปแก้เลขไมล์"
+          onConfirm={() => { mileOkRef.current = mileAsk; setMileAsk(null); save() }}
+          onCancel={() => setMileAsk(null)} />
+      )}
       <input ref={fileRef} type="file" accept="image/*" capture="environment" multiple hidden onChange={e => onPick(e.target.files)} />
       <input ref={albumRef} type="file" accept="image/*" multiple hidden onChange={e => onPick(e.target.files)} />
 
