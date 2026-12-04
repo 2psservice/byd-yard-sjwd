@@ -26,6 +26,7 @@ import { escapeInAppBrowser } from './lib/inAppBrowser'
 import { reloadForChunkError } from './lib/chunkReload'
 import { markAutoUpdate, readLastAutoUpdate, shouldAutoUpdate, shouldAutoUpdateOnLogin, shouldAutoUpdateOnResume, trackInteraction } from './lib/autoUpdate'
 import { isLiteFx } from './lib/device'
+import { driveInProgress } from './lib/driveSession'
 import './index.css'
 
 // เปิดจากลิงก์ใน LINE/โซเชียล → เด้งไป Chrome ก่อนเริ่มทำงาน (เบราว์เซอร์ฝังตัวบล็อกกล้อง)
@@ -57,7 +58,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { hiddenAt = now; return }
   resumedAt = now
   userTouched.reset() // นับการแตะตั้งแต่กลับมา ไม่ใช่การแตะก่อนทิ้งแอปไว้
-  if (updateWaiting && autoOnResume(now)) { markAutoUpdate(now); showUpdateBanner(true) }
+  if (updateWaiting && !driveInProgress(now) && autoOnResume(now)) { markAutoUpdate(now); showUpdateBanner(true) }
 })
 // หน้า login (LoginScreen ยิงอีเวนต์ตอนแสดง): ยังไม่ล็อกอิน = ไม่มีงานค้าง → ถ้ามีเวอร์ชันใหม่รออยู่ อัปเดตเลย
 const autoOnLoginScreen = () => {
@@ -83,9 +84,11 @@ const updateSW = registerSW({
   onNeedRefresh() {
     const now = Date.now()
     updateWaiting = true
-    const auto = shouldAutoUpdate({ now, loadedAt: pageLoadedAt, interacted: userTouched(), lastAutoAt: readLastAutoUpdate() })
+    // a driver in the middle of a drive (screen locked, app just came back) is never reloaded under —
+    // the update waits behind the banner until the car is parked
+    const auto = !driveInProgress(now) && (shouldAutoUpdate({ now, loadedAt: pageLoadedAt, interacted: userTouched(), lastAutoAt: readLastAutoUpdate() })
       || autoOnResume(now)
-      || (!!document.querySelector('[data-login-screen]') && shouldAutoUpdateOnLogin({ now, lastAutoAt: readLastAutoUpdate() }))
+      || (!!document.querySelector('[data-login-screen]') && shouldAutoUpdateOnLogin({ now, lastAutoAt: readLastAutoUpdate() })))
     if (auto) markAutoUpdate(now)
     showUpdateBanner(auto)
   },

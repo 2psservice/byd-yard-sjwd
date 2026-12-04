@@ -95,6 +95,7 @@ import { freeParkTarget, laterCarMove } from '../lib/freePark'
 import { DriverTripHistory } from '../components/DriverTripsTab'
 import { CAR_COVER_KEY, COVERED, UNCOVERED, type CarCover } from '../lib/carCover'
 import { CarReadings } from '../components/CarReadings'
+import { loadDriveSession, saveDriveSession } from '../lib/driveSession'
 
 /** camera scan frame + zoom slider colour (LINE-style green, 23/11) */
 const SCAN_GREEN = '#06c755'
@@ -3141,7 +3142,11 @@ function DriverView() {
   const { deliverToStation, returnToSlot, markAtWash, markAtLane, setDriving } = useOps()
   const { block: blockGate, modal: gateModal } = useNotGatedIn()
   useEffect(() => { loadFromIdb() }, [loadFromIdb])
-  const [vin, setVin] = useState<string | null>(null)
+  // ── resume a drive after the phone dropped the app (04/12): drivers lock the screen while driving, and
+  // the page is gone when it comes back. The drive in progress is kept on the phone (lib/driveSession)
+  // and this screen opens straight back on it — no re-scan.
+  const [resume] = useState(() => loadDriveSession(Date.now(), currentUser, currentSite ?? null))
+  const [vin, setVin] = useState<string | null>(resume?.vin ?? null)
   const [altIdx, setAltIdx] = useState(0)
   const [justParked, setJustParked] = useState<{ vin: string; sec: number } | null>(null)
   const [seqDone, setSeqDone] = useState<{ vin: string; label: string; sub: string } | null>(null)
@@ -3151,13 +3156,13 @@ function DriverView() {
     kind: 'to-station' | 'to-slot'; queueId: string; queueName: string
     fromLabel: string; destLabel: string; dest: { lat: number; lng: number } | null
     slot?: { block: string; row: number; slot: number }; prevStatus: string
-  } | null>(null)
+  } | null>(resume?.proc ?? null)
   const [procDone, setProcDone] = useState<{ label: string; sub: string; accent: string } | null>(null)
   // ── free drive (01/12): เริ่มขับ → GPS + speed while driving → จอด → the driver types where the car
   // was parked (A01, M05 … — Block + column, same as Re-location) and the car takes the next free spot
   // in that column. For a car the plan has no slot for ("ไม่มีตำแหน่งว่างตามกฎ"), or one being moved.
-  const [free, setFree] = useState<{ from: string; at: number; wasGateIn: boolean } | null>(null)
-  const [parkAsk, setParkAsk] = useState(false)
+  const [free, setFree] = useState<{ from: string; at: number; wasGateIn: boolean } | null>(resume?.free ?? null)
+  const [parkAsk, setParkAsk] = useState(!!resume?.free && !!resume.parkAsk)
 
   // the trip that was just recorded (latest for the parked vin)
   const lastTrip = useMemo(() => {
@@ -3168,6 +3173,36 @@ function DriverView() {
 
   const unit = vin ? units.find(u => u.vin === vin) ?? null : null
   useEffect(() => setAltIdx(0), [vin])
+
+  // keep the drive in progress on the phone; forget it the moment it ends (parked / cancelled)
+  const driveAt = useRef(resume?.at ?? 0)
+  const unitStatus = unit?.status
+  useEffect(() => {
+    if (vin && !unit) return // the car is still loading after a reload — keep what was saved
+    const driving = !!vin && (!!free || !!proc || unitStatus === 'ASSIGNED')
+    if (!driving) { driveAt.current = 0; saveDriveSession(null); return }
+    if (!driveAt.current) driveAt.current = free?.at ?? Date.now()
+    saveDriveSession({ vin: vin!, user: currentUser, site: currentSite ?? null, at: driveAt.current, free, parkAsk, proc })
+  }, [vin, unit, unitStatus, free, proc, parkAsk, currentUser, currentSite])
+  // resumed a car this phone can no longer find (deleted / moved to another yard meanwhile) → drop the
+  // drive after a short wait instead of leaving a driving screen armed for whatever is scanned next
+  useEffect(() => {
+    if (!resume || unit) return
+    const t = setTimeout(() => {
+      setFree(null); setProc(null); setParkAsk(false); setVin(v => (v === resume.vin ? null : v)); saveDriveSession(null)
+    }, 12_000)
+    return () => clearTimeout(t)
+  }, [resume, unit])
+  // resumed, but the open trip did not survive on this phone → open one again so GPS keeps recording
+  const resumeChecked = useRef(false)
+  useEffect(() => {
+    if (resumeChecked.current || !resume || !unit) return
+    resumeChecked.current = true
+    const label = resume.free ? { from: resume.free.from, to: 'ตำแหน่งที่จอดจริง' } : resume.proc ? { from: resume.proc.fromLabel, to: resume.proc.destLabel } : null
+    if (!label) return
+    if (!useYard.getState().trips.some(t => t.vin === unit.vin && !t.endedAt)) startTrip(unit.vin, driverName, label.from, label.to)
+    toast('ok', 'กลับมาที่การขับรถคันเดิม')
+  }, [resume, unit, startTrip, driverName, toast])
 
   // delivery-sequence step (Grouping to Dealer): scan #1 → Wash for sale, scan
   // #2 → the loading lane (laneLoad). Takes priority over the normal parking flow.

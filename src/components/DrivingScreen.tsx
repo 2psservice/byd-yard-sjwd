@@ -6,8 +6,9 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { X, Navigation, MapPin, Gauge, CheckCircle2, Crosshair, Satellite, ArrowUp } from 'lucide-react'
+import { X, Navigation, MapPin, Gauge, Crosshair, Satellite, ArrowUp } from 'lucide-react'
 import { CarTopView } from './CarTopView'
+import { SlideToConfirm } from './SlideToConfirm'
 import { LiveTrackingMap } from './LiveTrackingMap'
 import { useGeoTracker } from '../lib/useGeoTracker'
 import { useYard, useTrips } from '../store/useYard'
@@ -24,20 +25,39 @@ export function DrivingScreen({
   fromLabel?: string
   onArrive: () => void
   onCancel: () => void
-  /** text of the big bottom button (default "ถึงแล้ว · ยืนยันจอด <destLabel>") */
+  /** what sliding the bottom control does, after "เลื่อนเพื่อ" (default "ยืนยันจอด <destLabel>") */
   arriveLabel?: string
 }) {
   const appendGps = useYard((s) => s.appendGps)
   const trips = useTrips()
-  const startedAt = useRef(Date.now())
+  const mountedAt = useRef(Date.now())
   const [elapsed, setElapsed] = useState(0)
 
   const readout = useGeoTracker(true, dest, (p, sim) => appendGps(unit.vin, p, sim))
 
+  // the timer counts from when the TRIP started, not from when this screen was drawn — a driver who
+  // locks the phone and comes back (the app reloads) sees the real drive time, not 0:00 again (04/12)
+  const tripStartedAt = useMemo(() => {
+    for (let i = trips.length - 1; i >= 0; i--) {
+      if (trips[i].vin === unit.vin && !trips[i].endedAt) return trips[i].startedAt
+    }
+    return null
+  }, [trips, unit.vin])
   useEffect(() => {
-    const i = setInterval(() => setElapsed(Math.floor((Date.now() - startedAt.current) / 1000)), 1000)
+    const from = tripStartedAt ?? mountedAt.current
+    const tick = () => setElapsed(Math.max(0, Math.floor((Date.now() - from) / 1000)))
+    tick()
+    const i = setInterval(tick, 1000)
     return () => clearInterval(i)
-  }, [])
+  }, [tripStartedAt])
+
+  // short phones: the speed, the car and the map did not all fit, and the "ต้นทาง" pill slid under
+  // the stat tiles — the car and the map give way to the space there is
+  const vh = useViewportHeight()
+  const compact = vh < 900
+  const mapH = vh < 700 ? 70 : compact ? 110 : 150
+  // everything but the car and the map takes ~490px (speed, labels, stat tiles, timer, slide control)
+  const carW = Math.max(72, Math.min(132, Math.floor((vh - 490 - mapH) / 1.97)))
 
   // live path of the current (open) trip
   const path = useMemo(() => {
@@ -94,7 +114,7 @@ export function DrivingScreen({
         <div className="flex flex-col items-center -mb-1">
           <div className="flex items-end gap-2 leading-none">
             <span className="display font-black tabular" style={{
-              fontSize: 96, color: '#fff', textShadow: '0 4px 30px rgba(96,165,250,0.45)',
+              fontSize: compact ? 76 : 96, color: '#fff', textShadow: '0 4px 30px rgba(96,165,250,0.45)',
               letterSpacing: '-3px',
             }}>{acquiring ? '–' : readout.speedKmh}</span>
             <span className="font-bold mb-4" style={{ fontSize: 17, color: 'rgba(255,255,255,0.55)' }}>km/h</span>
@@ -116,7 +136,7 @@ export function DrivingScreen({
             <ArrowUp size={22} className="arrow-up mt-1" style={{ color: '#4ade80' }} />
           </div>
 
-          <CarTopView color={color} width={132} />
+          <CarTopView color={color} width={carW} />
 
           {/* origin below */}
           <div className="flex flex-col items-center -mt-1">
@@ -148,7 +168,7 @@ export function DrivingScreen({
 
       {/* live mini-map */}
       <div className="relative px-4 mb-2">
-        <LiveTrackingMap markers={markers} path={path} follow height={150}
+        <LiveTrackingMap markers={markers} path={path} follow height={mapH}
           accuracy={readout.lat != null && readout.acc != null ? { lat: readout.lat, lng: readout.lng!, acc: readout.acc } : null} />
         <div className="absolute top-3 left-7 px-2 py-1 rounded-md text-[10px] font-bold flex items-center gap-1 z-[500]"
           style={{ background: 'rgba(6,10,20,0.7)', color: '#fff', backdropFilter: 'blur(4px)' }}>
@@ -168,14 +188,21 @@ export function DrivingScreen({
             <span className="live" style={{ color: '#4ade80' }}>●</span> {m}:{s}
           </span>
         </div>
-        <button onClick={onArrive}
-          className="w-full h-16 rounded-2xl text-[17px] font-bold flex items-center justify-center gap-2 transition-all active:scale-95"
-          style={{ background: '#16a34a', color: '#fff', boxShadow: '0 10px 30px -6px rgba(22,163,74,0.6)' }}>
-          <CheckCircle2 size={22} /> {arriveLabel ?? `ถึงแล้ว · ยืนยันจอด ${destLabel}`}
-        </button>
+        {/* slide, not tap: a hand or a pocket must not "arrive" the car by accident */}
+        <SlideToConfirm testId="drive-arrive" label={`เลื่อนเพื่อ${arriveLabel ?? `ยืนยันจอด ${destLabel}`}`} onConfirm={onArrive} />
       </div>
     </div>
   ), document.body)
+}
+
+function useViewportHeight(): number {
+  const [h, setH] = useState(() => (typeof window === 'undefined' ? 900 : window.innerHeight))
+  useEffect(() => {
+    const on = () => setH(window.innerHeight)
+    window.addEventListener('resize', on)
+    return () => window.removeEventListener('resize', on)
+  }, [])
+  return h
 }
 
 function GpsBadge({ status, acc }: { status: string; acc?: number }) {
