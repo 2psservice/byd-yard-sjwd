@@ -5179,6 +5179,10 @@ function GateOutView({ day }: { day: string }) {
               {seqHit.queue.name}
             </div>
           )}
+          {/* the car with its last readings — battery %, 12V, mileage, tyre pressure (04/12) */}
+          <div className="rounded-xl py-3" style={{ background: 'linear-gradient(180deg,#eef6fd,#e3f0fb)' }} data-gateout-readings>
+            <CarReadings cells={row.cells}><CarTopView color={parked?.colorHex ?? '#cfd6dd'} width={110} /></CarReadings>
+          </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-[12.5px]">
             {([
               ['Model',    row.cells['Model name'] ?? row.cells['Model'] ?? '—'],
