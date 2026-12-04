@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { tireReadings } from '../lib/tireReadings'
+import { MILEAGE_LIMIT_KM, mileageOver } from '../lib/mileage'
 
 /**
  * The car's last readings around its picture (04/12), like the BYD app:
@@ -25,6 +26,7 @@ export function CarReadings({ cells, children, tone = 'light', className = 'w-fu
   const soc = Number(socRaw.replace(/[^\d.]/g, ''))
   const hasSoc = socRaw !== '' && /\d/.test(socRaw) && Number.isFinite(soc)
   const km = String(cells?.['Mileage'] ?? '').replace(/[^\d.]/g, '')
+  const kmOver = mileageOver(cells?.['Mileage'])
   // 12V battery: first number in the cell (the station form may add a date after it)
   const v12 = String(cells?.['Voltage of 12V'] ?? '').match(/\d+(?:\.\d+)?/)?.[0] ?? ''
   const v12Color = !v12 ? faint : Number(v12) < 12 ? bad : Number(v12) < 12.4 ? warn : ink
@@ -63,9 +65,11 @@ export function CarReadings({ cells, children, tone = 'light', className = 'w-fu
           </div>
         </div>
         <div className="text-right" data-mileage>
-          <span className="text-[26px] font-black tabular leading-none" style={{ color: ink }}>{km ? Number(km).toLocaleString() : '—'}</span>
+          <span className="text-[26px] font-black tabular leading-none" style={{ color: kmOver ? bad : ink }}>{km ? Number(km).toLocaleString() : '—'}</span>
           <span className="text-[12px] font-bold ml-1" style={{ color: muted }}>km</span>
-          <div className="text-[9.5px] font-bold tracking-wider" style={{ color: muted }}>เลขไมล์</div>
+          <div className="text-[9.5px] font-bold tracking-wider" style={{ color: kmOver ? bad : muted }} data-mileage-over={kmOver || undefined}>
+            {kmOver ? `เลขไมล์ · เกิน ${MILEAGE_LIMIT_KM} km` : 'เลขไมล์'}
+          </div>
         </div>
       </div>
       {/* car with each tyre beside its wheel */}

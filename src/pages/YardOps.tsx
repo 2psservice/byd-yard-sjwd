@@ -96,6 +96,8 @@ import { DriverTripHistory } from '../components/DriverTripsTab'
 import { CAR_COVER_KEY, COVERED, UNCOVERED, type CarCover } from '../lib/carCover'
 import { CarReadings } from '../components/CarReadings'
 import { loadDriveSession, saveDriveSession } from '../lib/driveSession'
+import { MileageWarn } from '../components/MileageWarn'
+import { MILEAGE_LIMIT_KM, mileageKm } from '../lib/mileage'
 
 /** camera scan frame + zoom slider colour (LINE-style green, 23/11) */
 const SCAN_GREEN = '#06c755'
@@ -3861,6 +3863,8 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
   const clearAll = () => { setSoc(''); setMileage(''); setVoltage(''); setTire({}); setDashPhoto(''); setDashMissing(false); setShowNgForm(false) }
 
   const savedRef = useRef(false) // double-tap guard — a 2nd save burns another PM/RE-PDI date slot
+  const [mileAsk, setMileAsk] = useState<number | null>(null) // mileage over the limit, waiting for "ยืนยันบันทึก"
+  const mileOkRef = useRef<number | null>(null)               // the over-limit value the operator already confirmed
   const save = () => {
     if (savedRef.current) return
     // แถวชีต tracking ของคันนี้ยังไม่ทันซิงก์มาที่เครื่องนี้ — ถ้าปล่อยให้บันทึก
@@ -3875,6 +3879,9 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
       toast('err', 'กรุณาถ่ายรูปหน้าปัด 1 รูปก่อนบันทึก')
       return
     }
+    // เลขไมล์เกิน 30 km (04/12): ถามก่อนบันทึก — พิมพ์ผิดก็กลับไปแก้ได้ ถ้าเป็นเลขจริงก็กดยืนยันบันทึก
+    const km = mileageKm(mileage)
+    if (km != null && km > MILEAGE_LIMIT_KM && mileOkRef.current !== km) { setMileAsk(km); return }
     savedRef.current = true
     // measurements → tracking cells
     if (row) {
@@ -3961,6 +3968,13 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
             ))}
       </div>
 
+      {mileAsk != null && (
+        <MileageWarn vin={unit.vin} model={unit.modelName} km={mileAsk}
+          note="เลขไมล์ที่กรอกเกิน 30 km · ถ้าพิมพ์ผิดให้กลับไปแก้ ถ้าถูกต้องกดยืนยันบันทึก"
+          confirmLabel="ยืนยันบันทึก" cancelLabel="กลับไปแก้เลขไมล์"
+          onConfirm={() => { mileOkRef.current = mileAsk; setMileAsk(null); save() }}
+          onCancel={() => setMileAsk(null)} />
+      )}
       {/* actions */}
       <div className="p-3 grid grid-cols-2 gap-2">
         <button onClick={clearAll} className="btn py-3 text-[13.5px]">Clear</button>
@@ -3986,6 +4000,8 @@ function PdiView({ types, accent, title }: { types: QueueType[]; accent: string;
   // opening the station finds the car instead of racing the initial load.
   useEffect(() => { loadFromIdb(); loadFromSupabase() }, [loadFromIdb, loadFromSupabase])
   const [vin, setVin] = useState<string | null>(null)
+  const [mileAck, setMileAck] = useState<string | null>(null) // VIN whose over-limit mileage warning was acknowledged
+  useEffect(() => { if (!vin) setMileAck(null) }, [vin]) // scanning the car again warns again
   const [justOk, setJustOk] = useState(false)
   const [okLabel, setOkLabel] = useState('OK')
   const [okResult, setOkResult] = useState<'OK' | 'NG'>('OK')
@@ -4294,6 +4310,13 @@ function PdiView({ types, accent, title }: { types: QueueType[]; accent: string;
       {unit && (
         <div className="space-y-3 fade-up">
           <UnitCard unit={unit} accent={accent} readings={trackingRows.find(r => r.vin === unit.vin)?.cells ?? {}} />
+          {/* เลขไมล์ที่บันทึกไว้เกิน 30 km → เตือนครั้งเดียวต่อการสแกน (04/12) */}
+          {(() => {
+            const km = mileageKm(trackingRows.find(r => r.vin === unit.vin)?.cells['Mileage'])
+            return km != null && km > MILEAGE_LIMIT_KM && mileAck !== unit.vin
+              ? <MileageWarn vin={unit.vin} model={unit.modelName} km={km} onConfirm={() => setMileAck(unit.vin)} />
+              : null
+          })()}
 
           {/* station context — which queue this scan records into (one compact card:
               label · queue name that wraps normally · status pill on the right) */}
@@ -4887,6 +4910,14 @@ function GateOutView({ day }: { day: string }) {
   const curSiteOfRow = row ? (row.site ?? siteIdForLocation(row.cells, sites)) : undefined
   const isYardTransfer = !!transferDest && transferDest.id !== curSiteOfRow
 
+  // เลขไมล์เกิน 30 km (04/12): Gate-out ต้องกดยืนยันอีกครั้งใน popup ก่อนปล่อยรถ
+  const [mileOut, setMileOut] = useState<number | null>(null)
+  const askGateOut = () => {
+    if (!row) return
+    const km = mileageKm(row.cells['Mileage'])
+    if (km != null && km > MILEAGE_LIMIT_KM) { setMileOut(km); return }
+    doGateOut()
+  }
   const doGateOut = () => {
     if (!row) return
     const now = new Date()
@@ -5237,11 +5268,18 @@ function GateOutView({ day }: { day: string }) {
             </div>
           ) : (
             <div className="space-y-2">
-              <button onClick={doGateOut}
+              <button onClick={askGateOut}
                 className="w-full py-3 rounded-2xl text-[15px] font-bold text-white flex items-center justify-center gap-2 transition-all active:scale-95"
                 style={{ background: '#f59e0b' }}>
                 <LogOut size={18} /> ยืนยัน Gate-out
               </button>
+              {mileOut != null && (
+                <MileageWarn vin={row.vin} model={row.cells['Model name'] ?? row.cells['Model']} km={mileOut}
+                  note="รถคันนี้เลขไมล์เกิน 30 km · ยืนยันว่าจะปล่อยรถออก (Gate-out) หรือไม่"
+                  confirmLabel="ยืนยัน Gate-out" cancelLabel="ยกเลิก"
+                  onConfirm={() => { setMileOut(null); doGateOut() }}
+                  onCancel={() => setMileOut(null)} />
+              )}
               <button onClick={doPreload}
                 className="w-full py-2.5 rounded-2xl text-[14px] font-bold text-white flex items-center justify-center gap-2 transition-all active:scale-95"
                 style={{ background: '#0d9488' }}>
