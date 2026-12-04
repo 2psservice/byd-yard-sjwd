@@ -94,6 +94,7 @@ import { SeqQueuePicker } from '../components/SeqQueueList'
 import { freeParkTarget, laterCarMove } from '../lib/freePark'
 import { DriverTripHistory } from '../components/DriverTripsTab'
 import { CAR_COVER_KEY, COVERED, UNCOVERED, type CarCover } from '../lib/carCover'
+import { CarReadings } from '../components/CarReadings'
 
 /** camera scan frame + zoom slider colour (LINE-style green, 23/11) */
 const SCAN_GREEN = '#06c755'
@@ -1497,7 +1498,12 @@ function VinInputInner({
 // damages found during the gate-in walk-around (undefined source = legacy walk-around)
 const walkAroundDamages = (u: Unit) => u.damages.filter(d => d.source === 'walkaround' || d.source === undefined)
 
-function UnitCard({ unit, accent = 'var(--brand)' }: { unit: Unit; accent?: string }) {
+function UnitCard({ unit, accent = 'var(--brand)', readings }: {
+  unit: Unit; accent?: string
+  /** PDI / PM / Final Check (04/12): the tracking row's cells — shows battery %, 12V, mileage and
+   *  tyre pressure around the car, with the VIN / Model / Color lines underneath */
+  readings?: Record<string, string>
+}) {
   const queues = useSiteQueues()
   const stationStatus = stationStatusOf(unit.vin, queues)
   const walkDmgs = walkAroundDamages(unit)
@@ -1520,8 +1526,9 @@ function UnitCard({ unit, accent = 'var(--brand)' }: { unit: Unit; accent?: stri
   const sLabel = statusLabel[unit.status] ?? unit.status
   return (
     <div className="panel overflow-hidden">
+      <div style={{ background: 'linear-gradient(135deg,#0c1a2e,#1e3a5f)' }}>
       {/* Status banner — top, centered, no pill (status + position) */}
-      <div className="px-4 pt-3 pb-2 flex justify-center items-baseline gap-2.5" style={{ background: 'linear-gradient(135deg,#0c1a2e,#1e3a5f)' }}>
+      <div className="px-4 pt-3 pb-2 flex justify-center items-baseline gap-2.5">
         <span className="text-[18px] font-extrabold tracking-wide" style={{ color: sColor }}>
           {sLabel}
         </span>
@@ -1529,8 +1536,13 @@ function UnitCard({ unit, accent = 'var(--brand)' }: { unit: Unit; accent?: stri
       </div>
 
       {/* Car image + VIN / Model / Color / inspector / time */}
-      <div className="px-4 pb-4 flex items-center gap-4" style={{ background: 'linear-gradient(135deg,#0c1a2e,#1e3a5f)' }}>
-        <CarTopView color={carColor} width={80} />
+      {readings && (
+        <div className="pt-1 pb-3">
+          <CarReadings cells={readings} tone="dark"><CarTopView color={carColor} width={92} /></CarReadings>
+        </div>
+      )}
+      <div className="px-4 pb-4 flex items-center gap-4">
+        {!readings && <CarTopView color={carColor} width={80} />}
         <div className="flex-1 min-w-0 space-y-1.5">
           {([
             { label: 'VIN',      value: unit.vin,          mono: true },
@@ -1548,6 +1560,7 @@ function UnitCard({ unit, accent = 'var(--brand)' }: { unit: Unit; accent?: stri
             </div>
           ))}
         </div>
+      </div>
       </div>
       {(unit.block || walkStatus || stationStatus) && (
         <div className="flex divide-x hairline text-[12px]" style={{ borderTop: '1px solid var(--line)' }}>
@@ -4245,7 +4258,7 @@ function PdiView({ types, accent, title }: { types: QueueType[]; accent: string;
 
       {unit && (
         <div className="space-y-3 fade-up">
-          <UnitCard unit={unit} accent={accent} />
+          <UnitCard unit={unit} accent={accent} readings={trackingRows.find(r => r.vin === unit.vin)?.cells ?? {}} />
 
           {/* station context — which queue this scan records into (one compact card:
               label · queue name that wraps normally · status pill on the right) */}
@@ -6284,9 +6297,11 @@ function CheckView() {
         <div className="panel overflow-hidden fade-up">
 
           {/* ── Car image header ── */}
-          <div className="flex flex-col items-center pt-5 pb-3 gap-2"
+          <div className="relative flex flex-col items-center pt-5 pb-3 gap-2"
             style={{ background: 'linear-gradient(180deg,#e0f2fe,#f0f9ff)' }}>
-            <CarTopView color={colorHex} width={140} />
+            <CarReadings cells={row?.cells}>
+              <CarTopView color={colorHex} width={140} />
+            </CarReadings>
             <div className="flex items-center gap-2 mt-1">
               {carStatus && (
                 <span className="badge text-[11px] font-bold px-2.5 py-1"
