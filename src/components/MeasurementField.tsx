@@ -10,6 +10,7 @@ import { useMemo, useState } from 'react'
 import { History } from 'lucide-react'
 import type { TrackRow } from '../lib/excelTracking'
 import { MILEAGE_MAX_KM, SOC_MIN, TIRE_MIN_KPA, TIRE_MIN_PSI, mileageHigh, socLow, tireLow } from '../lib/readingAlerts'
+import { V12_KEY, formatV12Input, v12Problem } from '../lib/voltage12'
 
 const fmtDay = (t: number) => {
   const d = new Date(t)
@@ -32,30 +33,36 @@ export function readingsOf(row: TrackRow | null, cellKey: string, label?: string
   return out
 }
 
-export function MeasurementField({ label, value, onChange, row, cellKey, columnLabel }: {
+export function MeasurementField({ label, value, onChange, row, cellKey, columnLabel, showMissing }: {
   label: string
   value: string
   onChange: (v: string) => void
   row: TrackRow | null
   cellKey: string
   columnLabel?: string
+  /** Save was pressed — a required field that is empty or wrong turns red (12V, 07/12) */
+  showMissing?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const readings = useMemo(() => readingsOf(row, cellKey, columnLabel), [row, cellKey, columnLabel])
   const past = readings.slice(0, -1)          // everything before the current value
   const latest = readings[readings.length - 1]
   // out of range (07/12): battery under 20 %, mileage over 35 km → red, blinking, the rule under the field
+  // 12V (07/12): required, at most 2 digits before the point — "134" turns into "13.4" while typing
+  const isV12 = cellKey === V12_KEY
+  const v12Msg = isV12 ? v12Problem(value) : ''
   const bad = cellKey === '% SOC' && socLow(value) ? `ต่ำกว่า ${SOC_MIN}%`
-    : cellKey === 'Mileage' && mileageHigh(value) ? `เกิน ${MILEAGE_MAX_KM} km` : ''
+    : cellKey === 'Mileage' && mileageHigh(value) ? `เกิน ${MILEAGE_MAX_KM} km`
+    : isV12 && v12Msg && (showMissing || value.trim() !== '') ? v12Msg : ''
 
   return (
     <div>
       <div className="flex items-center gap-2">
         <span className="text-[11.5px] shrink-0" style={{ color: bad ? '#dc2626' : 'var(--muted)', width: 118 }}>
-          {label}{bad && <span className="block text-[10.5px] font-bold">⚠ {bad}</span>}
+          {label}{isV12 && <span style={{ color: '#dc2626' }}> *</span>}{bad && <span className="block text-[10.5px] font-bold">⚠ {bad}</span>}
         </span>
-        <input value={value} onChange={e => onChange(e.target.value)} inputMode="decimal" placeholder="กรอกค่า…"
-          className={`flex-1 min-w-0 rounded-lg px-2.5 py-2 text-[13px] outline-none${bad ? ' font-bold alarm-blink' : ''}`} data-reading-bad={bad ? cellKey : undefined}
+        <input value={value} onChange={e => onChange(isV12 ? formatV12Input(e.target.value) : e.target.value)} inputMode="decimal" placeholder={isV12 ? 'เช่น 13.24' : 'กรอกค่า…'}
+          className={`flex-1 min-w-0 rounded-lg px-2.5 py-2 text-[13px] outline-none${bad && !isV12 ? ' font-bold alarm-blink' : bad ? ' font-bold' : ''}`} data-reading-bad={bad ? cellKey : undefined}
           style={{ background: bad ? '#fef2f2' : 'var(--chip)', border: `1px solid ${bad ? '#dc2626' : 'var(--line)'}`, color: bad ? '#dc2626' : undefined }} />
         {/* latest reading — tap to unfold the ones before it */}
         <button onClick={() => past.length && setOpen(v => !v)} disabled={!past.length}

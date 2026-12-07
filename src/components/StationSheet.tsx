@@ -25,6 +25,7 @@ import { REPAIR_STATUSES } from '../lib/damageLabel'
 import { VIN_PHOTO_CELL, DASH_PHOTO_CELL } from '../lib/trackingColumns'
 import { ReadingsAlert } from './ReadingsAlert'
 import { fillFromReading } from '../lib/dashRead'
+import { V12_KEY, v12Problem } from '../lib/voltage12'
 import { alertsKey, formAlerts, type ReadingAlert } from '../lib/readingAlerts'
 import type { Unit, DamageInput } from '../types'
 import type { TrackRow } from '../lib/excelTracking'
@@ -131,6 +132,7 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
     setNgList(l => l.map(e => (e.id === id ? { ...e, ...patch } : e)))
 
   const savedRef = useRef(false) // double-tap guard — a 2nd save duplicates defects
+  const [v12Missing, setV12Missing] = useState(false) // Save pressed without a valid 12V → the field turns red
   const [alertAsk, setAlertAsk] = useState<ReadingAlert[] | null>(null) // readings out of range, waiting for "ยืนยันบันทึก"
   const alertOkRef = useRef<string | null>(null)                         // the exact set the operator already confirmed
   // the AI just filled the form from the dashboard photo → warn right away if anything is out of range (07/12)
@@ -163,6 +165,9 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
       toast('err', 'กรุณาถ่ายรูปหน้าปัด 1 รูปก่อนบันทึก')
       return
     }
+    // แบต 12V บังคับ และต้องเป็นรูป 13.24 (07/12 — พนักงานพิมพ์ 134)
+    const v12Msg = v12Problem(meas[V12_KEY] ?? '')
+    if (v12Msg) { setV12Missing(true); toast('err', `แบต 12V: ${v12Msg}`); return }
     if (needVinPhoto) {
       toast('err', 'กรุณาถ่ายรูปเลขวิน (Export Label) 1 รูป — บังคับเฉพาะครั้งแรกของคันนี้')
       return
@@ -318,7 +323,7 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
           onRead={(r) => { setMeas(m => fillFromReading(m, r).values); setReadTick(t => t + 1) }} />
         {MEASUREMENTS.map(m => (
           <MeasurementField key={m.key} label={m.label} cellKey={m.key} columnLabel={colLabel(m.key)} row={row}
-            value={meas[m.key] ?? ''} onChange={v => setMeas(s => ({ ...s, [m.key]: v }))} />
+            value={meas[m.key] ?? ''} onChange={v => setMeas(s => ({ ...s, [m.key]: v }))} showMissing={v12Missing} />
         ))}
         <TirePressureField label={TIRE_LABEL} row={row} values={meas}
           onChange={(k, v) => setMeas(s => ({ ...s, [k]: v }))} />
