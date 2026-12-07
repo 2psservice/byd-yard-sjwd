@@ -8,11 +8,11 @@
 
 import { evQrKey, evQrLink, validHead } from '../../../src/lib/evQr'
 
-interface Env { SUPABASE_URL?: string; SUPABASE_ANON_KEY?: string; LOGIN_PEPPER?: string }
+interface Env { SUPABASE_URL?: string; SUPABASE_ANON_KEY?: string; LOGIN_PEPPER?: string; EV_QR_SECRET?: string }
 type Ctx = { request: Request; env: Env }
 
 export const onRequestPost = async ({ request, env }: Ctx): Promise<Response> => {
-  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY || !env.LOGIN_PEPPER) return new Response('not configured', { status: 501 })
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY || !(env.EV_QR_SECRET || env.LOGIN_PEPPER)) return new Response('not configured', { status: 501 })
   const token = request.headers.get('x-sjwd-token') || ''
   if (!token) return new Response('login required', { status: 401 })
   const ok = await fetch(`${env.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/rpc/sjwd_session_ok`, {
@@ -27,6 +27,6 @@ export const onRequestPost = async ({ request, env }: Ctx): Promise<Response> =>
   const site = typeof body.site === 'string' ? body.site : ''
   const head = validHead(body.head)
   if (!site || !head) return new Response('bad request', { status: 400 })
-  const k = await evQrKey(env.LOGIN_PEPPER, site, head)
+  const k = await evQrKey((env.EV_QR_SECRET || env.LOGIN_PEPPER)!, site, head)
   return Response.json({ link: evQrLink(new URL(request.url).origin, site, head, k) }, { headers: { 'cache-control': 'no-store' } })
 }
