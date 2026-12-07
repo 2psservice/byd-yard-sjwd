@@ -6139,6 +6139,10 @@ function CheckView() {
   useEffect(() => { loadFromIdb(); loadFromSupabase() }, [loadFromIdb, loadFromSupabase])
 
   const row  = vin ? (trackingRows.find(r => r.vin === vin) ?? null) : null
+  // ค่าผิดปกติ (แบต < 20% · ไมล์ > 35 km · ลมยางต่ำ) → popup + เสียงเตือนครั้งเดียวต่อการสแกน (07/12)
+  const [alertAck, setAlertAck] = useState<string | null>(null)
+  useEffect(() => { if (!vin) setAlertAck(null) }, [vin]) // scanning the car again warns again
+  const checkAlerts = useMemo(() => readingAlerts(row?.cells), [row?.cells])
   // raw-store fallback — a gated-out car falls off the site-scoped list, but
   // its adopted cloud copy must still show here (defects included)
   const rawUnit = useYard(s => (vin ? s.units[vin] : undefined))
@@ -6393,6 +6397,10 @@ function CheckView() {
         </div>
       )}
 
+      {vin && checkAlerts.length > 0 && alertAck !== vin && (
+        <ReadingsAlert vin={vin} model={unit?.modelName ?? row?.cells['Model name'] ?? row?.cells['Model']} alerts={checkAlerts}
+          onConfirm={() => setAlertAck(vin)} />
+      )}
       {(row || unit) && vin && ctab === 'info' && (
         <div className="panel overflow-hidden fade-up">
 
