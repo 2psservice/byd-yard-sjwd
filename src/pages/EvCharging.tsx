@@ -5,7 +5,8 @@
  * เลือกรุ่น / วันละกี่คัน / วันเริ่มแผน ก่อนดาวน์โหลด — ดู lib/evExcel.ts
  */
 import { useEffect, useMemo, useState } from 'react'
-import { BatteryCharging, Download, Pencil, Search } from 'lucide-react'
+import { BatteryCharging, Download, Pencil, QrCode, Search } from 'lucide-react'
+import { EvQrStickers } from '../components/EvQrStickers'
 import { useYard } from '../store/useYard'
 import { useEvCharging } from '../store/useEvCharging'
 import { useTracking, useTrackingRows } from '../store/useTracking'
@@ -246,6 +247,7 @@ export function EvCharging() {
   const [q, setQ] = useState('')
   const [view, setView] = useState<{ photos: string[]; i: number } | null>(null)
   const [planOpen, setPlanOpen] = useState(false)
+  const [qrOpen, setQrOpen] = useState(false)
 
   useEffect(() => { useEvCharging.getState().load(site ?? null, dayStart(from)).catch(() => {}) }, [site, from])
 
@@ -292,6 +294,10 @@ export function EvCharging() {
           <input type="date" value={to} min={from} onChange={(e) => e.target.value && setTo(e.target.value)} aria-label="ถึงวันที่"
             className="bg-transparent outline-none text-[13px] font-bold tabular" style={{ color: 'var(--brand)' }} />
         </label>
+        {/* QR stickers for the chargers: finish a charge by scanning, no login (07/12) */}
+        <button className="btn px-3 py-2 text-[12.5px]" onClick={() => setQrOpen(true)} data-evqr-open>
+          <QrCode size={14} /> QR หัวชาร์จ
+        </button>
         <button className="btn btn-primary px-3 py-2 text-[12.5px]" onClick={() => setPlanOpen(true)} data-ev-export
           title="ไฟล์แผนชาร์จแบต 3 ชีต: Plan / Actual รายวัน · รายชื่อรถตามแผน · รูปก่อน-หลังชาร์จ">
           <Download size={14} /> Export Excel
@@ -421,6 +427,7 @@ export function EvCharging() {
       {view && <PhotoLightbox photos={view.photos} index={view.i} onClose={() => setView(null)} />}
       {editing && <EvTimeDialog c={editing} onClose={() => setEditing(null)} />}
       {planOpen && <EvPlanDialog site={site ?? null} ranged={ranged} from={from} to={to} onClose={() => setPlanOpen(false)} />}
+      <EvQrStickers open={qrOpen} onClose={() => setQrOpen(false)} />
     </div>
   )
 }
