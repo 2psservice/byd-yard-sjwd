@@ -2,9 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement, useState, act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
-/** รูปหน้าปัด — บังคับถ่ายทุกครั้งก่อน Save ที่ PM / PDI / FINAL (ไม่มี AI · กรอกค่าเอง) */
-const compressImage = vi.fn()
-vi.mock('../src/lib/photo', () => ({ compressImage: (f: File, w: number) => compressImage(f, w), compressToDataUrl: vi.fn() }))
+/** รูปหน้าปัด — บังคับถ่ายทุกครั้งก่อน Save ที่ PM / PDI / FINAL · 04/12: AI อ่านรูปแล้วเสนอค่าให้ฟอร์ม (ถ้าตั้งค่าไว้) */
+const compressToDataUrl = vi.fn()
+const storePhoto = vi.fn()
+const readDash = vi.fn()
+vi.mock('../src/lib/photo', () => ({ compressToDataUrl: (f: File, w: number) => compressToDataUrl(f, w) }))
+vi.mock('../src/lib/photoStore', () => ({ storePhoto: (d: string) => storePhoto(d), setPhotoSessionToken: () => {} }))
+vi.mock('../src/lib/dashRead', async (orig) => ({ ...(await orig<typeof import('../src/lib/dashRead')>()), readDash: (d: string) => readDash(d) }))
 
 const { DashCapture } = await import('../src/components/DashCapture')
 const { TirePressureField, TIRE_LABEL, joinTirePressure } = await import('../src/components/MeasurementField')
@@ -17,7 +21,7 @@ const mount = async (el: ReturnType<typeof createElement>) => {
   await act(async () => { root!.render(el) })
   return host
 }
-afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ''; compressImage.mockReset() })
+afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ''; compressToDataUrl.mockReset(); storePhoto.mockReset(); readDash.mockReset() })
 
 describe('DashCapture', () => {
   it('ยังไม่ถ่าย → บอกว่าต้องถ่ายก่อน Save มีปุ่มกล้อง', async () => {
@@ -32,7 +36,8 @@ describe('DashCapture', () => {
   })
 
   it('ถ่ายรูป → ย่อ 1280px อัปโหลด แล้วโชว์รูปย่อ + ปุ่มถ่ายใหม่', async () => {
-    compressImage.mockResolvedValue('/api/photos/d/x.jpg')
+    compressToDataUrl.mockResolvedValue('data:image/jpeg;base64,AAAA')
+    storePhoto.mockResolvedValue('/api/photos/d/x.jpg')
     const Form = () => {
       const [photo, setPhoto] = useState('')
       return createElement(DashCapture, { photo, onPhoto: setPhoto, accent: '#2563eb' })
@@ -42,9 +47,45 @@ describe('DashCapture', () => {
     const file = new File([new Uint8Array([1])], 'dash.jpg', { type: 'image/jpeg' })
     Object.defineProperty(input, 'files', { value: [file] })
     await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
-    expect(compressImage).toHaveBeenCalledWith(file, 1280)
+    expect(compressToDataUrl).toHaveBeenCalledWith(file, 1280)
+    expect(storePhoto).toHaveBeenCalledWith('data:image/jpeg;base64,AAAA')
     expect(host.querySelector('img')?.getAttribute('src')).toBe('/api/photos/d/x.jpg')
     expect(host.textContent).toContain('ถ่ายใหม่')
+    expect(readDash).not.toHaveBeenCalled() // ฟอร์มที่ไม่รับค่า (ไม่มี onRead) ไม่เสียค่าอ่านรูป
+  })
+
+  const shoot = async (onRead: (r: unknown) => void) => {
+    compressToDataUrl.mockResolvedValue('data:image/jpeg;base64,AAAA')
+    storePhoto.mockResolvedValue('/api/photos/d/x.jpg')
+    const Form = () => {
+      const [photo, setPhoto] = useState('')
+      return createElement(DashCapture, { photo, onPhoto: setPhoto, accent: '#2563eb', onRead })
+    }
+    const host = await mount(createElement(Form))
+    const input = host.querySelector('input[type=file]') as HTMLInputElement
+    Object.defineProperty(input, 'files', { value: [new File([new Uint8Array([1])], 'dash.jpg', { type: 'image/jpeg' })] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    return host
+  }
+
+  it('AI อ่านรูปได้ → ส่งค่าให้ฟอร์ม และบอกว่าอ่านได้อะไร ให้ตรวจก่อน Save', async () => {
+    const reading = { soc: 28, odoKm: 12, tire: { fl: 317, fr: 300, rl: 347, rr: 345 }, tireUnit: 'kPa' }
+    readDash.mockResolvedValue(reading)
+    const onRead = vi.fn()
+    const host = await shoot(onRead)
+    expect(readDash).toHaveBeenCalledWith('data:image/jpeg;base64,AAAA') // รูปที่ย่อแล้ว ไม่ใช่ URL
+    expect(onRead).toHaveBeenCalledWith(reading)
+    expect(host.textContent).toContain('SOC 28% · ODO 12 km · ลมยาง 317 / 300 / 347 / 345 kPa')
+    expect(host.textContent).toContain('ตรวจให้ตรงกับรูปก่อน Save')
+  })
+
+  it('AI อ่านไม่ได้ / ยังไม่ตั้งค่า → รูปยังอยู่ ไม่เติมอะไร พนักงานกรอกเองเหมือนเดิม', async () => {
+    readDash.mockResolvedValue(null)
+    const onRead = vi.fn()
+    const host = await shoot(onRead)
+    expect(onRead).not.toHaveBeenCalled()
+    expect(host.querySelector('img')?.getAttribute('src')).toBe('/api/photos/d/x.jpg')
+    expect(host.textContent).toContain('กรอกค่าให้ตรงกับรูป')
   })
 })
 

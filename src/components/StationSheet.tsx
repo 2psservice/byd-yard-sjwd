@@ -24,6 +24,7 @@ import { CheckItemRow } from './CheckItemRow'
 import { REPAIR_STATUSES } from '../lib/damageLabel'
 import { VIN_PHOTO_CELL, DASH_PHOTO_CELL } from '../lib/trackingColumns'
 import { MileageWarn } from './MileageWarn'
+import { fillFromReading } from '../lib/dashRead'
 import { MILEAGE_LIMIT_KM, mileageKm } from '../lib/mileage'
 import type { Unit, DamageInput } from '../types'
 import type { TrackRow } from '../lib/excelTracking'
@@ -299,7 +300,8 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
         <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
           ค่าที่วัดได้ <span style={{ color: 'var(--faint)' }}>· ล่าสุดทางขวา — แตะเพื่อดูค่าที่บันทึกไว้ทั้งหมด</span>
         </div>
-        <DashCapture photo={dashPhoto} onPhoto={setDashPhoto} accent={accent} missing={dashMissing} />
+        <DashCapture photo={dashPhoto} onPhoto={setDashPhoto} accent={accent} missing={dashMissing}
+          onRead={(r) => setMeas(m => fillFromReading(m, r).values)} />
         {MEASUREMENTS.map(m => (
           <MeasurementField key={m.key} label={m.label} cellKey={m.key} columnLabel={colLabel(m.key)} row={row}
             value={meas[m.key] ?? ''} onChange={v => setMeas(s => ({ ...s, [m.key]: v }))} />
