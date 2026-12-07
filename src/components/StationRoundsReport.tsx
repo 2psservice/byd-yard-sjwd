@@ -19,6 +19,7 @@ import { parseCellDate } from '../lib/trackingColumns'
 import { MEAS, buildRegisterRows, maxRoundCount, exportRegister } from '../lib/roundsRegister'
 import { dayKeyOfTs, type ReportCtx } from '../lib/opsReport'
 import { dayKeyOf, DayPicker } from '../pages/Grouping'
+import { useCarDetail } from './CarDetailLink'
 
 const SHOW_CAP = 400
 
@@ -33,6 +34,7 @@ export function StationRoundsReport({ ctx, roundKeys, roundLabel, title, fileBas
   const columns = useTracking((s) => s.columns)
   const toast = useYard((s) => s.toast)
   const [q, setQ] = useState('')
+  const car = useCarDetail() // 07/12: VINs copyable, a row click opens the car popup
   // starts on today, not "ทุกวัน" — opening the tab to thousands of rows was
   // exactly the problem the day picker was added to solve; today's the day
   // the office actually walked in wanting to check
@@ -116,7 +118,8 @@ export function StationRoundsReport({ ctx, roundKeys, roundLabel, title, fileBas
         </button>
       </div>
       <div className="panel overflow-hidden">
-      <div className="overflow-x-auto">
+      {car.popup}
+      <div className="overflow-x-auto allow-select">
         <table className="text-[11.5px] tabular" style={{ borderCollapse: 'collapse', minWidth: '100%' }}>
           <thead>
             <tr style={{ background: 'var(--chip)' }}>
@@ -146,7 +149,7 @@ export function StationRoundsReport({ ctx, roundKeys, roundLabel, title, fileBas
           </thead>
           <tbody>
             {shown.map((r, i) => (
-              <tr key={r.vin} className="hover:bg-chip">
+              <tr key={r.vin} className="hover:bg-chip" {...car.rowProps(r.vin)}>
                 <td className="px-2.5 py-1.5 text-center" style={{ color: 'var(--faint)', borderBottom: '1px solid var(--line)' }}>{i + 1}</td>
                 <td className="px-2.5 py-1.5 vin font-semibold whitespace-nowrap"
                   style={{ position: 'sticky', left: 0, zIndex: 5, background: 'var(--panel, #fff)', borderBottom: '1px solid var(--line)' }}>{r.vin}</td>
