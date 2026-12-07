@@ -24,6 +24,7 @@ import type { DbDamage, DbUnit } from '../lib/database.types'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { setPhotoSessionToken } from '../lib/photoStore'
 import { setDashSessionToken } from '../lib/dashRead'
+import { setTtsSessionToken } from '../lib/tts'
 
 export interface Toast { id: number; kind: 'ok' | 'err' | 'info'; msg: string }
 let tid = 0
@@ -2630,6 +2631,7 @@ export const useYard = create<YardState>()(
 // อัปโหลดรูปแนบโทเค็นเซสชันของผู้ที่ล็อกอิน (functions/api/photos ตรวจ)
 setPhotoSessionToken(() => useYard.getState().sessionToken)
 setDashSessionToken(() => useYard.getState().sessionToken)
+setTtsSessionToken(() => useYard.getState().sessionToken)
 
 // ── units → IndexedDB write-through (yard-plan boot cache) ──────────────────
 // localStorage caps at ~5 MB and fails SILENTLY past it — with ~2,000 cars +
