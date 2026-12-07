@@ -1,16 +1,17 @@
-import { useMemo, useRef, useState, type CSSProperties } from 'react'
-import { ChevronLeft, ChevronRight, FileSpreadsheet, Search, Upload } from 'lucide-react'
+import { useMemo, useState, type CSSProperties } from 'react'
+import { ChevronLeft, ChevronRight, FileSpreadsheet, GitCompare, Search } from 'lucide-react'
 import { useYard } from '../store/useYard'
 import { useTracking } from '../store/useTracking'
-import { parseTrackingWorkbook, type ParseResult } from '../lib/excelTracking'
+import type { ParseResult } from '../lib/excelTracking'
 import { coDay, compareCoFile, diffKind, fileHasStaleOpenRow, statusClass, statusText, systemOrigin, type StatusClass, type Wound } from '../lib/coCompare'
 import { exportCoCompareExcel } from '../lib/coCompareExcel'
 import { useCarDetail } from './CarDetailLink'
 import type { Unit } from '../types'
 
 /**
- * Damages → เทียบไฟล์ Co (07/12): the admin picks the Co-Inspection file and sees, for this yard,
- * which wounds the system and the file disagree on. Read-only — nothing is written anywhere.
+ * Import → นำเข้า Co Inspection (07/12): once the Co file is read, this yard's cars are compared with it
+ * wound by wound — before the import is confirmed, and again after it (what still differs).
+ * Read-only — nothing is written anywhere.
  */
 
 const PAGE = 20
@@ -54,14 +55,17 @@ function WoundText({ w }: { w: Wound }) {
   )
 }
 
-export function CoCompare({ units, hidden }: { units: Unit[]; hidden?: boolean }) {
+export function CoCompare({ units, parsed, fileName, after, onClose }: {
+  units: Unit[]
+  /** the Co file the import page has just read */
+  parsed: ParseResult
+  fileName: string
+  /** false = before the import is confirmed · true = after it (what still differs) */
+  after: boolean
+  onClose?: () => void
+}) {
   const yardName = useYard((s) => s.sites.find((x) => x.id === s.currentSite)?.name ?? '')
   const trackRows = useTracking((s) => s.rows)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const [fileName, setFileName] = useState('')
-  const [parsed, setParsed] = useState<ParseResult | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const [includeGone, setIncludeGone] = useState(false)
   const [tab, setTab] = useState<Tab>('statusDiff')
   const [q, setQ] = useState('')
@@ -69,28 +73,12 @@ export function CoCompare({ units, hidden }: { units: Unit[]; hidden?: boolean }
   const [exporting, setExporting] = useState(false)
   const car = useCarDetail()
 
-  const pick = async (f: File | undefined) => {
-    if (!f) return
-    setBusy(true); setError('')
-    try {
-      const res = await parseTrackingWorkbook(f)
-      if (!res.defects.length) throw new Error('ไม่พบชีต Defect-Yard / Defect-Factory ในไฟล์นี้')
-      setParsed(res); setFileName(f.name); setPage(1)
-    } catch (e: any) {
-      setError(e?.message || 'อ่านไฟล์ไม่สำเร็จ')
-    } finally { setBusy(false); if (inputRef.current) inputRef.current.value = '' }
-  }
-
-  const result = useMemo(() => {
-    if (!parsed) return null
-    return compareCoFile({
-      units, fileDefects: parsed.defects, trackRows, includeGone,
-      fileGoneVins: new Set((parsed.gateOutRows ?? []).map((r) => r.vin)),
-    })
-  }, [parsed, units, trackRows, includeGone])
+  const result = useMemo(() => compareCoFile({
+    units, fileDefects: parsed.defects, trackRows, includeGone,
+    fileGoneVins: new Set((parsed.gateOutRows ?? []).map((r) => r.vin)),
+  }), [parsed, units, trackRows, includeGone])
 
   const list = useMemo(() => {
-    if (!result) return [] as unknown[]
     const qq = q.trim().toUpperCase()
     const all: { vin: string }[] = result[tab]
     return qq ? all.filter((x) => x.vin.includes(qq)) : all
@@ -99,44 +87,35 @@ export function CoCompare({ units, hidden }: { units: Unit[]; hidden?: boolean }
   const rows = list.slice((page - 1) * PAGE, page * PAGE)
 
   const doExport = async () => {
-    if (!result) return
     setExporting(true)
-    try { await exportCoCompareExcel(result, { fileName, yard: yardName, includeGone }) } finally { setExporting(false) }
+    try { await exportCoCompareExcel(result, { fileName, yard: yardName, includeGone, after }) } finally { setExporting(false) }
   }
 
-  const sheetInfo = parsed?.defectSheets.map((s) => `${s.sheet} ${s.rows.toLocaleString()} แถว`).join(' · ')
-  const th = (h: string) => <th key={h} className="text-left px-4 py-2.5 text-[11.5px] font-bold whitespace-nowrap" style={{ color: 'var(--muted)' }}>{h}</th>
+  const th = (h: string) => <th key={h} className="text-left px-3 py-2 text-[11.5px] font-bold whitespace-nowrap" style={{ color: 'var(--muted)' }}>{h}</th>
 
   return (
-    <div hidden={hidden}>
-      {/* file + options */}
-      <div className="panel p-4 mb-4 flex flex-wrap items-center gap-3">
-        <input ref={inputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => pick(e.target.files?.[0])} />
-        <button className="btn btn-primary" disabled={busy} onClick={() => inputRef.current?.click()}>
-          <Upload size={15} /> {busy ? 'กำลังอ่านไฟล์…' : parsed ? 'เปลี่ยนไฟล์ Co' : 'เลือกไฟล์ Co'}
-        </button>
-        <div className="min-w-0 flex-1">
-          {parsed ? (
-            <>
-              <div className="text-[13px] font-semibold truncate">{fileName}</div>
-              <div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>{sheetInfo}</div>
-            </>
-          ) : (
-            <div className="text-[12.5px]" style={{ color: 'var(--muted)' }}>
-              เลือกไฟล์ Defect list Co-inspection แล้วระบบจะเทียบแผลของรถยาร์ด <b>{yardName || '—'}</b> กับไฟล์ทีละคัน ไม่มีการแก้ข้อมูลในระบบ
-            </div>
-          )}
-          {error && <div className="text-[12px] mt-1" style={{ color: '#dc2626' }}>{error}</div>}
-        </div>
-        <label className="flex items-center gap-1.5 text-[12.5px] cursor-pointer select-none" style={{ color: 'var(--muted)' }}>
+    <div className="mt-3 pt-3 border-t hairline" data-co-compare>
+      <div className="flex items-center gap-2 flex-wrap mb-1">
+        <GitCompare size={15} style={{ color: '#0891b2' }} />
+        <span className="font-semibold text-[13.5px]">เทียบแผลกับระบบ</span>
+        <span className="px-2 py-0.5 rounded-md text-[11.5px] font-bold" style={after ? { color: '#16a34a', background: 'rgba(22,163,74,0.1)' } : { color: '#0891b2', background: 'rgba(8,145,178,0.1)' }}>
+          {after ? 'หลังนำเข้า · ที่ยังไม่ตรง' : 'ก่อนนำเข้า'}
+        </span>
+        <label className="flex items-center gap-1.5 text-[12px] cursor-pointer select-none ml-auto" style={{ color: 'var(--muted)' }}>
           <input type="checkbox" checked={includeGone} onChange={(e) => { setIncludeGone(e.target.checked); setPage(1) }} /> รวมรถที่ Gate out แล้ว
         </label>
-        <button className="btn btn-ghost" disabled={!result || exporting} onClick={doExport}>
+        <button className="btn btn-ghost" disabled={exporting} onClick={doExport}>
           <FileSpreadsheet size={15} /> {exporting ? 'กำลังสร้างไฟล์…' : 'Export Excel'}
         </button>
+        {onClose && <button className="btn" onClick={onClose}>ปิด</button>}
+      </div>
+      <div className="text-[11.5px] mb-2" style={{ color: 'var(--muted)' }}>
+        {after
+          ? <>{fileName} · แผลที่บันทึกในระบบเทียบกับไฟล์ หลังนำเข้าแล้ว รายการที่เหลือคือที่ต้องตามแก้ (ในไฟล์ หรือในระบบ)</>
+          : <>ถ้ากดยืนยัน แผลที่มาจากไฟล์ Co จะอัปเดตตามไฟล์ และแผลที่บันทึกในแอปจะปิดตามไฟล์ถ้าไฟล์ปิดแล้ว · ตารางนี้ไม่แก้ข้อมูลในระบบ</>}
       </div>
 
-      {result && (
+      {(
         <>
           <div className="text-[12.5px] mb-3" style={{ color: 'var(--muted)' }}>
             เทียบรถ <b style={{ color: 'var(--ink)' }}>{result.cars.toLocaleString()}</b> คันในยาร์ด {yardName} · แผลตรงกัน {result.same.toLocaleString()}
@@ -165,7 +144,7 @@ export function CoCompare({ units, hidden }: { units: Unit[]; hidden?: boolean }
             </div>
           </div>
 
-          <div className="panel overflow-hidden">
+          <div className="rounded-xl border hairline overflow-hidden">
             <div className="overflow-x-auto allow-select">
               <table className="w-full text-[13px]">
                 <thead>
@@ -181,40 +160,40 @@ export function CoCompare({ units, hidden }: { units: Unit[]; hidden?: boolean }
                   )}
                   {tab === 'onlySystem' && (rows as Wound[]).map((w, i) => (
                     <tr key={`${w.vin}${i}`} className="hover:bg-chip transition-colors" {...car.rowProps(w.vin)}>
-                      <td className="px-4 py-3"><Car w={w} /></td>
-                      <td className="px-4 py-3"><WoundText w={w} /></td>
-                      <td className="px-4 py-3 whitespace-nowrap tabular" style={{ color: 'var(--muted)' }}>{day(w.current.at)}</td>
-                      <td className="px-4 py-3"><StatusPill w={w} /></td>
-                      <td className="px-4 py-3 whitespace-nowrap tabular" style={{ color: 'var(--muted)' }}>{day(w.current.repairDate)}</td>
-                      <td className="px-4 py-3 whitespace-nowrap text-[12px]">{systemOrigin(w.current)}</td>
+                      <td className="px-3 py-2.5"><Car w={w} /></td>
+                      <td className="px-3 py-2.5"><WoundText w={w} /></td>
+                      <td className="px-3 py-2.5 whitespace-nowrap tabular" style={{ color: 'var(--muted)' }}>{day(w.current.at)}</td>
+                      <td className="px-3 py-2.5"><StatusPill w={w} /></td>
+                      <td className="px-3 py-2.5 whitespace-nowrap tabular" style={{ color: 'var(--muted)' }}>{day(w.current.repairDate)}</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-[12px]">{systemOrigin(w.current)}</td>
                     </tr>
                   ))}
                   {tab === 'onlyFile' && (rows as Wound[]).map((w, i) => (
                     <tr key={`${w.vin}${i}`} className="hover:bg-chip transition-colors" {...car.rowProps(w.vin)}>
-                      <td className="px-4 py-3"><Car w={w} /></td>
-                      <td className="px-4 py-3"><WoundText w={w} /></td>
-                      <td className="px-4 py-3 whitespace-nowrap">{w.current.categoryNG ?? '—'}<div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>{w.current.categoryRepair ?? '—'}</div></td>
-                      <td className="px-4 py-3 whitespace-nowrap">{w.current.incharge ?? '—'}</td>
-                      <td className="px-4 py-3 whitespace-nowrap tabular" style={{ color: 'var(--muted)' }}>{day(w.current.at)}</td>
-                      <td className="px-4 py-3"><StatusPill w={w} /></td>
-                      <td className="px-4 py-3 whitespace-nowrap tabular" style={{ color: 'var(--muted)' }}>{day(w.current.repairDate)}</td>
-                      <td className="px-4 py-3 whitespace-nowrap text-[12px]">{w.current.by}</td>
+                      <td className="px-3 py-2.5"><Car w={w} /></td>
+                      <td className="px-3 py-2.5"><WoundText w={w} /></td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">{w.current.categoryNG ?? '—'}<div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>{w.current.categoryRepair ?? '—'}</div></td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">{w.current.incharge ?? '—'}</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap tabular" style={{ color: 'var(--muted)' }}>{day(w.current.at)}</td>
+                      <td className="px-3 py-2.5"><StatusPill w={w} /></td>
+                      <td className="px-3 py-2.5 whitespace-nowrap tabular" style={{ color: 'var(--muted)' }}>{day(w.current.repairDate)}</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-[12px]">{w.current.by}</td>
                     </tr>
                   ))}
                   {tab === 'statusDiff' && (rows as ReturnType<typeof compareCoFile>['statusDiff']).map((d, i) => (
                     <tr key={`${d.vin}${i}`} className="hover:bg-chip transition-colors" {...car.rowProps(d.vin)}>
-                      <td className="px-4 py-3"><Car w={d} /></td>
-                      <td className="px-4 py-3"><WoundText w={d.file} /></td>
-                      <td className="px-4 py-3 whitespace-nowrap">
+                      <td className="px-3 py-2.5"><Car w={d} /></td>
+                      <td className="px-3 py-2.5"><WoundText w={d.file} /></td>
+                      <td className="px-3 py-2.5">
                         <StatusPill w={d.system} />
                         <div className="text-[11.5px] mt-1" style={{ color: 'var(--muted)' }}>{d.system.current.repairDate ? `ซ่อม ${day(d.system.current.repairDate)} · ` : ''}{systemOrigin(d.system.current)}</div>
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
+                      <td className="px-3 py-2.5">
                         <StatusPill w={d.file} />
                         <div className="text-[11.5px] mt-1 tabular" style={{ color: 'var(--muted)' }}>{d.file.current.repairDate ? `ซ่อม ${day(d.file.current.repairDate)}` : '—'}</div>
                       </td>
-                      <td className="px-4 py-3 text-[12.5px]">
-                        <div className="font-semibold whitespace-nowrap" style={{ color: statusClass(d.system.current) === 'open' ? '#dc2626' : statusClass(d.file.current) === 'open' ? '#d97706' : 'var(--muted)' }}>{diffKind(d)}</div>
+                      <td className="px-3 py-2.5 text-[12.5px]">
+                        <div className="font-semibold" style={{ minWidth: 150, color: statusClass(d.system.current) === 'open' ? '#dc2626' : statusClass(d.file.current) === 'open' ? '#d97706' : 'var(--muted)' }}>{diffKind(d)}</div>
                         {fileHasStaleOpenRow(d) && <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--muted)' }}>ไฟล์ลงแผลนี้ {d.file.records.length} แถว แถวเก่ายังเป็น Waiting Repair</div>}
                       </td>
                     </tr>
@@ -222,7 +201,7 @@ export function CoCompare({ units, hidden }: { units: Unit[]; hidden?: boolean }
                 </tbody>
               </table>
             </div>
-            <div className="flex items-center justify-between px-4 py-3 border-t hairline">
+            <div className="flex items-center justify-between px-3 py-2.5 border-t hairline">
               <div className="text-[12px]" style={{ color: 'var(--muted)' }}>{list.length.toLocaleString()} รายการ · คลิกแถวเพื่อเปิดข้อมูลรถ</div>
               <div className="flex items-center gap-2">
                 <button className="btn p-1.5" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}><ChevronLeft size={14} /></button>

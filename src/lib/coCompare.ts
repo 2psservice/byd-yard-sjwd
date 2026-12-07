@@ -60,11 +60,25 @@ export interface CoCompareResult {
 
 const norm = (s?: string) => (s ?? '').toLowerCase().replace(/[\s._\-/()]+/g, '')
 
+// a real Co file has tens of thousands of rows naming the same few hundred parts / defects —
+// look each wording up in the master list once
+const partCache = new Map<string, string>(), defectCache = new Map<string, string>()
+const partEn = (d: Damage) => {
+  const k = `${d.area}\u0000${d.areaTh ?? ''}`
+  let v = partCache.get(k); if (v === undefined) { v = partBilingual(d).en; partCache.set(k, v) }
+  return v
+}
+const defectEn = (d: Damage) => {
+  const k = `${d.item ?? ''}\u0000${d.itemTh ?? ''}\u0000${d.type}\u0000${d.note ?? ''}`
+  let v = defectCache.get(k); if (v === undefined) { v = defectBilingual(d).en; defectCache.set(k, v) }
+  return v
+}
+
 /** every way this wound can be named: the master-list English pair, and the raw texts (EN / TH) */
 function woundKeys(d: Damage): Set<string> {
   const keys = new Set<string>()
   const add = (a?: string, t?: string) => { const na = norm(a), nt = norm(t); if (na && nt && na !== '—' && nt !== '—') keys.add(`${na}|${nt}`) }
-  add(partBilingual(d).en, defectBilingual(d).en)
+  add(partEn(d), defectEn(d))
   for (const a of [d.area, d.areaTh]) for (const t of [d.type, d.item, d.itemTh]) add(a, t)
   return keys
 }
@@ -72,7 +86,7 @@ function woundKeys(d: Damage): Set<string> {
 function groupWounds(vin: string, model: string, list: Damage[], side: 'system' | 'file'): Wound[] {
   const byKey = new Map<string, Damage[]>()
   for (const d of list) {
-    const k = `${norm(partBilingual(d).en)}|${norm(defectBilingual(d).en)}`
+    const k = `${norm(partEn(d))}|${norm(defectEn(d))}`
     const g = byKey.get(k); if (g) g.push(d); else byKey.set(k, [d])
   }
   return [...byKey.values()].map((records) => {
@@ -84,8 +98,8 @@ function groupWounds(vin: string, model: string, list: Damage[], side: 'system' 
     }
     const keys = new Set<string>()
     for (const r of records) for (const k of woundKeys(r)) keys.add(k)
-    const position = side === 'file' ? current.area : partBilingual(current).en
-    const defect = side === 'file' ? (current.item || current.type) : defectBilingual(current).en
+    const position = side === 'file' ? current.area : partEn(current)
+    const defect = side === 'file' ? (current.item || current.type) : defectEn(current)
     return { vin, model, position, defect, current, records, keys }
   })
 }
@@ -100,6 +114,7 @@ export function compareCoFile(opts: {
   includeGone: boolean
 }): CoCompareResult {
   const { units, fileDefects, fileGoneVins, trackRows, includeGone } = opts
+  partCache.clear(); defectCache.clear() // the master list can be edited between two compares
   const unitByVin = new Map(units.map((u) => [u.vin, u]))
   const fileByVin = new Map<string, Damage[]>()
   const otherYard = new Set<string>()

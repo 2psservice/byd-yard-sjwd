@@ -5,7 +5,7 @@ import { downloadBlob } from './defectReport'
 const day = coDay
 const repairDay = (w: Wound) => (w.current.repairDate ? day(w.current.repairDate) : '')
 
-export async function exportCoCompareExcel(r: CoCompareResult, meta: { fileName: string; yard: string; includeGone: boolean }): Promise<void> {
+export async function exportCoCompareExcel(r: CoCompareResult, meta: { fileName: string; yard: string; includeGone: boolean; after: boolean }): Promise<void> {
   const XJS: any = await import('exceljs')
   const ExcelJS = XJS.default ?? XJS
   const wb = new ExcelJS.Workbook()
@@ -30,6 +30,7 @@ export async function exportCoCompareExcel(r: CoCompareResult, meta: { fileName:
     ['ไฟล์ Co', meta.fileName],
     ['ยาร์ด', meta.yard],
     ['เทียบเมื่อ', new Date().toLocaleString('en-GB')],
+    ['ช่วง', meta.after ? 'หลังนำเข้าไฟล์' : 'ก่อนนำเข้าไฟล์'],
     ['รถที่เทียบ (คัน)', r.cars],
     ['รถที่ออกแล้ว', meta.includeGone ? `${r.goneCars} คัน (รวมในการเทียบ)` : `${r.goneCars} คัน (ไม่นับ)`],
     ['รถในไฟล์ที่ไม่อยู่ยาร์ดนี้ (ไม่นับ)', r.otherYardCars],
@@ -65,5 +66,5 @@ export async function exportCoCompareExcel(r: CoCompareResult, meta: { fileName:
   const stamp = new Date().toLocaleDateString('en-GB').replace(/\//g, '.')
   // an English name: a Thai download name was dropped to "download" in our browser test
   const yard = meta.yard.replace(/[^\w .#()-]+/g, '').trim()
-  downloadBlob(buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', `Defect Compare System vs Co ${yard} ${stamp}.xlsx`)
+  downloadBlob(buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', `Defect Compare System vs Co ${yard} ${stamp}${meta.after ? ' after import' : ''}.xlsx`)
 }
