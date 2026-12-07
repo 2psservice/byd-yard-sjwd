@@ -17,6 +17,7 @@ import { useTrackingRows } from '../store/useTracking'
 import { useOps } from '../store/useOps'
 import { rowInSite } from '../lib/siteScope'
 import { cx } from './ui'
+import { useCarDetail } from './CarDetailLink'
 import { dayKeyOf } from '../pages/Grouping'
 import { TIME_PERIODS, FILE_CLOSED_BY, periodTint, periodShades, buildList, buildDefects, buildTimeMatrix, dayKeyOfTs, type ReportCtx, type TimeMatrix } from '../lib/opsReport'
 import * as db from '../lib/db'
@@ -230,12 +231,15 @@ export function StationTables({ ctx, tab, kind }: { ctx: ReportCtx; tab: Station
   const dayLabel = ctx.day.split('-').reverse().join('/')
   // one saved note per station + site + day — never bleeds into another day's card
   const remarkId = `stationRemark:${id}:${currentSite ?? 'all'}:${ctx.day}`
+  // 07/12: VINs can be highlighted and copied, and a click on a row opens the car's popup
+  const car = useCarDetail()
 
   return (
     <>
+      {car.popup}
       {/* ── 1. list — one row per car checked off that day ── */}
       {tab === 'list' && (
-        <div className="panel overflow-hidden">
+        <div className="panel overflow-hidden allow-select">
           <div className="px-4 py-2 border-b hairline flex items-center gap-2 text-[12.5px] font-bold" style={{ background: 'var(--chip)' }}>
             {kind} · Total <span style={{ color: 'var(--brand)' }}>{listRows.length}</span>
             <span className="font-medium" style={{ color: 'var(--faint)' }}>· {dayLabel}</span>
@@ -254,7 +258,8 @@ export function StationTables({ ctx, tab, kind }: { ctx: ReportCtx; tab: Station
                 )}
                 {listRows.map((r, ri) => (
                   <tr key={`${r.no}-${r.vin}`} data-row-period={r.period || undefined} data-row-shade={periodTint(r.period) ? listShades[ri] : undefined}
-                    style={periodTint(r.period) ? { background: periodTint(r.period)!.screen[listShades[ri]] } : undefined}>
+                    {...car.rowProps(r.vin)} className="hover:brightness-95"
+                    style={{ ...car.rowProps(r.vin).style, ...(periodTint(r.period) ? { background: periodTint(r.period)!.screen[listShades[ri]] } : {}) }}>
                     <td className={td}>{r.no}</td>
                     <td className={cx(td, 'vin font-bold')}>{r.vin}</td>
                     <td className={td}>{r.modelName}</td>
@@ -277,7 +282,7 @@ export function StationTables({ ctx, tab, kind }: { ctx: ReportCtx; tab: Station
 
       {/* ── 2. DEFECT — the full office column set ── */}
       {tab === 'defect' && (
-        <div className="panel overflow-hidden">
+        <div className="panel overflow-hidden allow-select">
           <div className="px-4 py-2 border-b hairline flex items-center gap-2 text-[12.5px] font-bold" style={{ background: 'var(--chip)' }}>
             {kind} DEFECT · Total <span style={{ color: '#dc2626' }}>{defRows.length}</span>
             <span className="font-medium" style={{ color: 'var(--faint)' }}>· {dayLabel}</span>
@@ -294,7 +299,7 @@ export function StationTables({ ctx, tab, kind }: { ctx: ReportCtx; tab: Station
                   <tr><td colSpan={13} className="text-center py-8" style={{ color: 'var(--faint)' }}>— ไม่มี Defect ของวันนี้ —</td></tr>
                 )}
                 {defRows.map((r) => (
-                  <tr key={`${r.no}-${r.vin}-${r.position}-${r.defect}`}>
+                  <tr key={`${r.no}-${r.vin}-${r.position}-${r.defect}`} {...car.rowProps(r.vin)} className="hover:bg-chip">
                     <td className={td}>{r.no}</td>
                     <td className={cx(td, 'vin font-bold')}>{r.vin}</td>
                     <td className={td}>{r.model}</td>

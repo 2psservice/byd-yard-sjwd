@@ -1866,7 +1866,9 @@ const TIMELINE_KEYS: [string, string][] = [
   ['Gate Out time stamp', 'Gate Out'],
 ]
 
-function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }) {
+/** The car popup (Overview · Work · Timeline · Location · Driver · PDI · PM · Damages · Event). Also opened from
+ *  other pages' VIN tables through components/CarDetailLink (07/12). */
+export function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }) {
   const masterParts = useMasterDefect((s) => s.parts)
   const masterDefects = useMasterDefect((s) => s.defects)
   // Pull THIS car fresh from the cloud on open (damages + their photos). This
