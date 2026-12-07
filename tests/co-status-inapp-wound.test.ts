@@ -38,7 +38,12 @@ describe('adoptFromFile — แผลในแอปรับอะไรจา�
     expect('categoryNG' in p).toBe(false)
   })
 
-  it('ไฟล์ยังมีแถวที่รอซ่อมอยู่ → แผลในแอปยังเปิด', () => {
+  it('แถวแรกในไฟล์ยังรอซ่อม แต่แถวล่าสุด (เจอทีหลัง) ปิดแล้ว → ใช้แถวล่าสุด ปิดได้', () => {
+    const p = adoptFromFile(inApp(), [fileRow({ statusRepair: 'Waiting Repair', repairDate: undefined }), fileRow({ id: 'df2', at: D(2026, 10, 17) })], NOW)!
+    expect(p.statusRepair).toBe('Accept')
+  })
+
+  it('แถวล่าสุดในไฟล์ยังรอซ่อม → แผลในแอปยังเปิด', () => {
     const p = adoptFromFile(inApp(), [fileRow(), fileRow({ id: 'df2', at: D(2026, 10, 17), statusRepair: 'Waiting Repair', repairDate: undefined })], NOW)
     expect(p && 'statusRepair' in p).toBe(false)
   })

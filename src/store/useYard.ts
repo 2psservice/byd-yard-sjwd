@@ -25,7 +25,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js'
 import { setPhotoSessionToken } from '../lib/photoStore'
 import { setDashSessionToken } from '../lib/dashRead'
 import { setTtsSessionToken } from '../lib/tts'
-import { adoptFromFile } from '../lib/coDefectMerge'
+import { adoptFromFile, defectToDamage, parseDefDate } from '../lib/coDefectMerge'
 
 export interface Toast { id: number; kind: 'ok' | 'err' | 'info'; msg: string }
 let tid = 0
@@ -130,54 +130,7 @@ export type PlacementResult = {
 // สั่งเอง ช่องว่างที่รถออกไปแล้วปล่อยไว้ตามจริง แล้วให้ nextFreeSlotInBlock มา
 // เติมเองตอนจอดคันใหม่
 
-// ── Defect import helpers (Defect-Yard / Defect-Factory → Damage) ───────────
-function defHash(s: string): string {
-  let h = 5381
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0
-  return (h >>> 0).toString(36)
-}
-const DEF_MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 }
-function parseDefDate(s?: string): number | undefined {
-  if (!s) return undefined
-  const t = s.trim(); if (!t) return undefined
-  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)            // 2026-06-29
-  if (m) return new Date(+m[1], +m[2] - 1, +m[3]).getTime()
-  m = t.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$/)    // 29/06/2026 (d/m/y)
-  if (m) { const y = +m[3] < 100 ? 2000 + +m[3] : +m[3]; return new Date(y, +m[2] - 1, +m[1]).getTime() }
-  m = t.match(/^(\d{1,2})[-\s]([A-Za-z]{3})[A-Za-z]*[-\s](\d{2,4})$/) // 29-Jun-26
-  if (m) { const mo = DEF_MONTHS[m[2].toLowerCase()]; if (mo != null) { const y = +m[3] < 100 ? 2000 + +m[3] : +m[3]; return new Date(y, mo, +m[1]).getTime() } }
-  return undefined
-}
-/** Map a defect-sheet row to a Damage. Deterministic id → re-import replaces, no
- *  dupes. The id hashes EVERY field so two rows that differ in any column (e.g.
- *  category / incharge / status) stay distinct — only byte-identical rows share a
- *  base id, and importDefects then suffixes those so none are lost. */
-function defectToDamage(def: DefectRow): Damage {
-  const id = `df_${def.source}_${defHash([
-    def.vin, def.position ?? '', def.defect ?? '', def.date ?? '',
-    def.categoryNG ?? '', def.categoryRepair ?? '', def.incharge ?? '',
-    def.statusRepair ?? '', def.repairDate ?? '', def.from ?? '',
-    def.stockOfStatus ?? '', def.model ?? '', def.remark ?? '',
-  ].join('|'))}`
-  return {
-    id,
-    area: def.position || '—',
-    // Defect/NG text; when the source cell is blank fall back to category → position
-    // → '—' so the row is never the ugly literal "defect"
-    type: def.defect || def.categoryNG || def.position || '—',
-    item: def.defect || undefined,
-    severity: /heavy/i.test(def.categoryNG ?? '') ? 'major' : 'minor',
-    at: parseDefDate(def.date) ?? Date.now(),
-    by: def.source === 'yard' ? 'Defect-Yard' : def.source === 'factory' ? 'Defect-Factory' : 'Defect-Whale',
-    source: def.source === 'yard' ? 'yardDefect' : def.source === 'factory' ? 'factoryDefect' : 'whaleDefect',
-    note: [def.from, def.stockOfStatus, def.remark].filter(Boolean).join(' · ') || undefined,
-    categoryNG: (def.categoryNG as Damage['categoryNG']) || undefined,
-    categoryRepair: (def.categoryRepair as Damage['categoryRepair']) || undefined,
-    incharge: (def.incharge as Damage['incharge']) || undefined,
-    statusRepair: (def.statusRepair as Damage['statusRepair']) || undefined,
-    repairDate: parseDefDate(def.repairDate),
-  }
-}
+// Defect-Yard / Defect-Factory → Damage: defectToDamage in lib/coDefectMerge (the Co file compare reads rows the same way)
 
 interface YardState {
   // --- settings ---

@@ -9,13 +9,15 @@
  *
  * `adoptFromFile` says what the app's record takes from the file's rows of the same wound:
  *  - blanks (Cat NG, Cat (Repair), Incharge, From/Stock) are filled from the file;
- *  - an OPEN wound is closed with the file's status + repair date when every file row of that wound
- *    is closed, and the file's repair is not older than the wound itself (or than a person re-opening
- *    it in the app) — a wound found again after the file's repair stays open.
+ *  - an OPEN wound is closed with the file's status + repair date when the file's LATEST row of that
+ *    wound (the one found last — PDI first, then PM …) is closed, and its repair is not older than the
+ *    wound itself (or than a person re-opening it in the app) — a wound found again after the file's
+ *    repair stays open.
  * A wound a person already closed in the app is never re-opened or re-labelled from here.
  */
 import { canonRepairStatus } from './repairStatus'
 import type { Damage } from '../types'
+import type { DefectRow } from './excelTracking'
 
 export const CO_IMPORT_BY = 'Co-Inspection Import'
 
@@ -24,6 +26,11 @@ const dayStart = (ts: number) => new Date(ts).setHours(0, 0, 0, 0)
 const statusOf = (d: Pick<Damage, 'statusRepair' | 'repairDate'>) =>
   canonRepairStatus(d.statusRepair ?? (d.repairDate ? 'Repaired' : 'Waiting Repair'))
 const isOpen = (d: Pick<Damage, 'statusRepair' | 'repairDate'>) => statusOf(d) === 'Waiting Repair'
+
+/** The file's current row of one wound: the one found last; on the same day, the one lower in the file. */
+export function latestFileRow<T extends Pick<Damage, 'at'>>(rows: T[]): T {
+  return rows.reduce((a, b) => (b.at >= a.at ? b : a))
+}
 
 export function adoptFromFile(inApp: Damage, twins: Damage[], now: number): Partial<Damage> | null {
   if (!twins.length) return null
@@ -38,21 +45,69 @@ export function adoptFromFile(inApp: Damage, twins: Damage[], now: number): Part
   const note = twins.find((t) => t.note)?.note
   if (!inApp.note && note) patch.note = note
 
-  if (isOpen(inApp) && twins.every((t) => !isOpen(t))) {
+  const latest = latestFileRow(twins)
+  if (isOpen(inApp) && !isOpen(latest)) {
     // a person re-opening the wound in the app is newer than any repair the file recorded before it
     const hist = inApp.repairHistory ?? []
     const last = hist[hist.length - 1]
     const reopenedAt = last && last.by !== CO_IMPORT_BY && canonRepairStatus(last.status) === 'Waiting Repair' ? last.at : 0
     const since = dayStart(Math.max(inApp.at, reopenedAt))
-    const covering = twins.filter((t) => (t.repairDate ?? t.at) >= since)
-    if (covering.length) {
-      const pick = covering.reduce((a, b) => ((b.repairDate ?? 0) >= (a.repairDate ?? 0) ? b : a))
-      const status = pick.statusRepair ?? 'Repaired'
+    if ((latest.repairDate ?? latest.at) >= since) {
+      const status = latest.statusRepair ?? 'Repaired'
       patch.statusRepair = status
-      if (pick.repairDate) patch.repairDate = pick.repairDate
+      if (latest.repairDate) patch.repairDate = latest.repairDate
       patch.repairedBy = CO_IMPORT_BY
       patch.repairHistory = [...hist, { status, from: inApp.statusRepair, at: now, by: CO_IMPORT_BY }]
     }
   }
   return Object.keys(patch).length ? patch : null
+}
+
+// ── Defect import helpers (Defect-Yard / Defect-Factory → Damage) ───────────
+function defHash(s: string): string {
+  let h = 5381
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0
+  return (h >>> 0).toString(36)
+}
+const DEF_MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 }
+export function parseDefDate(s?: string): number | undefined {
+  if (!s) return undefined
+  const t = s.trim(); if (!t) return undefined
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)            // 2026-06-29
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3]).getTime()
+  m = t.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$/)    // 29/06/2026 (d/m/y)
+  if (m) { const y = +m[3] < 100 ? 2000 + +m[3] : +m[3]; return new Date(y, +m[2] - 1, +m[1]).getTime() }
+  m = t.match(/^(\d{1,2})[-\s]([A-Za-z]{3})[A-Za-z]*[-\s](\d{2,4})$/) // 29-Jun-26
+  if (m) { const mo = DEF_MONTHS[m[2].toLowerCase()]; if (mo != null) { const y = +m[3] < 100 ? 2000 + +m[3] : +m[3]; return new Date(y, mo, +m[1]).getTime() } }
+  return undefined
+}
+/** Map a defect-sheet row to a Damage. Deterministic id → re-import replaces, no
+ *  dupes. The id hashes EVERY field so two rows that differ in any column (e.g.
+ *  category / incharge / status) stay distinct — only byte-identical rows share a
+ *  base id, and importDefects then suffixes those so none are lost. */
+export function defectToDamage(def: DefectRow): Damage {
+  const id = `df_${def.source}_${defHash([
+    def.vin, def.position ?? '', def.defect ?? '', def.date ?? '',
+    def.categoryNG ?? '', def.categoryRepair ?? '', def.incharge ?? '',
+    def.statusRepair ?? '', def.repairDate ?? '', def.from ?? '',
+    def.stockOfStatus ?? '', def.model ?? '', def.remark ?? '',
+  ].join('|'))}`
+  return {
+    id,
+    area: def.position || '—',
+    // Defect/NG text; when the source cell is blank fall back to category → position
+    // → '—' so the row is never the ugly literal "defect"
+    type: def.defect || def.categoryNG || def.position || '—',
+    item: def.defect || undefined,
+    severity: /heavy/i.test(def.categoryNG ?? '') ? 'major' : 'minor',
+    at: parseDefDate(def.date) ?? Date.now(),
+    by: def.source === 'yard' ? 'Defect-Yard' : def.source === 'factory' ? 'Defect-Factory' : 'Defect-Whale',
+    source: def.source === 'yard' ? 'yardDefect' : def.source === 'factory' ? 'factoryDefect' : 'whaleDefect',
+    note: [def.from, def.stockOfStatus, def.remark].filter(Boolean).join(' · ') || undefined,
+    categoryNG: (def.categoryNG as Damage['categoryNG']) || undefined,
+    categoryRepair: (def.categoryRepair as Damage['categoryRepair']) || undefined,
+    incharge: (def.incharge as Damage['incharge']) || undefined,
+    statusRepair: (def.statusRepair as Damage['statusRepair']) || undefined,
+    repairDate: parseDefDate(def.repairDate),
+  }
 }
