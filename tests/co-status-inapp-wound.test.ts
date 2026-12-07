@@ -122,6 +122,7 @@ describe('importDefects — รถที่มีแผลในแอป + แ�
     // รอบก่อน: ไฟล์มีแค่แผ่น PGF (รอซ่อม) แล้ว PM บันทึก Hood / Discolored ในแอปพร้อมรูป
     await useYard.getState().importDefects(before, tracking)
     const u0 = useYard.getState().units[VIN]
+    const pgfId = u0.damages[0].id
     useYard.setState({ units: { [VIN]: { ...u0, damages: [inApp(), ...u0.damages] } } })
     expect(useYard.getState().units[VIN].damages.filter((d) => !d.statusRepair || d.statusRepair === 'Waiting Repair')).toHaveLength(2)
     cloud.upserts.length = 0; cloud.patches.length = 0; cloud.deleted.length = 0
@@ -141,12 +142,15 @@ describe('importDefects — รถที่มีแผลในแอป + แ�
     expect(pgf.repairDate).toBe(D(2026, 11, 30))
     expect(res.closedInApp).toBe(1)
 
-    // คลาวด์: แผลในแอปถูก patch เฉพาะช่องจากไฟล์ (ไม่ส่งทั้งแถว/รูป) · แถว PGF เก่าถูกแทนด้วยแถวใหม่
+    // คลาวด์: แผลในแอปถูก patch เฉพาะช่องจากไฟล์ (ไม่ส่งทั้งแถว/รูป) · แถว PGF เดิมถูกอัปเดตในที่เดิม
+    // (id เดิม — สถานะในไฟล์เปลี่ยน แต่เป็นแผลเดียวกัน · ไม่ลบแล้วเพิ่มใหม่ รูปในคลาวด์จะได้ไม่หาย)
     expect(cloud.patches).toHaveLength(1)
     expect(cloud.patches[0].id).toBe('d_app_1')
     expect(Object.keys(cloud.patches[0].patch).sort()).toEqual(['categoryRepair', 'incharge', 'note', 'repairDate', 'repairHistory', 'repairedBy', 'statusRepair'])
-    expect(cloud.upserts.map((x) => x.d.area)).toEqual(['แผ่น PGF'])
-    expect(cloud.deleted).toHaveLength(1)
+    expect(cloud.upserts.map((x) => [x.d.area, x.d.id])).toEqual([['แผ่น PGF', pgfId]])
+    expect(pgf.id).toBe(pgfId)
+    expect(pgf.repairHistory).toMatchObject([{ status: 'Accept', from: 'Waiting Repair' }])
+    expect(cloud.deleted).toEqual([])
   })
 
   it('นำเข้าไฟล์เดิมซ้ำ → ไม่มีอะไรเปลี่ยนอีก (ไม่เพิ่มประวัติซ้ำ)', async () => {

@@ -63,6 +63,56 @@ export function adoptFromFile(inApp: Damage, twins: Damage[], now: number): Part
   return Object.keys(patch).length ? patch : null
 }
 
+// ── A file-origin defect across two imports ─────────────────────────────────
+/**
+ * `defectToDamage`'s id hashes every column, so when the file changes a row's Status Repair (Waiting
+ * Repair → Accept) the row comes back under a NEW id. Matched by id alone, the old record — with the
+ * photos a mechanic attached and its status history — was deleted and the new row inserted bare.
+ *
+ * `pairFileRows` pairs each file row with the old file-origin record it continues:
+ *  1. the same id (nothing changed), for every row first — so an id is never claimed twice;
+ *  2. else the same wound: same source, normalized position + defect text, same found day (a row with
+ *     no date in the file matches on the rest). Old records are consumed once each, in their order,
+ *     by the file's rows in theirs — byte-identical rows (`~k`) each keep their own record.
+ * Old records nobody claimed are `leftover` (no longer in the file).
+ */
+const normTxt = (s?: string) => (s ?? '').toLowerCase().replace(/\s+/g, '')
+const woundOf = (d: Pick<Damage, 'source' | 'area' | 'item' | 'type'>) =>
+  `${d.source}|${normTxt(d.area)}|${normTxt(d.item ?? d.type)}`
+
+export function pairFileRows(
+  rows: Damage[],
+  old: Damage[],
+  /** ids of the rows whose Date cell is blank / unreadable (their `at` is just "now") */
+  undated: ReadonlySet<string> = new Set(),
+): { prev: Map<string, Damage>; leftover: Damage[] } {
+  const prev = new Map<string, Damage>()
+  const taken = new Set<Damage>()
+  const oldById = new Map(old.map((d) => [d.id, d]))
+  for (const r of rows) {
+    const o = oldById.get(r.id)
+    if (o) { prev.set(r.id, o); taken.add(o) }
+  }
+  const byWound = new Map<string, Damage[]>()
+  for (const o of old) {
+    if (taken.has(o)) continue
+    const k = woundOf(o), l = byWound.get(k)
+    if (l) l.push(o); else byWound.set(k, [o])
+  }
+  if (byWound.size) {
+    for (const r of rows) {
+      if (prev.has(r.id)) continue
+      const cands = byWound.get(woundOf(r))
+      if (!cands) continue
+      const i = undated.has(r.id) ? 0 : cands.findIndex((o) => dayStart(o.at) === dayStart(r.at))
+      if (i < 0 || !cands.length) continue
+      const [o] = cands.splice(i, 1)
+      prev.set(r.id, o); taken.add(o)
+    }
+  }
+  return { prev, leftover: old.filter((o) => !taken.has(o)) }
+}
+
 // ── Defect import helpers (Defect-Yard / Defect-Factory → Damage) ───────────
 function defHash(s: string): string {
   let h = 5381

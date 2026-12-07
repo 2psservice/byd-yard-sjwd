@@ -25,7 +25,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js'
 import { setPhotoSessionToken } from '../lib/photoStore'
 import { setDashSessionToken } from '../lib/dashRead'
 import { setTtsSessionToken } from '../lib/tts'
-import { adoptFromFile, defectToDamage, parseDefDate } from '../lib/coDefectMerge'
+import { adoptFromFile, defectToDamage, pairFileRows, parseDefDate } from '../lib/coDefectMerge'
 
 export interface Toast { id: number; kind: 'ok' | 'err' | 'info'; msg: string }
 let tid = 0
@@ -2401,7 +2401,8 @@ export const useYard = create<YardState>()(
           // REPLACE semantics: the latest file is authoritative for this VIN's
           // imported defects. Keep in-app damages (walk-around/PDI/mechanic/update)
           // untouched; drop any old file-defect that isn't in the new file; inherit
-          // the audit trail for defects that carry over (same id, or a healed twin).
+          // the audit trail for defects that carry over (same id, the same wound
+          // under a new id — see pairFileRows — or a healed twin).
           const dayKey = (src: string | undefined, area: string, at: number) => `${src}|${area}|${new Date(at).toDateString()}`
           const fileById = new Map<string, Damage>()
           // A VIN can legitimately carry many identical-looking defect rows (same
@@ -2410,23 +2411,23 @@ export const useYard = create<YardState>()(
           // idempotent). Without this, N identical rows collapsed into ONE and the
           // rest silently vanished from the export.
           const seenBase = new Map<string, number>()
+          const undated = new Set<string>() // rows with no readable Date — their `at` is only "now"
           for (const def of defs) {
             const d = defectToDamage(def)
             const k = seenBase.get(d.id) ?? 0
             seenBase.set(d.id, k + 1)
             if (k > 0) d.id = `${d.id}~${k}`
             fileById.set(d.id, d)
+            if (parseDefDate(def.date) == null) undated.add(d.id)
           }
-          const newIds = new Set(fileById.keys())
 
           const inApp: Damage[] = []              // in-app damages — always preserved
-          const oldById = new Map<string, Damage>()   // carry-over file defects (inherit history)
+          const oldFile: Damage[] = []            // earlier imports' file defects (paired below)
           const healedTwin = new Map<string, Damage>() // pre-fix 'defect' artifacts (inherit by pos+day)
           for (const d of u.damages) {
             if (!d.source || !DEF_SRC.has(d.source)) { inApp.push(d); continue }
             if (d.type === 'defect' && !d.item) { healedTwin.set(dayKey(d.source, d.area, d.at), d); removedIds.push(d.id); continue }
-            if (newIds.has(d.id)) { oldById.set(d.id, d); continue }
-            removedIds.push(d.id) // old defect no longer in the latest file → remove
+            oldFile.push(d)
           }
 
           const result: Damage[] = [...inApp]
@@ -2457,14 +2458,25 @@ export const useYard = create<YardState>()(
           }
           // the file's rows of each in-app wound — skipped as rows, but their status still counts (below)
           const fileRowsOf = new Map<Damage, Damage[]>()
-          for (let dmg of fileById.values()) {
+          const own: Damage[] = [] // the file's rows that stay rows of their own
+          for (const dmg of fileById.values()) {
             const twins = inAppByKey.size ? inAppTwins(dmg) : []
-            if (twins.length) {
-              if (oldById.has(dmg.id)) removedIds.push(dmg.id)
-              for (const x of twins) { const l = fileRowsOf.get(x); if (l) l.push(dmg); else fileRowsOf.set(x, [dmg]) }
-              continue
+            if (!twins.length) { own.push(dmg); continue }
+            for (const x of twins) { const l = fileRowsOf.get(x); if (l) l.push(dmg); else fileRowsOf.set(x, [dmg]) }
+          }
+          // each own row's earlier record: same id, else the same wound under a new id (the file changed
+          // its status). Unclaimed old records — gone from the file, or now an in-app wound's twin — go.
+          const { prev: prevOf, leftover } = pairFileRows(own, oldFile, undated)
+          for (const d of leftover) removedIds.push(d.id)
+          for (let dmg of own) {
+            const prev = prevOf.get(dmg.id)
+            const base = prev ?? healedTwin.get(dayKey(dmg.source, dmg.area, dmg.at))
+            if (prev) {
+              // update the earlier record IN PLACE (its id): photos that live only in the cloud (this
+              // device's copy can be body-stripped) are never re-sent, so an upsert under a new id plus
+              // a delete of the old one would have lost them. A row with no Date keeps its found time.
+              dmg = { ...dmg, id: prev.id, at: undated.has(dmg.id) ? prev.at : dmg.at }
             }
-            const base = oldById.get(dmg.id) ?? healedTwin.get(dayKey(dmg.source, dmg.area, dmg.at))
             if (base) {
               // keep evidence captured in-app that the workbook can't carry —
               // photos, remark/note, Thai labels. Without this a weekly re-import
@@ -2479,7 +2491,8 @@ export const useYard = create<YardState>()(
                 itemTh: dmg.itemTh ?? base.itemTh,
               }
               const hist = base.repairHistory ?? []
-              if (dmg.statusRepair && base.statusRepair && dmg.statusRepair !== base.statusRepair) {
+              // a status the file sets or changes (blank → Accept too) is one event in the trail
+              if (dmg.statusRepair && dmg.statusRepair !== base.statusRepair) {
                 dmg = { ...dmg, repairHistory: [...hist, { status: dmg.statusRepair, from: base.statusRepair, at: now, by: 'Co-Inspection Import' }] }
               } else if (!dmg.statusRepair && base.statusRepair) {
                 dmg = { ...dmg, statusRepair: base.statusRepair, repairDate: base.repairDate, repairedBy: base.repairedBy, repairHistory: hist }
