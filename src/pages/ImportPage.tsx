@@ -18,6 +18,7 @@ import { parseAccessoryWorkbook, resolveAccessoryItem, STOCK_TAB_LABEL, type Acc
 import { parseShuttleWorkbook, type ShuttleParseResult } from '../lib/shuttleImport'
 import { fetchTrackingRowsByVins, fetchUnitsByVins, isConfigured } from '../lib/db'
 import { MasterDefectAdmin } from '../components/MasterDefectAdmin'
+import { coFileFrom, useCoFile } from '../store/useCoFile'
 import type { Block, Unit } from '../types'
 import { PageHead, cx } from '../components/ui'
 
@@ -489,6 +490,8 @@ export function ImportPage() {
         `Co Inspection · เติม ${updated.toLocaleString()} คัน${added ? ` · ใหม่ ${added.toLocaleString()}` : ''}` +
           (gateOut ? ` · Gate-out ${gateOut.toLocaleString()}` : '') +
           (def.damages ? ` · Defect ${def.damages.toLocaleString()}` : '') +
+          (def.closedInApp ? ` · ปิดแผลที่บันทึกในแอปตามไฟล์ ${def.closedInApp.toLocaleString()} รายการ` : '') +
+          (coParsed.defects.length ? ' · ดูแผลที่ยังไม่ตรงกับไฟล์ได้ที่ Damages → เทียบไฟล์ Co' : '') +
           (goneSkipped ? ` · ข้ามรถที่ออกไปแล้ว ${goneSkipped.toLocaleString()} รายการ` : '') +
           (otherYardVins.size ? ` · ข้าม Defect ของรถที่ไม่ได้อยู่ยาร์ดนี้ ${otherYardVins.size.toLocaleString()} คัน` : '') +
           (def.unreachable ? ` · ดึงข้อมูลรถจากคลาวด์ไม่ได้ ${def.unreachable.toLocaleString()} คัน (ยังไม่ได้ลง Defect — นำเข้าไฟล์นี้ซ้ำอีกครั้ง)` : '') +
@@ -497,6 +500,8 @@ export function ImportPage() {
           (otherYard ? ` (รถของยาร์ดอื่น ${otherYard.toLocaleString()} คัน ไม่แตะ)` : '') +
           (heldInYard ? ` · คงสถานะในลานไว้ ${heldInYard.toLocaleString()} คัน (แอดมินยืนยันทีหลังว่ารถยังอยู่)` : ''),
       )
+      // Damages → เทียบไฟล์ Co compares the yard with this file — no second upload there
+      if (coParsed.defects.length) useCoFile.getState().set(coFileFrom(coParsed, coFileName, 'import'))
       setCoParsed(null); setCoFileName('')
     } catch (e: any) {
       toast('err', e?.message || 'บันทึกไม่สำเร็จ')
