@@ -97,6 +97,7 @@ import { CAR_COVER_KEY, COVERED, UNCOVERED, type CarCover } from '../lib/carCove
 import { CarReadings } from '../components/CarReadings'
 import { loadDriveSession, saveDriveSession } from '../lib/driveSession'
 import { ReadingsAlert } from '../components/ReadingsAlert'
+import { v12Problem } from '../lib/voltage12'
 import { fillFromReading, readingValues } from '../lib/dashRead'
 import { alertsKey, formAlerts, readingAlerts, type ReadingAlert } from '../lib/readingAlerts'
 
@@ -3844,6 +3845,7 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
   const [soc, setSoc] = useState('')
   const [mileage, setMileage] = useState('')
   const [voltage, setVoltage] = useState('')
+  const [v12Missing, setV12Missing] = useState(false) // Save pressed without a valid 12V → the field turns red
   const [tire, setTire] = useState<Record<string, string>>({}) // per-wheel FL/FR/RL/RR
   // dashboard photo — required on every save, the evidence behind the readings
   const [dashPhoto, setDashPhoto] = useState('')
@@ -3861,7 +3863,7 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
   // force this car to save NG forever
   const openDmgs = stationDmgs.filter(d => !d.statusRepair || d.statusRepair === 'Waiting Repair')
 
-  const clearAll = () => { setSoc(''); setMileage(''); setVoltage(''); setTire({}); setDashPhoto(''); setDashMissing(false); setShowNgForm(false) }
+  const clearAll = () => { setSoc(''); setMileage(''); setVoltage(''); setV12Missing(false); setTire({}); setDashPhoto(''); setDashMissing(false); setShowNgForm(false) }
 
   const savedRef = useRef(false) // double-tap guard — a 2nd save burns another PM/RE-PDI date slot
   const [alertAsk, setAlertAsk] = useState<ReadingAlert[] | null>(null) // readings out of range, waiting for "ยืนยันบันทึก"
@@ -3889,6 +3891,9 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
       toast('err', 'กรุณาถ่ายรูปหน้าปัด 1 รูปก่อนบันทึก')
       return
     }
+    // แบต 12V บังคับ และต้องเป็นรูป 13.24 (07/12 — พนักงานพิมพ์ 134)
+    const v12Msg = v12Problem(voltage)
+    if (v12Msg) { setV12Missing(true); toast('err', `แบต 12V: ${v12Msg}`); return }
     // ค่าผิดปกติ (แบต < 20% · ไมล์ > 35 km · ลมยางต่ำ) → ถามก่อนบันทึก: พิมพ์ผิดก็กลับไปแก้ ถ้าเป็นค่าจริงก็ยืนยัน
     const bad = formAlerts({ soc, mileage, tire })
     if (bad.length && alertOkRef.current !== alertsKey(bad)) { setAlertAsk(bad); return }
@@ -3953,7 +3958,7 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
         <MeasurementField label="Mileage (กม.)" cellKey="Mileage" row={row}
           value={mileage} onChange={setMileage} />
         <MeasurementField label="Voltage of 12V" cellKey="Voltage of 12V" row={row}
-          value={voltage} onChange={setVoltage} />
+          value={voltage} onChange={setVoltage} showMissing={v12Missing} />
         <TirePressureField label={TIRE_LABEL} row={row} values={tire}
           onChange={(k, v) => setTire(s => ({ ...s, [k]: v }))} />
       </div>
