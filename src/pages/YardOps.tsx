@@ -97,6 +97,7 @@ import { CAR_COVER_KEY, COVERED, UNCOVERED, type CarCover } from '../lib/carCove
 import { CarReadings } from '../components/CarReadings'
 import { loadDriveSession, saveDriveSession } from '../lib/driveSession'
 import { MileageWarn } from '../components/MileageWarn'
+import { fillFromReading, readingValues } from '../lib/dashRead'
 import { MILEAGE_LIMIT_KM, mileageKm } from '../lib/mileage'
 
 /** camera scan frame + zoom slider colour (LINE-style green, 23/11) */
@@ -3929,7 +3930,14 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
           PDI / FINAL CHECK sheet */}
       <div className="p-4 space-y-3 border-b hairline">
         <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>ค่าที่วัดได้ <span style={{ color: 'var(--faint)' }}>· ล่าสุดทางขวา — แตะเพื่อดูค่าที่บันทึกไว้ทั้งหมด</span></div>
-        <DashCapture photo={dashPhoto} onPhoto={setDashPhoto} accent={accent} missing={dashMissing} />
+        <DashCapture photo={dashPhoto} onPhoto={setDashPhoto} accent={accent} missing={dashMissing}
+          onRead={(r) => {
+            // AI reading of the photo → only the fields still empty (what was typed stays)
+            const v = readingValues(r)
+            setSoc(x => x.trim() ? x : v['% SOC'])
+            setMileage(x => x.trim() ? x : v['Mileage'])
+            setTire(t => fillFromReading(t, { ...r, soc: null, odoKm: null }).values)
+          }} />
         <MeasurementField label="% SOC" cellKey="% SOC" row={row}
           value={soc} onChange={setSoc} />
         <MeasurementField label="Mileage (กม.)" cellKey="Mileage" row={row}
