@@ -6,12 +6,13 @@
 //     → 200 { ok, vin, beforePct, afterPct, chargedMs }   · 409 already finished · 404 not at this yard
 //   401 wrong / missing key · 501 not set up
 //
-// The key in the sticker is HMAC(LOGIN_PEPPER, yard + head) (src/lib/evQr.ts) — LOGIN_PEPPER is the secret
-// the login function already uses, so there is nothing new to set up. A sticker works for its own yard only,
+// The key in the sticker is HMAC(EV_QR_SECRET, yard + head) (src/lib/evQr.ts). A sticker works for its own yard only,
 // and only finishes rounds that are still charging there. ev_charges and tracking_rows are written with the
 // anon key exactly like the app does (same table policies); the photo goes to R2 like every other photo.
 //
-// Uses: SUPABASE_URL, SUPABASE_ANON_KEY, LOGIN_PEPPER (all already set) · PHOTOS (R2 binding, already bound)
+// Uses: SUPABASE_URL, SUPABASE_ANON_KEY (already set) · PHOTOS (R2 binding, already bound)
+//       EV_QR_SECRET (secret, one-time setup: Cloudflare Pages → Settings → Variables and Secrets, any long random
+//       text; changing it later makes every printed sticker stop working) — LOGIN_PEPPER is used if it is not set
 
 import { evQrKeyOk, finishByQr, qrChargedMs, qrPct, qrSheetCells, qrBy, validHead } from '../../../src/lib/evQr'
 import type { EvCharge, EvPause } from '../../../src/lib/evCharging'
@@ -20,6 +21,8 @@ interface Env {
   SUPABASE_URL?: string
   SUPABASE_ANON_KEY?: string
   LOGIN_PEPPER?: string
+  /** the stickers' own secret (07/12) — LOGIN_PEPPER is used only if this one is not set */
+  EV_QR_SECRET?: string
   PHOTOS?: { put(key: string, value: ArrayBuffer, opts?: { httpMetadata?: { contentType?: string } }): Promise<unknown> }
 }
 type Ctx = { request: Request; env: Env }
@@ -38,10 +41,10 @@ function rest(env: Env) {
 }
 
 async function checkKey(env: Env, s: unknown, h: unknown, k: unknown): Promise<{ site: string; head: number } | Response> {
-  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY || !env.LOGIN_PEPPER) return json({ error: 'not configured' }, 501)
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY || !(env.EV_QR_SECRET || env.LOGIN_PEPPER)) return json({ error: 'not configured' }, 501)
   const site = typeof s === 'string' ? s : ''
   const head = validHead(h)
-  if (!site || !head || !(await evQrKeyOk(env.LOGIN_PEPPER, site, head, String(k ?? '')))) return json({ error: 'QR ไม่ถูกต้อง' }, 401)
+  if (!site || !head || !(await evQrKeyOk((env.EV_QR_SECRET || env.LOGIN_PEPPER)!, site, head, String(k ?? '')))) return json({ error: 'QR ไม่ถูกต้อง' }, 401)
   return { site, head }
 }
 

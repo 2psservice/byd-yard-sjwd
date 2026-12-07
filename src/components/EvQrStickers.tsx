@@ -24,7 +24,7 @@ export function EvQrStickers({ open, onClose }: { open: boolean; onClose: () => 
     const token = useYard.getState().sessionToken ?? ''
     Promise.all(Array.from({ length: heads }, (_, i) => i + 1).map(async (head) => {
       const r = await fetch('/api/ev-qr/link', { method: 'POST', headers: { 'content-type': 'application/json', 'x-sjwd-token': token }, body: JSON.stringify({ site, head }) })
-      if (!r.ok) throw new Error(r.status === 501 ? 'ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์ (LOGIN_PEPPER)' : r.status === 401 ? 'ต้องล็อกอินใหม่' : `ทำ QR ไม่สำเร็จ (${r.status})`)
+      if (!r.ok) throw new Error(r.status === 501 ? 'ยังไม่ได้ตั้งค่า EV_QR_SECRET ใน Cloudflare' : r.status === 401 ? 'ต้องล็อกอินใหม่' : `ทำ QR ไม่สำเร็จ (${r.status})`)
       return [head, ((await r.json()) as { link: string }).link] as const
     })).then((pairs) => { if (live) setLinks(Object.fromEntries(pairs)) })
       .catch((e) => { if (live) setErr(e instanceof Error ? e.message : 'ทำ QR ไม่สำเร็จ') })
