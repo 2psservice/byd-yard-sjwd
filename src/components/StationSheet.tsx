@@ -7,7 +7,7 @@
  * checklist items and free NG entries) into a Defect, and records the station's
  * verdict — which stamps the station's date on the car's Overview.
  */
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ShieldCheck, CheckCircle2, AlertTriangle, Plus, Trash2, Camera, Images, X } from 'lucide-react'
 import { useYard } from '../store/useYard'
 import { useTracking } from '../store/useTracking'
@@ -23,9 +23,9 @@ import { MasterCombo } from './MasterCombo'
 import { CheckItemRow } from './CheckItemRow'
 import { REPAIR_STATUSES } from '../lib/damageLabel'
 import { VIN_PHOTO_CELL, DASH_PHOTO_CELL } from '../lib/trackingColumns'
-import { MileageWarn } from './MileageWarn'
+import { ReadingsAlert } from './ReadingsAlert'
 import { fillFromReading } from '../lib/dashRead'
-import { MILEAGE_LIMIT_KM, mileageKm } from '../lib/mileage'
+import { alertsKey, formAlerts, type ReadingAlert } from '../lib/readingAlerts'
 import type { Unit, DamageInput } from '../types'
 import type { TrackRow } from '../lib/excelTracking'
 import type { WorkQueue, QueueItem, QueueType } from '../store/useOps'
@@ -131,8 +131,17 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
     setNgList(l => l.map(e => (e.id === id ? { ...e, ...patch } : e)))
 
   const savedRef = useRef(false) // double-tap guard — a 2nd save duplicates defects
-  const [mileAsk, setMileAsk] = useState<number | null>(null) // mileage over the limit, waiting for "ยืนยันบันทึก"
-  const mileOkRef = useRef<number | null>(null)               // the over-limit value the operator already confirmed
+  const [alertAsk, setAlertAsk] = useState<ReadingAlert[] | null>(null) // readings out of range, waiting for "ยืนยันบันทึก"
+  const alertOkRef = useRef<string | null>(null)                         // the exact set the operator already confirmed
+  // the AI just filled the form from the dashboard photo → warn right away if anything is out of range (07/12)
+  const [readTick, setReadTick] = useState(0)
+  const [readAlert, setReadAlert] = useState<ReadingAlert[] | null>(null)
+  useEffect(() => {
+    if (!readTick) return
+    const bad = formAlerts({ soc: meas['% SOC'], mileage: meas['Mileage'], tire: Object.fromEntries(TIRE_WHEELS.map(w => [w.key, meas[w.key] ?? ''])) })
+    if (bad.length) setReadAlert(bad)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readTick])
   const save = () => {
     if (savedRef.current) return
 
@@ -166,9 +175,9 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
       toast('err', 'ยังโหลดข้อมูลรถคันนี้ไม่ครบ — รอสักครู่แล้วลองบันทึกใหม่ (ไม่งั้นวันที่ตรวจ/ค่าที่วัดจะหาย)')
       return
     }
-    // เลขไมล์เกิน 30 km (04/12): ถามก่อนบันทึก — พิมพ์ผิดก็กลับไปแก้ได้ ถ้าเป็นเลขจริงก็กดยืนยันบันทึก
-    const km = mileageKm(meas['Mileage'])
-    if (km != null && km > MILEAGE_LIMIT_KM && mileOkRef.current !== km) { setMileAsk(km); return }
+    // ค่าผิดปกติ (แบต < 20% · ไมล์ > 35 km · ลมยางต่ำ) → ถามก่อนบันทึก: พิมพ์ผิดก็กลับไปแก้ ถ้าเป็นค่าจริงก็ยืนยัน
+    const bad = formAlerts({ soc: meas['% SOC'], mileage: meas['Mileage'], tire: Object.fromEntries(TIRE_WHEELS.map(w => [w.key, meas[w.key] ?? ''])) })
+    if (bad.length && alertOkRef.current !== alertsKey(bad)) { setAlertAsk(bad); return }
     savedRef.current = true
 
     // stash the once-per-car VIN-label shot (no history line — it can be a big
@@ -260,12 +269,17 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
 
   return (
     <div className="panel overflow-hidden">
-      {mileAsk != null && (
-        <MileageWarn vin={unit.vin} model={unit.modelName} km={mileAsk}
-          note="เลขไมล์ที่กรอกเกิน 30 km · ถ้าพิมพ์ผิดให้กลับไปแก้ ถ้าถูกต้องกดยืนยันบันทึก"
-          confirmLabel="ยืนยันบันทึก" cancelLabel="กลับไปแก้เลขไมล์"
-          onConfirm={() => { mileOkRef.current = mileAsk; setMileAsk(null); save() }}
-          onCancel={() => setMileAsk(null)} />
+      {readAlert && (
+        <ReadingsAlert vin={unit.vin} model={unit.modelName} alerts={readAlert}
+          note="AI อ่านค่าจากหน้าปัดแล้วพบค่าผิดปกติ · ตรวจกับรูปอีกครั้ง และแจ้งหัวหน้างาน"
+          onConfirm={() => { alertOkRef.current = alertsKey(readAlert); setReadAlert(null) }} />
+      )}
+      {alertAsk && (
+        <ReadingsAlert vin={unit.vin} model={unit.modelName} alerts={alertAsk}
+          note="ค่าที่กรอกผิดปกติ · ถ้าพิมพ์ผิดให้กลับไปแก้ ถ้าถูกต้องกดยืนยันบันทึก"
+          confirmLabel="ยืนยันบันทึก" cancelLabel="กลับไปแก้ค่า"
+          onConfirm={() => { alertOkRef.current = alertsKey(alertAsk); setAlertAsk(null); save() }}
+          onCancel={() => setAlertAsk(null)} />
       )}
       <input ref={fileRef} type="file" accept="image/*" capture="environment" multiple hidden onChange={e => onPick(e.target.files)} />
       <input ref={albumRef} type="file" accept="image/*" multiple hidden onChange={e => onPick(e.target.files)} />
@@ -301,7 +315,7 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
           ค่าที่วัดได้ <span style={{ color: 'var(--faint)' }}>· ล่าสุดทางขวา — แตะเพื่อดูค่าที่บันทึกไว้ทั้งหมด</span>
         </div>
         <DashCapture photo={dashPhoto} onPhoto={setDashPhoto} accent={accent} missing={dashMissing}
-          onRead={(r) => setMeas(m => fillFromReading(m, r).values)} />
+          onRead={(r) => { setMeas(m => fillFromReading(m, r).values); setReadTick(t => t + 1) }} />
         {MEASUREMENTS.map(m => (
           <MeasurementField key={m.key} label={m.label} cellKey={m.key} columnLabel={colLabel(m.key)} row={row}
             value={meas[m.key] ?? ''} onChange={v => setMeas(s => ({ ...s, [m.key]: v }))} />

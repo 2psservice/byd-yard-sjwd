@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { tireReadings } from '../lib/tireReadings'
-import { MILEAGE_LIMIT_KM, mileageOver } from '../lib/mileage'
+import { MILEAGE_MAX_KM, SOC_MIN, TIRE_MIN_KPA, TIRE_MIN_PSI, mileageHigh, socLow, tireLow } from '../lib/readingAlerts'
 
 /**
  * The car's last readings around its picture (04/12), like the BYD app:
@@ -26,20 +26,24 @@ export function CarReadings({ cells, children, tone = 'light', className = 'w-fu
   const soc = Number(socRaw.replace(/[^\d.]/g, ''))
   const hasSoc = socRaw !== '' && /\d/.test(socRaw) && Number.isFinite(soc)
   const km = String(cells?.['Mileage'] ?? '').replace(/[^\d.]/g, '')
-  const kmOver = mileageOver(cells?.['Mileage'])
+  // out of range (07/12): battery under 20 %, mileage over 35 km, tyre under 35 psi / 310 kPa → red and blinking
+  const kmOver = mileageHigh(cells?.['Mileage'])
+  const socBad = hasSoc && socLow(soc)
   // 12V battery: first number in the cell (the station form may add a date after it)
   const v12 = String(cells?.['Voltage of 12V'] ?? '').match(/\d+(?:\.\d+)?/)?.[0] ?? ''
   const v12Color = !v12 ? faint : Number(v12) < 12 ? bad : Number(v12) < 12.4 ? warn : ink
   const tires = tireReadings(cells)
-  const socColor = !hasSoc ? muted : soc >= 50 ? ok : soc >= 20 ? warn : bad
+  const socColor = !hasSoc ? muted : soc >= 50 ? ok : soc >= SOC_MIN ? warn : bad
+  const anyTireLow = tires.values.some(v => !!v && tireLow(v, tires.unit))
 
   const Tire = ({ i, label, side }: { i: number; label: string; side: 'l' | 'r' }) => {
     const v = tires.values[i]
+    const low = !!v && tireLow(v, tires.unit)
     return (
       <div className={`flex flex-col ${side === 'l' ? 'items-end' : 'items-start'}`} data-tire={label}>
         <span className="text-[9.5px] font-bold tracking-wider" style={{ color: muted }}>{label}</span>
         <span className="leading-none whitespace-nowrap">
-          <span className="text-[20px] font-black tabular" style={{ color: v ? ink : faint }}>{v || '—'}</span>
+          <span className={`text-[20px] font-black tabular${low ? ' alarm-blink' : ''}`} style={{ color: low ? bad : v ? ink : faint }} data-tire-low={low || undefined}>{v || '—'}</span>
           {v && <span className="text-[11px] font-bold ml-0.5" style={{ color: muted }}>{tires.unit}</span>}
         </span>
       </div>
@@ -56,7 +60,7 @@ export function CarReadings({ cells, children, tone = 'light', className = 'w-fu
               <div className="absolute left-[2px] top-[2px] bottom-[2px] rounded-[2px]" style={{ width: hasSoc ? Math.max(2, Math.round(26 * Math.min(100, soc) / 100)) : 0, background: socColor }} />
               <div className="absolute -right-[5px] top-[4px] rounded-r-[2px]" style={{ width: 3, height: 6, background: socColor }} />
             </div>
-            <span className="text-[22px] font-black tabular leading-none" style={{ color: socColor }}>{hasSoc ? `${soc}%` : '—'}</span>
+            <span className={`text-[22px] font-black tabular leading-none${socBad ? ' alarm-blink' : ''}`} style={{ color: socColor }} data-soc-low={socBad || undefined}>{hasSoc ? `${soc}%` : '—'}</span>
           </div>
           <div className="flex items-baseline gap-1.5 mt-1.5" data-v12>
             <span className="text-[9.5px] font-bold tracking-wider" style={{ color: muted }}>แบต 12V</span>
@@ -65,10 +69,10 @@ export function CarReadings({ cells, children, tone = 'light', className = 'w-fu
           </div>
         </div>
         <div className="text-right" data-mileage>
-          <span className="text-[26px] font-black tabular leading-none" style={{ color: kmOver ? bad : ink }}>{km ? Number(km).toLocaleString() : '—'}</span>
+          <span className={`text-[26px] font-black tabular leading-none${kmOver ? ' alarm-blink' : ''}`} style={{ color: kmOver ? bad : ink }}>{km ? Number(km).toLocaleString() : '—'}</span>
           <span className="text-[12px] font-bold ml-1" style={{ color: muted }}>km</span>
           <div className="text-[9.5px] font-bold tracking-wider" style={{ color: kmOver ? bad : muted }} data-mileage-over={kmOver || undefined}>
-            {kmOver ? `เลขไมล์ · เกิน ${MILEAGE_LIMIT_KM} km` : 'เลขไมล์'}
+            {kmOver ? `เลขไมล์ · เกิน ${MILEAGE_MAX_KM} km` : 'เลขไมล์'}
           </div>
         </div>
       </div>
@@ -78,7 +82,9 @@ export function CarReadings({ cells, children, tone = 'light', className = 'w-fu
         <div className="flex justify-center">{children}</div>
         <div className="flex flex-col justify-between h-full py-[18%]"><Tire i={1} label="FR" side="r" /><Tire i={3} label="RR" side="r" /></div>
       </div>
-      <div className="text-center text-[9.5px] font-bold tracking-wider mt-0.5" style={{ color: muted }}>ลมยาง (FL / FR / RL / RR)</div>
+      <div className="text-center text-[9.5px] font-bold tracking-wider mt-0.5" style={{ color: anyTireLow ? bad : muted }}>
+        {anyTireLow ? `ลมยางต่ำกว่า ${tires.unit === 'kPa' ? `${TIRE_MIN_KPA} kPa` : `${TIRE_MIN_PSI} psi`}` : 'ลมยาง (FL / FR / RL / RR)'}
+      </div>
     </div>
   )
 }

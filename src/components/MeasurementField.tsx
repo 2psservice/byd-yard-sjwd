@@ -9,6 +9,7 @@
 import { useMemo, useState } from 'react'
 import { History } from 'lucide-react'
 import type { TrackRow } from '../lib/excelTracking'
+import { MILEAGE_MAX_KM, SOC_MIN, TIRE_MIN_KPA, TIRE_MIN_PSI, mileageHigh, socLow, tireLow } from '../lib/readingAlerts'
 
 const fmtDay = (t: number) => {
   const d = new Date(t)
@@ -43,14 +44,19 @@ export function MeasurementField({ label, value, onChange, row, cellKey, columnL
   const readings = useMemo(() => readingsOf(row, cellKey, columnLabel), [row, cellKey, columnLabel])
   const past = readings.slice(0, -1)          // everything before the current value
   const latest = readings[readings.length - 1]
+  // out of range (07/12): battery under 20 %, mileage over 35 km → red, blinking, the rule under the field
+  const bad = cellKey === '% SOC' && socLow(value) ? `ต่ำกว่า ${SOC_MIN}%`
+    : cellKey === 'Mileage' && mileageHigh(value) ? `เกิน ${MILEAGE_MAX_KM} km` : ''
 
   return (
     <div>
       <div className="flex items-center gap-2">
-        <span className="text-[11.5px] shrink-0" style={{ color: 'var(--muted)', width: 118 }}>{label}</span>
+        <span className="text-[11.5px] shrink-0" style={{ color: bad ? '#dc2626' : 'var(--muted)', width: 118 }}>
+          {label}{bad && <span className="block text-[10.5px] font-bold">⚠ {bad}</span>}
+        </span>
         <input value={value} onChange={e => onChange(e.target.value)} inputMode="decimal" placeholder="กรอกค่า…"
-          className="flex-1 min-w-0 rounded-lg px-2.5 py-2 text-[13px] outline-none"
-          style={{ background: 'var(--chip)', border: '1px solid var(--line)' }} />
+          className={`flex-1 min-w-0 rounded-lg px-2.5 py-2 text-[13px] outline-none${bad ? ' font-bold alarm-blink' : ''}`} data-reading-bad={bad ? cellKey : undefined}
+          style={{ background: bad ? '#fef2f2' : 'var(--chip)', border: `1px solid ${bad ? '#dc2626' : 'var(--line)'}`, color: bad ? '#dc2626' : undefined }} />
         {/* latest reading — tap to unfold the ones before it */}
         <button onClick={() => past.length && setOpen(v => !v)} disabled={!past.length}
           className="text-[11.5px] tabular text-right shrink-0 flex items-center justify-end gap-1"
@@ -112,18 +118,24 @@ export function TirePressureField({ label, values, onChange, row }: {
   const readings = useMemo(() => readingsOf(row, 'Tire Pressure'), [row])
   const past = readings.slice(0, -1)
   const latest = readings[readings.length - 1]
+  // the unit follows the numbers (the cluster shows kPa or psi): any value over 100 is kPa
+  const unit: 'psi' | 'kPa' = TIRE_WHEELS.some(w => Number(values[w.key]) > 100) ? 'kPa' : 'psi'
+  const anyLow = TIRE_WHEELS.some(w => tireLow(values[w.key], unit))
 
   return (
     <div>
       <div className="flex items-start gap-2">
-        <span className="text-[11.5px] shrink-0 pt-2" style={{ color: 'var(--muted)', width: 118 }}>{label}</span>
+        <span className="text-[11.5px] shrink-0 pt-2" style={{ color: anyLow ? '#dc2626' : 'var(--muted)', width: 118 }}>
+          {label}{anyLow && <span className="block text-[10.5px] font-bold">⚠ ต่ำกว่า {unit === 'kPa' ? `${TIRE_MIN_KPA} kPa` : `${TIRE_MIN_PSI} psi`}</span>}
+        </span>
         {/* the grid takes the history column too — four readings joined never
             fit in the narrow slot the single-value fields use */}
         <div className="flex-1 min-w-0 grid grid-cols-2 gap-1.5">
           {TIRE_WHEELS.map(w => {
             const v = (values[w.key] ?? '').trim()
             const n = Number(v)
-            const off = v !== '' && !Number.isFinite(n) // only a non-number is flagged
+            const off = v !== '' && !Number.isFinite(n) // not a number
+            const low = !off && tireLow(v, unit)          // under 35 psi / 310 kPa (07/12)
             const last = (row?.cells[w.key] ?? '').trim()
             return (
               <div key={w.key} className="flex items-center gap-1.5">
@@ -131,11 +143,12 @@ export function TirePressureField({ label, values, onChange, row }: {
                 <input value={values[w.key] ?? ''} onChange={e => onChange(w.key, e.target.value)}
                   inputMode="decimal" placeholder={last || w.th}
                   title={w.th}
-                  className="w-full min-w-0 rounded-lg px-2 py-2 text-[13px] tabular outline-none"
+                  className={`w-full min-w-0 rounded-lg px-2 py-2 text-[13px] tabular outline-none${low ? ' font-bold alarm-blink' : ''}`}
+                  data-reading-bad={low ? w.key : undefined}
                   style={{
-                    background: 'var(--chip)',
-                    border: `1px solid ${off ? '#dc2626' : 'var(--line)'}`,
-                    color: off ? '#dc2626' : undefined,
+                    background: low ? '#fef2f2' : 'var(--chip)',
+                    border: `1px solid ${off || low ? '#dc2626' : 'var(--line)'}`,
+                    color: off || low ? '#dc2626' : undefined,
                   }} />
               </div>
             )

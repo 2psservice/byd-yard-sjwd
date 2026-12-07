@@ -113,11 +113,11 @@ describe('DashCapture', () => {
   })
 })
 
-describe('ลมยางเป็น psi ไม่มีช่วงเตือน', () => {
-  it('หัวข้อบอก psi · ตัวเลขใด ๆ ไม่ขึ้นแดง', async () => {
+describe('ลมยางเป็น psi (07/12: มีเกณฑ์เตือนแล้ว — ต่ำกว่า 35 psi / 310 kPa)', () => {
+  it('หัวข้อบอก psi · ค่าในเกณฑ์ไม่ขึ้นแดง', async () => {
     const host = await mount(createElement(TirePressureField, {
       label: TIRE_LABEL, row: null,
-      values: { 'Tire Pressure FL': '33', 'Tire Pressure FR': '40', 'Tire Pressure RL': '320' },
+      values: { 'Tire Pressure FL': '35', 'Tire Pressure FR': '40', 'Tire Pressure RL': '45.9' },
       onChange: () => {},
     }))
     expect(host.textContent).toContain('Tire Pressure (psi)')
@@ -128,5 +128,30 @@ describe('ลมยางเป็น psi ไม่มีช่วงเตื�
   it('ค่ารวมมีหน่วยต่อท้าย แยกจากค่า kPa เดิมได้', () => {
     expect(joinTirePressure({ 'Tire Pressure FL': '37', 'Tire Pressure FR': '36', 'Tire Pressure RL': '37', 'Tire Pressure RR': '36' }))
       .toBe('37 / 36 / 37 / 36 psi')
+  })
+})
+
+describe('ช่องกรอกค่าผิดปกติ ขึ้นแดง + กระพริบ (07/12)', () => {
+  it('แบต 15% / ไมล์ 40 km → ช่องแดง บอกเกณฑ์ · 25% / 16 km ปกติ', async () => {
+    const { MeasurementField } = await import('../src/components/MeasurementField')
+    const host = await mount(createElement('div', null,
+      createElement(MeasurementField, { label: '% SOC', cellKey: '% SOC', row: null, value: '15', onChange: () => {} }),
+      createElement(MeasurementField, { label: 'Mileage', cellKey: 'Mileage', row: null, value: '40', onChange: () => {} }),
+      createElement(MeasurementField, { label: 'Voltage', cellKey: 'Voltage of 12V', row: null, value: '11', onChange: () => {} }),
+    ))
+    expect([...host.querySelectorAll('[data-reading-bad]')].map(e => e.getAttribute('data-reading-bad'))).toEqual(['% SOC', 'Mileage'])
+    expect(host.textContent).toContain('ต่ำกว่า 20%')
+    expect(host.textContent).toContain('เกิน 35 km')
+  })
+  it('ลมยาง: 33 psi แดงเฉพาะล้อนั้น · ชุด kPa 300 แดง 320 ปกติ', async () => {
+    const psi = await mount(createElement(TirePressureField, { label: TIRE_LABEL, row: null, onChange: () => {},
+      values: { 'Tire Pressure FL': '45.9', 'Tire Pressure FR': '33', 'Tire Pressure RL': '44.9', 'Tire Pressure RR': '44.9' } }))
+    expect([...psi.querySelectorAll('[data-reading-bad]')].map(e => e.getAttribute('data-reading-bad'))).toEqual(['Tire Pressure FR'])
+    expect(psi.textContent).toContain('ต่ำกว่า 35 psi')
+    act(() => root?.unmount()); root = null
+    const kpa = await mount(createElement(TirePressureField, { label: TIRE_LABEL, row: null, onChange: () => {},
+      values: { 'Tire Pressure FL': '320', 'Tire Pressure FR': '300', 'Tire Pressure RL': '330', 'Tire Pressure RR': '310' } }))
+    expect([...kpa.querySelectorAll('[data-reading-bad]')].map(e => e.getAttribute('data-reading-bad'))).toEqual(['Tire Pressure FR'])
+    expect(kpa.textContent).toContain('ต่ำกว่า 310 kPa')
   })
 })

@@ -1,8 +1,9 @@
 /**
- * Mileage limit (04/12): a new car in the yard should not have more than 30 km on it.
- * PDI / PM / Final Check warn when the reading is over; Gate-out asks for an explicit confirm.
+ * Mileage limit: a new car in the yard should not have more than this on it
+ * (04/12: 30 km · 07/12: 35 km — the limit lives in lib/readingAlerts with the other readings).
  */
-export const MILEAGE_LIMIT_KM = 30
+import { MILEAGE_MAX_KM } from './readingAlerts'
+export const MILEAGE_LIMIT_KM = MILEAGE_MAX_KM
 
 /** The km in a Mileage cell ("21", "21 km", "1,234.5") — null when nothing is recorded. */
 export function mileageKm(value: string | number | null | undefined): number | null {
