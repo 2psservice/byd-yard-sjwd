@@ -1,13 +1,16 @@
 /**
  * Short alarm sound, spoken Thai warning and vibration for the readings warning (07/12).
  *
- * The voice is the phone's own Thai voice (Web Speech API): iPhone and most Android phones have one.
- * No Thai voice on the phone = the beeps play instead, so the alarm is never silent or gibberish.
+ * The voice is a natural neural Thai voice from the cloud (lib/tts → /api/tts). When that is not set up,
+ * offline or slow, the phone's own Thai voice speaks instead (Web Speech API), and with no Thai voice
+ * either the klaxon plays again — the alarm is never silent or gibberish.
  *
  * Built with Web Audio (no sound file to download). Phones only let a page make sound after a tap,
  * so the audio is unlocked on the first touch anywhere in the app; the warning popup itself appears
  * after a scan or a photo, which always follows a tap. No audio (old browser, muted) = silent, never an error.
  */
+import { fetchSpeech } from './tts'
+
 let ctx: AudioContext | null = null
 let unlocked = false
 
@@ -68,11 +71,36 @@ export function speakThai(text: string): boolean {
 }
 
 let speechTimer: ReturnType<typeof setTimeout> | undefined
+/** the cloud voice playing now, and which alarm it belongs to (a closed popup must not start talking later) */
+let voiceSrc: AudioBufferSourceNode | null = null
+let alarmId = 0
 
 /** Stop talking — the popup was closed before the sentence ended. */
 export function stopSpeaking(): void {
+  alarmId++
   clearTimeout(speechTimer)
+  try { voiceSrc?.stop() } catch { /* already ended */ }
+  voiceSrc = null
   try { window.speechSynthesis?.cancel() } catch { /* ignore */ }
+}
+
+/** Play the cloud voice's mp3 through the app's audio context. false = could not. */
+async function playVoice(mp3: ArrayBuffer, id: number): Promise<boolean> {
+  const a = audio()
+  if (!a) return false
+  try {
+    const buf = await a.decodeAudioData(mp3)
+    if (id !== alarmId) return true // the popup closed meanwhile — say nothing
+    a.resume?.().catch(() => {})
+    const src = a.createBufferSource()
+    src.buffer = buf
+    const g = a.createGain(); g.gain.value = 1
+    src.connect(g).connect(a.destination)
+    src.start()
+    voiceSrc = src
+    src.onended = () => { if (voiceSrc === src) voiceSrc = null }
+    return true
+  } catch { return false }
 }
 
 /**
@@ -118,12 +146,33 @@ function alarmSound(times: number): void {
 
 /**
  * The readings alarm: vibration, the klaxon, then the warning read out in Thai
- * ("ค่าลมยาง ล้อหน้าขวา 30 พี เอส ไอ ต่ำกว่ามาตรฐาน"). No Thai voice on the phone → the klaxon twice.
+ * ("ค่าลมยาง ล้อหน้าขวา 30 พี เอส ไอ ต่ำกว่ามาตรฐาน"). The natural cloud voice is fetched while the klaxon
+ * plays; if it isn't there in time, the phone's voice speaks; with no Thai voice at all → the klaxon again.
  */
 export function playAlarm(speech?: string): void {
+  stopSpeaking()
+  const id = ++alarmId
   try { navigator.vibrate?.([400, 100, 400, 100, 400]) } catch { /* ignore */ }
-  const canSpeak = !!speech && thaiVoice() !== null && typeof window !== 'undefined' && !!window.speechSynthesis
-  alarmSound(canSpeak ? 1 : 2)
-  // the voice starts when the klaxon ends
-  if (canSpeak) speechTimer = setTimeout(() => { if (!speakThai(speech!)) alarmSound(1) }, ALARM_SECONDS * 1000 + 150)
+  alarmSound(1)
+  if (!speech) return
+  const cloud = fetchSpeech(speech) // starts now, alongside the klaxon
+  const fallback = () => {
+    if (id !== alarmId) return
+    if (!speakThai(speech)) alarmSound(1)
+  }
+  const voiceAt = Date.now() + ALARM_SECONDS * 1000 + 150
+  let started = false
+  // the cloud voice has until 2.5 s after the klaxon ends; past that the phone's voice is better than silence
+  const giveUp = setTimeout(() => { if (id === alarmId && !started) { started = true; fallback() } }, ALARM_SECONDS * 1000 + 2500)
+  void cloud.then((mp3) => {
+    if (id !== alarmId || started) return
+    const wait = Math.max(0, voiceAt - Date.now())
+    speechTimer = setTimeout(() => {
+      if (id !== alarmId || started) return
+      started = true
+      clearTimeout(giveUp)
+      if (!mp3) { fallback(); return }
+      void playVoice(mp3, id).then((ok) => { if (!ok) fallback() })
+    }, wait)
+  })
 }
