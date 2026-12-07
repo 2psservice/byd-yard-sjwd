@@ -36,6 +36,7 @@ import { siteIdForLocation } from '../lib/siteScope'
 import { PageHead, cx } from '../components/ui'
 import { DayPicker, dayKeyOf } from './Grouping'
 import { StationTables, useStationCtx, type StationTab } from '../components/StationTables'
+import { useCarDetail } from '../components/CarDetailLink'
 import { exportStationReport, downloadWorkbook } from '../lib/opsReport'
 import { parsePmQueueWorkbook, pmQueueNameFromFile } from '../lib/pmQueueImport'
 import type { TrackRow } from '../lib/excelTracking'
@@ -125,6 +126,7 @@ export function PmPlan() {
   // which yard to show — the active site by default, or every yard
   const [siteSel, setSiteSel] = useState<string>(() => currentSite ?? 'all')
   const [q, setQ] = useState('') // PM Status tab: vin / model filter
+  const car = useCarDetail() // PM STATUS rows open the car's popup (07/12)
 
   const [year, month] = ym.split('-').map(Number) // month is 1-12
   const daysInMonth = new Date(year, month, 0).getDate()
@@ -644,6 +646,7 @@ export function PmPlan() {
         </>
       )}
 
+      {car.popup}
       {tab === 'status' && (
         <div className="panel overflow-hidden">
           <div className="px-3 py-2.5 border-b hairline flex items-center gap-2 flex-wrap">
@@ -669,7 +672,7 @@ export function PmPlan() {
                 : `${status.list.length.toLocaleString()} คัน`}
             </span>
           </div>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto allow-select">
             <table className="text-[11.5px] tabular" style={{ borderCollapse: 'collapse', minWidth: '100%' }}>
               <thead>
                 {/* two-row header exactly like the workbook: each PM round is a
@@ -708,7 +711,7 @@ export function PmPlan() {
                   const c = r.cells
                   const rounds = roundVals(r, status.maxPm)
                   return (
-                    <tr key={r.vin} className="hover:bg-chip">
+                    <tr key={r.vin} className="hover:bg-chip" {...car.rowProps(r.vin)}>
                       <td className="px-2.5 py-1.5 text-center" style={{ color: 'var(--faint)', borderBottom: '1px solid var(--line)' }}>{i + 1}</td>
                       <td className="px-2.5 py-1.5 vin font-semibold whitespace-nowrap"
                         style={{ position: 'sticky', left: 0, zIndex: 5, background: 'var(--panel, #fff)', borderBottom: '1px solid var(--line)' }}>{r.vin}</td>
