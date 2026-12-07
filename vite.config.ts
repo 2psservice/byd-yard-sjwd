@@ -18,6 +18,8 @@ export default defineConfig({
       return sha ? `${t} · ${sha}` : t
     })()),
   },
+  // two pages: the app (index.html) and the charger QR page (ev-qr.html — no login, see src/evqr)
+  build: { rollupOptions: { input: { main: 'index.html', evqr: 'ev-qr.html' } } },
   plugins: [
     react(),
     tailwindcss(),
@@ -67,7 +69,8 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         navigateFallback: '/index.html',
         // never cache the Supabase API/realtime — data must stay live
-        navigateFallbackDenylist: [/^\/rest\//, /^\/realtime\//],
+        // /ev-qr: the charger's QR page (no login, its own small entry — ev-qr.html) must never be swapped for the app
+        navigateFallbackDenylist: [/^\/rest\//, /^\/realtime\//, /^\/ev-qr/],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i,

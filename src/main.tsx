@@ -30,6 +30,11 @@ import { driveInProgress } from './lib/driveSession'
 import { armAlarmSound } from './lib/alarm'
 import './index.css'
 armAlarmSound() // the readings warning can beep: phones need one tap first to allow sound (07/12)
+// the charger QR page (/ev-qr, its own ev-qr.html) must never open as the app with its login screen — if the host ever
+// hands /ev-qr to the app instead, hop to the page itself once (07/12)
+if (location.pathname.replace(/\/$/, '') === '/ev-qr') {
+  try { if (!sessionStorage.getItem('sjwd-evqr-hop')) { sessionStorage.setItem('sjwd-evqr-hop', '1'); location.replace(`/ev-qr.html${location.search}`) } } catch { /* stay */ }
+}
 
 // เปิดจากลิงก์ใน LINE/โซเชียล → เด้งไป Chrome ก่อนเริ่มทำงาน (เบราว์เซอร์ฝังตัวบล็อกกล้อง)
 escapeInAppBrowser()
