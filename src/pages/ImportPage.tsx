@@ -3,7 +3,7 @@ import {
   UploadCloud, FileSpreadsheet, Download, Sparkles, Trash2, CheckCircle2, Table2,
   Loader2, Database, MapPin, Car, CalendarDays, Hourglass, ClipboardCheck, AlertTriangle, Package, Truck,
 } from 'lucide-react'
-import { useUnits, useYard } from '../store/useYard'
+import { useYard } from '../store/useYard'
 import { useTracking } from '../store/useTracking'
 import { useOps } from '../store/useOps'
 import { downloadTemplate, downloadVinListTemplate } from '../lib/excel'
@@ -18,7 +18,7 @@ import { parseAccessoryWorkbook, resolveAccessoryItem, STOCK_TAB_LABEL, type Acc
 import { parseShuttleWorkbook, type ShuttleParseResult } from '../lib/shuttleImport'
 import { fetchTrackingRowsByVins, fetchUnitsByVins, isConfigured } from '../lib/db'
 import { MasterDefectAdmin } from '../components/MasterDefectAdmin'
-import { CoCompare } from '../components/CoCompare'
+import { coFileFrom, useCoFile } from '../store/useCoFile'
 import type { Block, Unit } from '../types'
 import { PageHead, cx } from '../components/ui'
 
@@ -131,9 +131,6 @@ export function ImportPage() {
   const blocksBySite = useYard((s) => s.blocksBySite)
   const sites = useYard((s) => s.sites)
   const currentSite = useYard((s) => s.currentSite)
-  // this yard's cars, as the Damages page scopes them — the Co file compare reads their defects
-  const allUnits = useUnits()
-  const siteUnits = useMemo(() => (currentSite ? allUnits.filter((u) => !u.site || u.site === currentSite) : allUnits), [allUnits, currentSite])
   const laneDepth = useYard((s) => s.laneDepth)
   const curSiteName = sites.find((s) => s.id === currentSite)?.name ?? '—'
   const yardUnits = useYard((s) => s.units)
@@ -176,8 +173,6 @@ export function ImportPage() {
   // ── Co Inspection (merge) import ──
   const [coParsed, setCoParsed] = useState<ParseResult | null>(null)
   const [coFileName, setCoFileName] = useState('')
-  // the Co file kept for the "เทียบแผลกับระบบ" panel — it stays after the import to show what still differs
-  const [coCmp, setCoCmp] = useState<{ parsed: ParseResult; fileName: string; after: boolean } | null>(null)
   const [coBusy, setCoBusy] = useState(false)
   const [coSaving, setCoSaving] = useState(false)
   // live % + phase label while the merge writes to cloud — a 10k-defect file
@@ -425,7 +420,6 @@ export function ImportPage() {
     try {
       const res = await parseTrackingWorkbook(file)
       setCoParsed(res); setCoFileName(file.name)
-      setCoCmp(res.defects.length ? { parsed: res, fileName: file.name, after: false } : null)
     } catch (e: any) {
       toast('err', e?.message || 'อ่านไฟล์ไม่สำเร็จ — ตรวจรูปแบบ Excel')
     } finally { setCoBusy(false) }
@@ -497,6 +491,7 @@ export function ImportPage() {
           (gateOut ? ` · Gate-out ${gateOut.toLocaleString()}` : '') +
           (def.damages ? ` · Defect ${def.damages.toLocaleString()}` : '') +
           (def.closedInApp ? ` · ปิดแผลที่บันทึกในแอปตามไฟล์ ${def.closedInApp.toLocaleString()} รายการ` : '') +
+          (coParsed.defects.length ? ' · ดูแผลที่ยังไม่ตรงกับไฟล์ได้ที่ Damages → เทียบไฟล์ Co' : '') +
           (goneSkipped ? ` · ข้ามรถที่ออกไปแล้ว ${goneSkipped.toLocaleString()} รายการ` : '') +
           (otherYardVins.size ? ` · ข้าม Defect ของรถที่ไม่ได้อยู่ยาร์ดนี้ ${otherYardVins.size.toLocaleString()} คัน` : '') +
           (def.unreachable ? ` · ดึงข้อมูลรถจากคลาวด์ไม่ได้ ${def.unreachable.toLocaleString()} คัน (ยังไม่ได้ลง Defect — นำเข้าไฟล์นี้ซ้ำอีกครั้ง)` : '') +
@@ -505,8 +500,9 @@ export function ImportPage() {
           (otherYard ? ` (รถของยาร์ดอื่น ${otherYard.toLocaleString()} คัน ไม่แตะ)` : '') +
           (heldInYard ? ` · คงสถานะในลานไว้ ${heldInYard.toLocaleString()} คัน (แอดมินยืนยันทีหลังว่ารถยังอยู่)` : ''),
       )
+      // Damages → เทียบไฟล์ Co compares the yard with this file — no second upload there
+      if (coParsed.defects.length) useCoFile.getState().set(coFileFrom(coParsed, coFileName, 'import'))
       setCoParsed(null); setCoFileName('')
-      setCoCmp((c) => (c ? { ...c, after: true } : c))
     } catch (e: any) {
       toast('err', e?.message || 'บันทึกไม่สำเร็จ')
     } finally { setCoSaving(false); setCoProg(null) }
@@ -896,7 +892,7 @@ export function ImportPage() {
                           : <><b style={{ color: '#0891b2' }}>{coMatched.toLocaleString()}</b> คันจะถูกเติมข้อมูลตรวจสอบ{coDefectsHere.defects ? ` + Defect ${coDefectsHere.defects.toLocaleString()} รายการ` : ''}{coDefectsHere.otherCars ? ` · ข้าม Defect รถยาร์ดอื่น ${coDefectsHere.otherCars.toLocaleString()} คัน` : ''}</>}
                     </span>
                     <div className="flex items-center gap-2">
-                      <button className="btn" onClick={() => { setCoParsed(null); setCoFileName(''); setCoCmp(null) }} disabled={coSaving}>ยกเลิก</button>
+                      <button className="btn" onClick={() => { setCoParsed(null); setCoFileName('') }} disabled={coSaving}>ยกเลิก</button>
                       <button className="btn" style={{ background: coSaving ? '#6b8fd4' : '#0891b2', color: '#fff' }} onClick={confirmCo} disabled={coSaving || coMatched + coNew + coGateOut + coDefectsHere.defects === 0}>
                         {coSaving ? <><Loader2 size={15} className="animate-spin" /> กำลังบันทึก…</>
                           : coParsed.rows.length === 0 ? <><CheckCircle2 size={15} /> ยืนยัน ลง Defect ({coDefectsHere.cars.toLocaleString()} คัน)</>
@@ -904,11 +900,7 @@ export function ImportPage() {
                       </button>
                     </div>
                   </div>
-                  {coCmp && !coSaving && <CoCompare key="before" units={siteUnits} parsed={coCmp.parsed} fileName={coCmp.fileName} after={false} />}
                 </div>
-              )}
-              {!coParsed && coCmp?.after && (
-                <CoCompare key="after" units={siteUnits} parsed={coCmp.parsed} fileName={coCmp.fileName} after onClose={() => setCoCmp(null)} />
               )}
             </div>
           </div>

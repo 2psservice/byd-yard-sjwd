@@ -7,6 +7,7 @@ import { partLabel, defectLabel } from '../lib/damageLabel'
 import { PageHead } from '../components/ui'
 import { YARD_SHEET, FACTORY_SHEET, exportDefectExcel, exportDefectPhotoExcel, printDefectReport, type DefectExportRow } from '../lib/defectReport'
 import { thaiKbToLatin } from '../lib/findCar'
+import { CoCompare } from '../components/CoCompare'
 import type { Damage, Unit } from '../types'
 
 const PAGE_SIZE = 10
@@ -205,6 +206,8 @@ export function Damages() {
   const [page, setPage] = useState(1)
   const [addOpen, setAddOpen] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
+  // รายการแผล | เทียบไฟล์ Co (07/12)
+  const [view, setView] = useState<'list' | 'co'>('list')
 
   const all: DamageRow[] = useMemo(() =>
     units.flatMap(u => u.damages.map(d => ({ unit: u, damage: d }))),
@@ -253,6 +256,20 @@ export function Damages() {
         }
       />
 
+      <div className="flex items-stretch gap-1 border-b hairline mb-4">
+        {([['list', 'รายการแผล'], ['co', 'เทียบไฟล์ Co']] as const).map(([id, label]) => (
+          <button key={id} onClick={() => setView(id)}
+            className="px-3 py-2 text-[13px] font-medium relative transition"
+            style={{ color: view === id ? 'var(--brand)' : 'var(--muted)' }}>
+            {label}
+            {view === id && <span className="absolute left-2 right-2 -bottom-px h-[2px] rounded-full" style={{ background: 'var(--brand)' }} />}
+          </button>
+        ))}
+      </div>
+
+      {view === 'co' && <CoCompare units={units} />}
+
+      <div hidden={view !== 'list'}>
       {/* toolbar */}
       <div className="flex items-center gap-3 mb-4">
         <div className="relative flex-1 max-w-xs">
@@ -361,6 +378,7 @@ export function Damages() {
             <button className="btn p-1.5" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}><ChevronRight size={14} /></button>
           </div>
         </div>
+      </div>
       </div>
 
       {addOpen && <AddDamageModal units={units} onClose={() => setAddOpen(false)} />}
