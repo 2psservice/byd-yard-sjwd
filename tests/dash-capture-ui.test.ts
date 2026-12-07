@@ -79,6 +79,30 @@ describe('DashCapture', () => {
     expect(host.textContent).toContain('ตรวจให้ตรงกับรูปก่อน Save')
   })
 
+  it('ระหว่างอ่าน: popup กลางจอ "AI กำลังอ่านค่า…" · ได้คำตอบแล้วปิดเอง', async () => {
+    let answer: (r: unknown) => void = () => {}
+    readDash.mockReturnValue(new Promise((res) => { answer = res }))
+    const onRead = vi.fn()
+    await shoot(onRead)
+    const popup = document.querySelector('[data-dash-ai-popup]')
+    expect(popup?.textContent).toContain('AI กำลังอ่านค่า')
+    await act(async () => { answer({ soc: 26, odoKm: 16, tire: { fl: 45.9, fr: 43.7, rl: 44.9, rr: 44.9 }, tireUnit: 'psi' }) })
+    expect(document.querySelector('[data-dash-ai-popup]')).toBeNull()
+    expect(onRead).toHaveBeenCalledTimes(1)
+  })
+
+  it('กด "ข้าม" ระหว่างอ่าน → popup ปิด และคำตอบที่มาทีหลังไม่ถูกเติม (พนักงานกรอกเอง)', async () => {
+    let answer: (r: unknown) => void = () => {}
+    readDash.mockReturnValue(new Promise((res) => { answer = res }))
+    const onRead = vi.fn()
+    const host = await shoot(onRead)
+    await act(async () => { (document.querySelector('[data-dash-ai-skip]') as HTMLButtonElement).click() })
+    expect(document.querySelector('[data-dash-ai-popup]')).toBeNull()
+    await act(async () => { answer({ soc: 26, odoKm: 16, tire: { fl: 45.9, fr: 43.7, rl: 44.9, rr: 44.9 }, tireUnit: 'psi' }) })
+    expect(onRead).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('กรอกค่าให้ตรงกับรูป')
+  })
+
   it('AI อ่านไม่ได้ / ยังไม่ตั้งค่า → รูปยังอยู่ ไม่เติมอะไร พนักงานกรอกเองเหมือนเดิม', async () => {
     readDash.mockResolvedValue(null)
     const onRead = vi.fn()

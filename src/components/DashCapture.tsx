@@ -11,6 +11,7 @@
  * offline, unreadable) = they type the values as before.
  */
 import { useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Camera, Loader2, Sparkles } from 'lucide-react'
 import { PhotoLightbox } from './ui'
 import { compressToDataUrl } from '../lib/photo'
@@ -85,6 +86,24 @@ export function DashCapture({ photo, onPhoto, accent, missing, onRead }: {
         <Camera size={14} /> {photo ? 'ถ่ายใหม่' : 'ถ่ายหน้าปัด'}
       </button>
       {view && photo && <PhotoLightbox photos={[photo]} index={0} onClose={() => setView(false)} />}
+      {/* reading the photo is a centre-screen popup (07/12): staff were pressing Save before the values
+          arrived. It closes by itself when the answer comes; "ข้าม" leaves it and types the values by hand. */}
+      {ai?.state === 'reading' && createPortal(
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-6" data-dash-ai-popup
+          style={{ background: 'rgba(15,23,42,0.55)', backdropFilter: 'blur(3px)' }}>
+          <div className="panel-solid w-full max-w-xs text-center fade-up p-6" style={{ borderTop: `4px solid ${accent}` }}>
+            {photo && <img src={photo} alt="หน้าปัด" className="mx-auto mb-4 rounded-lg object-cover" style={{ width: 168, height: 104, border: '1px solid var(--line)' }} />}
+            <Loader2 size={34} className="animate-spin mx-auto" style={{ color: accent }} />
+            <div className="display text-[19px] font-bold mt-3" style={{ color: accent }}>AI กำลังอ่านค่า…</div>
+            <div className="text-[12.5px] mt-1.5 leading-relaxed" style={{ color: 'var(--muted)' }}>
+              % SOC · เลขไมล์ · ลมยาง 4 ล้อ<br />รอสักครู่ ระบบจะเติมค่าให้เอง
+            </div>
+            <button className="btn btn-ghost w-full mt-4 py-2.5 justify-center" data-dash-ai-skip
+              onClick={() => { shot.current++; setAi({ state: 'none' }) }}>
+              ข้าม · กรอกค่าเอง
+            </button>
+          </div>
+        </div>, document.body)}
     </div>
   )
 }
