@@ -63,6 +63,41 @@ export function adoptFromFile(inApp: Damage, twins: Damage[], now: number): Part
   return Object.keys(patch).length ? patch : null
 }
 
+/**
+ * A file row carried over onto the system's earlier record of the same wound (07/12).
+ * Keeps what only the app has (photos, remark, Thai labels, the status trail).
+ * The admin's rule: when the system has the wound repaired (Repaired / Accept / ACC …) and the file still
+ * says Waiting Repair, the system's repaired status stays — the file is often updated later than the yard.
+ * Any other status change in the file is taken, and written into the status trail.
+ */
+export function carryOver(file: Damage, base: Damage, now: number): { dmg: Damage; keptRepaired: boolean } {
+  let dmg: Damage = {
+    ...file,
+    photo: file.photo ?? base.photo,
+    photos: file.photos?.length ? file.photos : base.photos,
+    remark: file.remark ?? base.remark,
+    note: file.note ?? base.note,
+    areaTh: file.areaTh ?? base.areaTh,
+    itemTh: file.itemTh ?? base.itemTh,
+  }
+  const hist = base.repairHistory ?? []
+  if (!isOpen(base) && isOpen(file)) {
+    return { dmg: { ...dmg, statusRepair: base.statusRepair, repairDate: base.repairDate, repairedBy: base.repairedBy, repairHistory: hist }, keptRepaired: true }
+  }
+  if (file.statusRepair && base.statusRepair && file.statusRepair !== base.statusRepair) {
+    dmg = { ...dmg, repairHistory: [...hist, { status: file.statusRepair, from: base.statusRepair, at: now, by: CO_IMPORT_BY }] }
+  } else if (!file.statusRepair && base.statusRepair) {
+    dmg = { ...dmg, statusRepair: base.statusRepair, repairDate: base.repairDate, repairedBy: base.repairedBy, repairHistory: hist }
+  } else {
+    dmg = { ...dmg, repairHistory: hist }
+  }
+  return { dmg, keptRepaired: false }
+}
+
+/** one wound of one car as the file names it: same sheet, position, defect and day found */
+export const fileWoundKey = (d: Pick<Damage, 'source' | 'area' | 'item' | 'type' | 'at'>): string =>
+  `${d.source}|${d.area.toLowerCase().replace(/\s+/g, '')}|${(d.item || d.type).toLowerCase().replace(/\s+/g, '')}|${dayStart(d.at)}`
+
 // ── Defect import helpers (Defect-Yard / Defect-Factory → Damage) ───────────
 function defHash(s: string): string {
   let h = 5381

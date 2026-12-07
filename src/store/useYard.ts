@@ -25,7 +25,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js'
 import { setPhotoSessionToken } from '../lib/photoStore'
 import { setDashSessionToken } from '../lib/dashRead'
 import { setTtsSessionToken } from '../lib/tts'
-import { adoptFromFile, defectToDamage, parseDefDate } from '../lib/coDefectMerge'
+import { adoptFromFile, carryOver, defectToDamage, fileWoundKey, parseDefDate } from '../lib/coDefectMerge'
 
 export interface Toast { id: number; kind: 'ok' | 'err' | 'info'; msg: string }
 let tid = 0
@@ -317,7 +317,7 @@ interface YardState {
   unsubscribeRealtime: () => void
   // --- co-inspection defects ---
   /** @param onProgress 0–100 with a Thai phase label, for the import screen's bar */
-  importDefects: (defects: DefectRow[], trackingRows: Record<string, TrackRow>, onProgress?: (pct: number, label: string) => void) => Promise<{ units: number; damages: number; unreachable: number; closedInApp: number }>
+  importDefects: (defects: DefectRow[], trackingRows: Record<string, TrackRow>, onProgress?: (pct: number, label: string) => void) => Promise<{ units: number; damages: number; unreachable: number; closedInApp: number; keptRepaired: number }>
 }
 
 /** Next free block id — single letters A–Z, then B1, B2… */
@@ -2339,7 +2339,7 @@ export const useYard = create<YardState>()(
       // so imported defects display in the Unit List / Check views. Deterministic
       // damage ids mean re-importing the same file updates rather than duplicates.
       importDefects: async (defects, trackingRows, onProgress) => {
-        if (!defects.length) return { units: 0, damages: 0, unreachable: 0, closedInApp: 0 }
+        if (!defects.length) return { units: 0, damages: 0, unreachable: 0, closedInApp: 0, keptRepaired: 0 }
         // phase weights across the whole run — the cloud writes dominate the
         // wall clock (10k+ rows), so they own most of the bar
         const phase = (from: number, to: number, label: string) => (done: number, total: number) =>
@@ -2377,6 +2377,7 @@ export const useYard = create<YardState>()(
         // wounds recorded in the app that the file also lists: what they take from the file (status …)
         const inAppPatches: { id: string; patch: Partial<Damage> }[] = []
         let closedInApp = 0
+        let keptRepaired = 0
         const DEF_SRC = new Set(['yardDefect', 'factoryDefect', 'whaleDefect'])
         for (const [vin, defs] of byVin) {
           if (unreachable.has(vin)) continue
@@ -2422,11 +2423,16 @@ export const useYard = create<YardState>()(
           const inApp: Damage[] = []              // in-app damages — always preserved
           const oldById = new Map<string, Damage>()   // carry-over file defects (inherit history)
           const healedTwin = new Map<string, Damage>() // pre-fix 'defect' artifacts (inherit by pos+day)
+          // file defects whose row changed in the file (its id hashes every cell, the status too): the same
+          // wound is matched by sheet + position + defect + day found, and keeps its id, photos and trail.
+          // Before, a status change in the file deleted the record and wrote a bare new one.
+          const changedRow = new Map<string, Damage[]>()
           for (const d of u.damages) {
             if (!d.source || !DEF_SRC.has(d.source)) { inApp.push(d); continue }
             if (d.type === 'defect' && !d.item) { healedTwin.set(dayKey(d.source, d.area, d.at), d); removedIds.push(d.id); continue }
             if (newIds.has(d.id)) { oldById.set(d.id, d); continue }
-            removedIds.push(d.id) // old defect no longer in the latest file → remove
+            const k = fileWoundKey(d), l = changedRow.get(k)
+            if (l) l.push(d); else changedRow.set(k, [d])
           }
 
           const result: Damage[] = [...inApp]
@@ -2464,33 +2470,25 @@ export const useYard = create<YardState>()(
               for (const x of twins) { const l = fileRowsOf.get(x); if (l) l.push(dmg); else fileRowsOf.set(x, [dmg]) }
               continue
             }
-            const base = oldById.get(dmg.id) ?? healedTwin.get(dayKey(dmg.source, dmg.area, dmg.at))
+            let base = oldById.get(dmg.id)
+            if (!base) {
+              const same = changedRow.get(fileWoundKey(dmg))
+              if (same?.length) { base = same.shift()!; dmg = { ...dmg, id: base.id } } // update that record in place
+            }
+            base ??= healedTwin.get(dayKey(dmg.source, dmg.area, dmg.at))
             if (base) {
-              // keep evidence captured in-app that the workbook can't carry —
-              // photos, remark/note, Thai labels. Without this a weekly re-import
-              // permanently wiped the mechanic's photos off every device + cloud.
-              dmg = {
-                ...dmg,
-                photo:  dmg.photo  ?? base.photo,
-                photos: dmg.photos?.length ? dmg.photos : base.photos,
-                remark: dmg.remark ?? base.remark,
-                note:   dmg.note   ?? base.note,
-                areaTh: dmg.areaTh ?? base.areaTh,
-                itemTh: dmg.itemTh ?? base.itemTh,
-              }
-              const hist = base.repairHistory ?? []
-              if (dmg.statusRepair && base.statusRepair && dmg.statusRepair !== base.statusRepair) {
-                dmg = { ...dmg, repairHistory: [...hist, { status: dmg.statusRepair, from: base.statusRepair, at: now, by: 'Co-Inspection Import' }] }
-              } else if (!dmg.statusRepair && base.statusRepair) {
-                dmg = { ...dmg, statusRepair: base.statusRepair, repairDate: base.repairDate, repairedBy: base.repairedBy, repairHistory: hist }
-              } else {
-                dmg = { ...dmg, repairHistory: hist }
-              }
+              // keep evidence captured in-app that the workbook can't carry — photos, remark/note, Thai labels
+              // (a weekly re-import used to wipe the mechanic's photos) — and a repaired status the file has
+              // not caught up with yet (lib/coDefectMerge carryOver)
+              const c = carryOver(dmg, base, now)
+              dmg = c.dmg
+              if (c.keptRepaired) keptRepaired++
             }
             result.push(dmg)
             dmgItems.push({ vin, d: dmg })
             dmgCount++
           }
+          for (const rest of changedRow.values()) for (const d of rest) removedIds.push(d.id) // no longer in the file
           // The app's record wins as the ROW (photos, mechanic's trail) — but the file's Status Repair
           // must still land on it. It never did: a wound the file had as Accept stayed "Waiting Repair"
           // here for good (07/12, a Hood / Discolored found at PM). See lib/coDefectMerge.
@@ -2527,7 +2525,7 @@ export const useYard = create<YardState>()(
           }
         } catch (e) { console.error('[db] importDefects', e) }
         onProgress?.(100, 'เสร็จแล้ว')
-        return { units: newUnits, damages: dmgCount, unreachable: unreachable.size, closedInApp }
+        return { units: newUnits, damages: dmgCount, unreachable: unreachable.size, closedInApp, keptRepaired }
       },
     }),
     {
