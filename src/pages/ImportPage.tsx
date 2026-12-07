@@ -489,7 +489,6 @@ export function ImportPage() {
         `Co Inspection · เติม ${updated.toLocaleString()} คัน${added ? ` · ใหม่ ${added.toLocaleString()}` : ''}` +
           (gateOut ? ` · Gate-out ${gateOut.toLocaleString()}` : '') +
           (def.damages ? ` · Defect ${def.damages.toLocaleString()}` : '') +
-          (def.closedInApp ? ` · ปิดแผลที่บันทึกในแอปตามไฟล์ ${def.closedInApp.toLocaleString()} รายการ` : '') +
           (goneSkipped ? ` · ข้ามรถที่ออกไปแล้ว ${goneSkipped.toLocaleString()} รายการ` : '') +
           (otherYardVins.size ? ` · ข้าม Defect ของรถที่ไม่ได้อยู่ยาร์ดนี้ ${otherYardVins.size.toLocaleString()} คัน` : '') +
           (def.unreachable ? ` · ดึงข้อมูลรถจากคลาวด์ไม่ได้ ${def.unreachable.toLocaleString()} คัน (ยังไม่ได้ลง Defect — นำเข้าไฟล์นี้ซ้ำอีกครั้ง)` : '') +
