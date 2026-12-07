@@ -27,7 +27,9 @@ import { reloadForChunkError } from './lib/chunkReload'
 import { markAutoUpdate, readLastAutoUpdate, shouldAutoUpdate, shouldAutoUpdateOnLogin, shouldAutoUpdateOnResume, trackInteraction } from './lib/autoUpdate'
 import { isLiteFx } from './lib/device'
 import { driveInProgress } from './lib/driveSession'
+import { armAlarmSound } from './lib/alarm'
 import './index.css'
+armAlarmSound() // the readings warning can beep: phones need one tap first to allow sound (07/12)
 
 // เปิดจากลิงก์ใน LINE/โซเชียล → เด้งไป Chrome ก่อนเริ่มทำงาน (เบราว์เซอร์ฝังตัวบล็อกกล้อง)
 escapeInAppBrowser()

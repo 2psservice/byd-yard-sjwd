@@ -96,9 +96,9 @@ import { DriverTripHistory } from '../components/DriverTripsTab'
 import { CAR_COVER_KEY, COVERED, UNCOVERED, type CarCover } from '../lib/carCover'
 import { CarReadings } from '../components/CarReadings'
 import { loadDriveSession, saveDriveSession } from '../lib/driveSession'
-import { MileageWarn } from '../components/MileageWarn'
+import { ReadingsAlert } from '../components/ReadingsAlert'
 import { fillFromReading, readingValues } from '../lib/dashRead'
-import { MILEAGE_LIMIT_KM, mileageKm } from '../lib/mileage'
+import { alertsKey, formAlerts, readingAlerts, type ReadingAlert } from '../lib/readingAlerts'
 
 /** camera scan frame + zoom slider colour (LINE-style green, 23/11) */
 const SCAN_GREEN = '#06c755'
@@ -3864,8 +3864,17 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
   const clearAll = () => { setSoc(''); setMileage(''); setVoltage(''); setTire({}); setDashPhoto(''); setDashMissing(false); setShowNgForm(false) }
 
   const savedRef = useRef(false) // double-tap guard — a 2nd save burns another PM/RE-PDI date slot
-  const [mileAsk, setMileAsk] = useState<number | null>(null) // mileage over the limit, waiting for "ยืนยันบันทึก"
-  const mileOkRef = useRef<number | null>(null)               // the over-limit value the operator already confirmed
+  const [alertAsk, setAlertAsk] = useState<ReadingAlert[] | null>(null) // readings out of range, waiting for "ยืนยันบันทึก"
+  const alertOkRef = useRef<string | null>(null)                         // the exact set the operator already confirmed
+  // the AI just filled the form from the dashboard photo → warn right away if anything is out of range (07/12)
+  const [readTick, setReadTick] = useState(0)
+  const [readAlert, setReadAlert] = useState<ReadingAlert[] | null>(null)
+  useEffect(() => {
+    if (!readTick) return
+    const bad = formAlerts({ soc, mileage, tire })
+    if (bad.length) setReadAlert(bad)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readTick])
   const save = () => {
     if (savedRef.current) return
     // แถวชีต tracking ของคันนี้ยังไม่ทันซิงก์มาที่เครื่องนี้ — ถ้าปล่อยให้บันทึก
@@ -3880,9 +3889,9 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
       toast('err', 'กรุณาถ่ายรูปหน้าปัด 1 รูปก่อนบันทึก')
       return
     }
-    // เลขไมล์เกิน 30 km (04/12): ถามก่อนบันทึก — พิมพ์ผิดก็กลับไปแก้ได้ ถ้าเป็นเลขจริงก็กดยืนยันบันทึก
-    const km = mileageKm(mileage)
-    if (km != null && km > MILEAGE_LIMIT_KM && mileOkRef.current !== km) { setMileAsk(km); return }
+    // ค่าผิดปกติ (แบต < 20% · ไมล์ > 35 km · ลมยางต่ำ) → ถามก่อนบันทึก: พิมพ์ผิดก็กลับไปแก้ ถ้าเป็นค่าจริงก็ยืนยัน
+    const bad = formAlerts({ soc, mileage, tire })
+    if (bad.length && alertOkRef.current !== alertsKey(bad)) { setAlertAsk(bad); return }
     savedRef.current = true
     // measurements → tracking cells
     if (row) {
@@ -3937,6 +3946,7 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
             setSoc(x => x.trim() ? x : v['% SOC'])
             setMileage(x => x.trim() ? x : v['Mileage'])
             setTire(t => fillFromReading(t, { ...r, soc: null, odoKm: null }).values)
+            setReadTick(t => t + 1)
           }} />
         <MeasurementField label="% SOC" cellKey="% SOC" row={row}
           value={soc} onChange={setSoc} />
@@ -3976,12 +3986,17 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
             ))}
       </div>
 
-      {mileAsk != null && (
-        <MileageWarn vin={unit.vin} model={unit.modelName} km={mileAsk}
-          note="เลขไมล์ที่กรอกเกิน 30 km · ถ้าพิมพ์ผิดให้กลับไปแก้ ถ้าถูกต้องกดยืนยันบันทึก"
-          confirmLabel="ยืนยันบันทึก" cancelLabel="กลับไปแก้เลขไมล์"
-          onConfirm={() => { mileOkRef.current = mileAsk; setMileAsk(null); save() }}
-          onCancel={() => setMileAsk(null)} />
+      {readAlert && (
+        <ReadingsAlert vin={unit.vin} model={unit.modelName} alerts={readAlert}
+          note="AI อ่านค่าจากหน้าปัดแล้วพบค่าผิดปกติ · ตรวจกับรูปอีกครั้ง และแจ้งหัวหน้างาน"
+          onConfirm={() => { alertOkRef.current = alertsKey(readAlert); setReadAlert(null) }} />
+      )}
+      {alertAsk && (
+        <ReadingsAlert vin={unit.vin} model={unit.modelName} alerts={alertAsk}
+          note="ค่าที่กรอกผิดปกติ · ถ้าพิมพ์ผิดให้กลับไปแก้ ถ้าถูกต้องกดยืนยันบันทึก"
+          confirmLabel="ยืนยันบันทึก" cancelLabel="กลับไปแก้ค่า"
+          onConfirm={() => { alertOkRef.current = alertsKey(alertAsk); setAlertAsk(null); save() }}
+          onCancel={() => setAlertAsk(null)} />
       )}
       {/* actions */}
       <div className="p-3 grid grid-cols-2 gap-2">
@@ -4008,7 +4023,7 @@ function PdiView({ types, accent, title }: { types: QueueType[]; accent: string;
   // opening the station finds the car instead of racing the initial load.
   useEffect(() => { loadFromIdb(); loadFromSupabase() }, [loadFromIdb, loadFromSupabase])
   const [vin, setVin] = useState<string | null>(null)
-  const [mileAck, setMileAck] = useState<string | null>(null) // VIN whose over-limit mileage warning was acknowledged
+  const [mileAck, setMileAck] = useState<string | null>(null) // VIN whose readings warning was acknowledged
   useEffect(() => { if (!vin) setMileAck(null) }, [vin]) // scanning the car again warns again
   const [justOk, setJustOk] = useState(false)
   const [okLabel, setOkLabel] = useState('OK')
@@ -4318,11 +4333,11 @@ function PdiView({ types, accent, title }: { types: QueueType[]; accent: string;
       {unit && (
         <div className="space-y-3 fade-up">
           <UnitCard unit={unit} accent={accent} readings={trackingRows.find(r => r.vin === unit.vin)?.cells ?? {}} />
-          {/* เลขไมล์ที่บันทึกไว้เกิน 30 km → เตือนครั้งเดียวต่อการสแกน (04/12) */}
+          {/* ค่าที่บันทึกไว้ผิดปกติ (แบต < 20% · ไมล์ > 35 km · ลมยางต่ำ) → เตือนครั้งเดียวต่อการสแกน (07/12) */}
           {(() => {
-            const km = mileageKm(trackingRows.find(r => r.vin === unit.vin)?.cells['Mileage'])
-            return km != null && km > MILEAGE_LIMIT_KM && mileAck !== unit.vin
-              ? <MileageWarn vin={unit.vin} model={unit.modelName} km={km} onConfirm={() => setMileAck(unit.vin)} />
+            const bad = readingAlerts(trackingRows.find(r => r.vin === unit.vin)?.cells)
+            return bad.length && mileAck !== unit.vin
+              ? <ReadingsAlert vin={unit.vin} model={unit.modelName} alerts={bad} onConfirm={() => setMileAck(unit.vin)} />
               : null
           })()}
 
@@ -4918,12 +4933,12 @@ function GateOutView({ day }: { day: string }) {
   const curSiteOfRow = row ? (row.site ?? siteIdForLocation(row.cells, sites)) : undefined
   const isYardTransfer = !!transferDest && transferDest.id !== curSiteOfRow
 
-  // เลขไมล์เกิน 30 km (04/12): Gate-out ต้องกดยืนยันอีกครั้งใน popup ก่อนปล่อยรถ
-  const [mileOut, setMileOut] = useState<number | null>(null)
+  // ค่าผิดปกติ (แบต < 20% · ไมล์ > 35 km · ลมยางต่ำ): Gate-out ต้องกดยืนยันอีกครั้งใน popup ก่อนปล่อยรถ (07/12)
+  const [mileOut, setMileOut] = useState<ReadingAlert[] | null>(null)
   const askGateOut = () => {
     if (!row) return
-    const km = mileageKm(row.cells['Mileage'])
-    if (km != null && km > MILEAGE_LIMIT_KM) { setMileOut(km); return }
+    const bad = readingAlerts(row.cells)
+    if (bad.length) { setMileOut(bad); return }
     doGateOut()
   }
   const doGateOut = () => {
@@ -5281,9 +5296,9 @@ function GateOutView({ day }: { day: string }) {
                 style={{ background: '#f59e0b' }}>
                 <LogOut size={18} /> ยืนยัน Gate-out
               </button>
-              {mileOut != null && (
-                <MileageWarn vin={row.vin} model={row.cells['Model name'] ?? row.cells['Model']} km={mileOut}
-                  note="รถคันนี้เลขไมล์เกิน 30 km · ยืนยันว่าจะปล่อยรถออก (Gate-out) หรือไม่"
+              {mileOut && (
+                <ReadingsAlert vin={row.vin} model={row.cells['Model name'] ?? row.cells['Model']} alerts={mileOut}
+                  note="รถคันนี้มีค่าผิดปกติ · ยืนยันว่าจะปล่อยรถออก (Gate-out) หรือไม่"
                   confirmLabel="ยืนยัน Gate-out" cancelLabel="ยกเลิก"
                   onConfirm={() => { setMileOut(null); doGateOut() }}
                   onCancel={() => setMileOut(null)} />
