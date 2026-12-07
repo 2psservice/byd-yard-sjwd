@@ -73,10 +73,14 @@ export function CoCompare({ units, parsed, fileName, after, onClose }: {
   const [exporting, setExporting] = useState(false)
   const car = useCarDetail()
 
+  // the yard as it stood when this panel opened (before the import, or right after it). Following every
+  // live change re-ran the whole yard on each car another device touched — ~0.3 s of frozen screen each
+  // time on a 2,900-car yard. The import page re-opens the panel after the import, so it is fresh then.
+  const [snap] = useState(() => ({ units, trackRows }))
   const result = useMemo(() => compareCoFile({
-    units, fileDefects: parsed.defects, trackRows, includeGone,
+    units: snap.units, fileDefects: parsed.defects, trackRows: snap.trackRows, includeGone,
     fileGoneVins: new Set((parsed.gateOutRows ?? []).map((r) => r.vin)),
-  }), [parsed, units, trackRows, includeGone])
+  }), [parsed, snap, includeGone])
 
   const list = useMemo(() => {
     const qq = q.trim().toUpperCase()

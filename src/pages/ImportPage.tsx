@@ -904,11 +904,11 @@ export function ImportPage() {
                       </button>
                     </div>
                   </div>
-                  {coCmp && !coSaving && <CoCompare units={siteUnits} parsed={coCmp.parsed} fileName={coCmp.fileName} after={false} />}
+                  {coCmp && !coSaving && <CoCompare key="before" units={siteUnits} parsed={coCmp.parsed} fileName={coCmp.fileName} after={false} />}
                 </div>
               )}
               {!coParsed && coCmp?.after && (
-                <CoCompare units={siteUnits} parsed={coCmp.parsed} fileName={coCmp.fileName} after onClose={() => setCoCmp(null)} />
+                <CoCompare key="after" units={siteUnits} parsed={coCmp.parsed} fileName={coCmp.fileName} after onClose={() => setCoCmp(null)} />
               )}
             </div>
           </div>
