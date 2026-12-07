@@ -25,6 +25,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js'
 import { setPhotoSessionToken } from '../lib/photoStore'
 import { setDashSessionToken } from '../lib/dashRead'
 import { setTtsSessionToken } from '../lib/tts'
+import { adoptFromFile } from '../lib/coDefectMerge'
 
 export interface Toast { id: number; kind: 'ok' | 'err' | 'info'; msg: string }
 let tid = 0
@@ -363,7 +364,7 @@ interface YardState {
   unsubscribeRealtime: () => void
   // --- co-inspection defects ---
   /** @param onProgress 0–100 with a Thai phase label, for the import screen's bar */
-  importDefects: (defects: DefectRow[], trackingRows: Record<string, TrackRow>, onProgress?: (pct: number, label: string) => void) => Promise<{ units: number; damages: number; unreachable: number }>
+  importDefects: (defects: DefectRow[], trackingRows: Record<string, TrackRow>, onProgress?: (pct: number, label: string) => void) => Promise<{ units: number; damages: number; unreachable: number; closedInApp: number }>
 }
 
 /** Next free block id — single letters A–Z, then B1, B2… */
@@ -2385,7 +2386,7 @@ export const useYard = create<YardState>()(
       // so imported defects display in the Unit List / Check views. Deterministic
       // damage ids mean re-importing the same file updates rather than duplicates.
       importDefects: async (defects, trackingRows, onProgress) => {
-        if (!defects.length) return { units: 0, damages: 0, unreachable: 0 }
+        if (!defects.length) return { units: 0, damages: 0, unreachable: 0, closedInApp: 0 }
         // phase weights across the whole run — the cloud writes dominate the
         // wall clock (10k+ rows), so they own most of the bar
         const phase = (from: number, to: number, label: string) => (done: number, total: number) =>
@@ -2420,6 +2421,9 @@ export const useYard = create<YardState>()(
         const changedUnits: Unit[] = []
         const dmgItems: { vin: string; d: Damage }[] = []
         const removedIds: string[] = []
+        // wounds recorded in the app that the file also lists: what they take from the file (status …)
+        const inAppPatches: { id: string; patch: Partial<Damage> }[] = []
+        let closedInApp = 0
         const DEF_SRC = new Set(['yardDefect', 'factoryDefect', 'whaleDefect'])
         for (const [vin, defs] of byVin) {
           if (unreachable.has(vin)) continue
@@ -2480,23 +2484,31 @@ export const useYard = create<YardState>()(
           // import already added that copy, it is removed now. Matching is by
           // normalized position + defect text across EN/TH labels.
           const normTxt = (s?: string) => (s ?? '').toLowerCase().replace(/\s+/g, '')
-          const inAppKeys = new Set<string>()
+          const inAppByKey = new Map<string, Damage[]>()
           for (const d of inApp) {
             for (const a of [d.area, d.areaTh]) for (const t of [d.type, d.item, d.itemTh]) {
               const na = normTxt(a), nt = normTxt(t)
-              if (na && nt && na !== '—' && nt !== '—') inAppKeys.add(`${na}|${nt}`)
+              if (!na || !nt || na === '—' || nt === '—') continue
+              const k = `${na}|${nt}`, list = inAppByKey.get(k)
+              if (!list) inAppByKey.set(k, [d]); else if (!list.includes(d)) list.push(d)
             }
           }
-          const dupOfInApp = (d: Damage) => {
+          /** the in-app records of the same wound as this file row */
+          const inAppTwins = (d: Damage): Damage[] => {
+            const hit = new Set<Damage>()
             for (const a of [d.area, d.areaTh]) for (const t of [d.type, d.item, d.itemTh]) {
               const na = normTxt(a), nt = normTxt(t)
-              if (na && nt && inAppKeys.has(`${na}|${nt}`)) return true
+              if (na && nt) for (const x of inAppByKey.get(`${na}|${nt}`) ?? []) hit.add(x)
             }
-            return false
+            return [...hit]
           }
+          // the file's rows of each in-app wound — skipped as rows, but their status still counts (below)
+          const fileRowsOf = new Map<Damage, Damage[]>()
           for (let dmg of fileById.values()) {
-            if (inAppKeys.size && dupOfInApp(dmg)) {
+            const twins = inAppByKey.size ? inAppTwins(dmg) : []
+            if (twins.length) {
               if (oldById.has(dmg.id)) removedIds.push(dmg.id)
+              for (const x of twins) { const l = fileRowsOf.get(x); if (l) l.push(dmg); else fileRowsOf.set(x, [dmg]) }
               continue
             }
             const base = oldById.get(dmg.id) ?? healedTwin.get(dayKey(dmg.source, dmg.area, dmg.at))
@@ -2526,6 +2538,18 @@ export const useYard = create<YardState>()(
             dmgItems.push({ vin, d: dmg })
             dmgCount++
           }
+          // The app's record wins as the ROW (photos, mechanic's trail) — but the file's Status Repair
+          // must still land on it. It never did: a wound the file had as Accept stayed "Waiting Repair"
+          // here for good (07/12, a Hood / Discolored found at PM). See lib/coDefectMerge.
+          // `result` starts with the in-app damages, in the same order.
+          for (let i = 0; i < inApp.length; i++) {
+            const rows = fileRowsOf.get(inApp[i])
+            const patch = rows && adoptFromFile(inApp[i], rows, now)
+            if (!patch) continue
+            result[i] = { ...inApp[i], ...patch }
+            inAppPatches.push({ id: inApp[i].id, patch })
+            if ('statusRepair' in patch) closedInApp++
+          }
           u.damages = result
           units[vin] = u
           changedUnits.push(u)
@@ -2541,10 +2565,16 @@ export const useYard = create<YardState>()(
           // it wipes the yard-plan slot of every VIN whose unit this device has
           // not loaded from the cloud yet.
           await db.upsertUnitsKeepPlacement(changedUnits, phase(25, 45, 'กำลังบันทึกข้อมูลรถ…')) // FK parents first
-          await db.upsertDamages(dmgItems, phase(45, 100, 'กำลังบันทึก Defect ขึ้น cloud…'))
+          await db.upsertDamages(dmgItems, phase(45, inAppPatches.length ? 92 : 100, 'กำลังบันทึก Defect ขึ้น cloud…'))
+          // in-app wounds: only the fields taken from the file — never the whole row (its photos stay as they are)
+          const patchProg = phase(92, 100, 'กำลังอัปเดตสถานะแผลที่บันทึกในแอป…')
+          for (let i = 0; i < inAppPatches.length; i += 8) {
+            await Promise.all(inAppPatches.slice(i, i + 8).map((p) => db.patchDamage(p.id, p.patch)))
+            patchProg(Math.min(i + 8, inAppPatches.length), inAppPatches.length)
+          }
         } catch (e) { console.error('[db] importDefects', e) }
         onProgress?.(100, 'เสร็จแล้ว')
-        return { units: newUnits, damages: dmgCount, unreachable: unreachable.size }
+        return { units: newUnits, damages: dmgCount, unreachable: unreachable.size, closedInApp }
       },
     }),
     {
