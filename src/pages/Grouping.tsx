@@ -30,9 +30,13 @@ function todayLong(): string {
   return `${String(d.getDate()).padStart(2, '0')} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`
 }
 /** short label for the sheet title: NYB2 / Rayong / else the site name */
-function siteLabel(siteName: string): string {
+/** The yard name on the printed Grouping / find-car sheet title ("<label> - Grouping to Dealer …").
+ *  RAYONG #2 (72 Rai) is its own yard — it printed as the first Rayong yard's "Rayong" (07/12);
+ *  same test as the importer uses to pick its "RY2" sheet (lib/groupingImport). */
+export function siteLabel(siteName: string): string {
   const n = siteName.toLowerCase()
   if (n.includes('nyb')) return 'NYB2'
+  if (n.includes('rayong') && /#\s*2|rayong\s*2\b|72/.test(n)) return 'RAYONG #2(72Rai)'
   if (n.includes('rayong')) return 'Rayong'
   return siteName
 }
