@@ -73,9 +73,9 @@ export function DashCapture({ photo, onPhoto, accent, missing, onRead }: {
             ? <span style={{ color: '#dc2626' }}>{err}</span>
             : photo
               ? ai?.state === 'reading'
-                ? <span className="flex items-center gap-1.5 font-semibold" style={{ color: accent }} data-dash-ai="reading"><Loader2 size={13} className="animate-spin" /> AI กำลังอ่านค่าจากรูป…</span>
+                ? <span className="flex items-center gap-1.5 font-semibold" style={{ color: accent }} data-dash-ai="reading"><Loader2 size={13} className="animate-spin" /> ระบบกำลังอ่านค่าจากรูป…</span>
                 : ai?.state === 'done'
-                  ? <span data-dash-ai="done"><b style={{ color: accent }}><Sparkles size={12} className="inline -mt-0.5" /> AI อ่านได้:</b> <span style={{ color: 'var(--text)' }}>{ai.text}</span><br /><span style={{ color: 'var(--muted)' }}>เติมช่องที่ว่างให้แล้ว — ตรวจให้ตรงกับรูปก่อน Save</span></span>
+                  ? <span data-dash-ai="done"><b style={{ color: accent }}><Sparkles size={12} className="inline -mt-0.5" /> ระบบอ่านได้:</b> <span style={{ color: 'var(--text)' }}>{ai.text}</span><br /><span style={{ color: 'var(--muted)' }}>เติมช่องที่ว่างให้แล้ว — ตรวจให้ตรงกับรูปก่อน Save</span></span>
                   : <span style={{ color: 'var(--muted)' }}>ถ่ายแล้ว — กรอกค่าให้ตรงกับรูป แตะรูปเพื่อดูเต็มจอ</span>
               : <span style={{ color: missing ? '#dc2626' : 'var(--muted)' }}>
                   <b>ต้องถ่ายรูปหน้าปัดก่อน Save</b> — ให้เห็น SOC · ODO · ลมยาง 4 ล้อ
@@ -94,7 +94,7 @@ export function DashCapture({ photo, onPhoto, accent, missing, onRead }: {
           <div className="panel-solid w-full max-w-xs text-center fade-up p-6" style={{ borderTop: `4px solid ${accent}` }}>
             {photo && <img src={photo} alt="หน้าปัด" className="mx-auto mb-4 rounded-lg object-cover" style={{ width: 168, height: 104, border: '1px solid var(--line)' }} />}
             <Loader2 size={34} className="animate-spin mx-auto" style={{ color: accent }} />
-            <div className="display text-[19px] font-bold mt-3" style={{ color: accent }}>AI กำลังอ่านค่า…</div>
+            <div className="display text-[19px] font-bold mt-3" style={{ color: accent }}>ระบบกำลังอ่านค่า…</div>
             <div className="text-[12.5px] mt-1.5 leading-relaxed" style={{ color: 'var(--muted)' }}>
               % SOC · เลขไมล์ · ลมยาง 4 ล้อ<br />รอสักครู่ ระบบจะเติมค่าให้เอง
             </div>

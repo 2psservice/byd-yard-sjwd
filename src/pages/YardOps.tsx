@@ -3993,7 +3993,7 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
 
       {readAlert && (
         <ReadingsAlert vin={unit.vin} model={unit.modelName} alerts={readAlert}
-          note="AI อ่านค่าจากหน้าปัดแล้วพบค่าผิดปกติ · ตรวจกับรูปอีกครั้ง และแจ้งหัวหน้างาน"
+          note="ระบบอ่านค่าจากหน้าปัดแล้วพบค่าผิดปกติ · ตรวจกับรูปอีกครั้ง และแจ้งหัวหน้างาน"
           onConfirm={() => { alertOkRef.current = alertsKey(readAlert); setReadAlert(null) }} />
       )}
       {alertAsk && (
