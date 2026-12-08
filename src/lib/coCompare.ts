@@ -149,6 +149,37 @@ export function compareCoFile(opts: {
   return res
 }
 
+/** One wound the admin may set to the file's status with "แก้ไขระบบให้ตรงไฟล์" (08/12). */
+export interface FileFix { vin: string; ids: string[]; status: string; repairDate?: number }
+
+const dayStart = (ts: number) => new Date(ts).setHours(0, 0, 0, 0)
+
+/**
+ * The status differences the button may fix: the system still waits while the file has the wound closed.
+ * Never the other way round — a system that says repaired is ahead of a file not yet updated (admin, 08/12).
+ * A system record found after the file's repair date is the wound found again: it stays open (`refound`).
+ */
+export function fixesFromFile(diffs: StatusDiff[]): { fixes: FileFix[]; refound: number } {
+  const fixes: FileFix[] = []
+  let refound = 0
+  for (const d of diffs) {
+    if (statusClass(d.system.current) !== 'open' || statusClass(d.file.current) === 'open') continue
+    const fileTs = d.file.current.repairDate ?? d.file.current.at
+    const open = d.system.records.filter((r) => statusClass(r) === 'open')
+    const ok = open.filter((r) => dayStart(r.at) <= fileTs)
+    refound += open.length - ok.length
+    if (ok.length) fixes.push({ vin: d.vin, ids: ok.map((r) => r.id), status: d.file.current.statusRepair ?? 'Repaired', repairDate: d.file.current.repairDate })
+  }
+  return { fixes, refound }
+}
+
+/** true when the button leaves this difference alone because the system found the wound after the file's repair */
+export function isRefound(d: StatusDiff): boolean {
+  if (statusClass(d.system.current) !== 'open' || statusClass(d.file.current) === 'open') return false
+  const fileTs = d.file.current.repairDate ?? d.file.current.at
+  return d.system.records.filter((r) => statusClass(r) === 'open').every((r) => dayStart(r.at) > fileTs)
+}
+
 /** how a status difference reads to people */
 export function diffKind(d: StatusDiff): string {
   const s = statusClass(d.system.current), f = statusClass(d.file.current)

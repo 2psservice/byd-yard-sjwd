@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState, type CSSProperties } from 'react'
-import { ChevronLeft, ChevronRight, FileSpreadsheet, Search, Upload } from 'lucide-react'
+import { CheckCheck, ChevronLeft, ChevronRight, FileSpreadsheet, Search, Upload } from 'lucide-react'
 import { useYard } from '../store/useYard'
 import { useTracking } from '../store/useTracking'
 import { parseTrackingWorkbook } from '../lib/excelTracking'
 import { coFileFrom, useCoFile } from '../store/useCoFile'
-import { coDay, compareCoFile, diffKind, fileHasStaleOpenRow, statusClass, statusText, systemOrigin, type StatusClass, type Wound } from '../lib/coCompare'
+import { coDay, compareCoFile, diffKind, fileHasStaleOpenRow, fixesFromFile, isRefound, statusClass, statusText, systemOrigin, type StatusClass, type Wound } from '../lib/coCompare'
 import { exportCoCompareExcel } from '../lib/coCompareExcel'
 import { useCarDetail } from './CarDetailLink'
 import type { Unit } from '../types'
@@ -88,6 +88,9 @@ export function CoCompare({ units }: { units: Unit[] }) {
   // 2,900-car yard. Damages mounts this only while the tab is shown, so opening the tab is fresh.
   const [snap, setSnap] = useState(() => ({ units, trackRows, at: file?.at }))
   if (file && snap.at !== file.at) setSnap({ units, trackRows, at: file.at })
+  // after "แก้ไขระบบให้ตรงไฟล์" the yard has changed: compare again once the new defects have arrived
+  const [refresh, setRefresh] = useState(false)
+  if (refresh && units !== snap.units) { setSnap({ units, trackRows, at: snap.at }); setRefresh(false) }
   const result = useMemo(() => (file ? compareCoFile({
     units: snap.units, fileDefects: file.defects, trackRows: snap.trackRows, includeGone, fileGoneVins: new Set(file.goneVins),
   }) : null), [file, snap, includeGone])
@@ -100,6 +103,30 @@ export function CoCompare({ units }: { units: Unit[] }) {
   }, [result, tab, q])
   const pages = Math.max(1, Math.ceil(list.length / PAGE))
   const rows = list.slice((page - 1) * PAGE, page * PAGE)
+
+  const applyFileStatus = useYard((s) => s.applyFileStatus)
+  const toast = useYard((s) => s.toast)
+  const [applying, setApplying] = useState(false)
+  const fixable = useMemo(() => (result ? fixesFromFile(result.statusDiff) : { fixes: [], refound: 0 }), [result])
+  const applyFixes = async () => {
+    const n = fixable.fixes.length
+    if (!n || applying) return
+    const ok = window.confirm(
+      `แก้สถานะในระบบให้ตรงไฟล์ Co ${n.toLocaleString()} แผล?\n\n` +
+      '• เฉพาะแผลที่ระบบยังรอซ่อม แต่ไฟล์ซ่อมแล้ว / Accept → ใช้สถานะและวันที่ซ่อมตามไฟล์\n' +
+      '• แผลที่ระบบซ่อมแล้ว แต่ไฟล์ยังรอซ่อม → ไม่แตะ' +
+      (fixable.refound ? `\n• ข้าม ${fixable.refound.toLocaleString()} แผลที่ระบบเจอหลังวันที่ซ่อมในไฟล์ (เจอซ้ำ)` : ''),
+    )
+    if (!ok) return
+    setApplying(true)
+    try {
+      const done = await applyFileStatus(fixable.fixes)
+      toast('ok', `แก้สถานะตามไฟล์ Co แล้ว ${done.toLocaleString()} รายการ`)
+      setRefresh(true); setPage(1)
+    } catch (e: any) {
+      toast('err', e?.message || 'แก้ไม่สำเร็จ')
+    } finally { setApplying(false) }
+  }
 
   const after = file?.source === 'import'
   const doExport = async () => {
@@ -171,7 +198,13 @@ export function CoCompare({ units }: { units: Unit[] }) {
                 </button>
               )
             })}
-            <div className="relative ml-auto self-center w-56">
+            {tab === 'statusDiff' && fixable.fixes.length > 0 && (
+              <button className="btn btn-primary ml-auto self-center" disabled={applying} onClick={applyFixes}
+                title="แก้เฉพาะแผลที่ระบบยังรอซ่อม แต่ไฟล์ซ่อมแล้ว · แผลที่ระบบซ่อมแล้วแต่ไฟล์ยังรอซ่อมจะไม่ถูกแตะ">
+                <CheckCheck size={15} /> {applying ? 'กำลังแก้…' : `แก้ไขระบบให้ตรงไฟล์ (${fixable.fixes.length.toLocaleString()})`}
+              </button>
+            )}
+            <div className={`relative ${tab === 'statusDiff' && fixable.fixes.length > 0 ? 'ml-2' : 'ml-auto'} self-center w-56`}>
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--muted)' }} />
               <input className="input w-full text-[13px]" style={{ paddingLeft: 32 }} placeholder="ค้นหา VIN" value={q} onChange={(e) => { setQ(e.target.value); setPage(1) }} />
             </div>
@@ -228,6 +261,8 @@ export function CoCompare({ units }: { units: Unit[] }) {
                       <td className="px-4 py-3 text-[12.5px]">
                         <div className="font-semibold" style={{ minWidth: 150, color: statusClass(d.system.current) === 'open' ? '#dc2626' : statusClass(d.file.current) === 'open' ? '#d97706' : 'var(--muted)' }}>{diffKind(d)}</div>
                         {fileHasStaleOpenRow(d) && <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--muted)' }}>ไฟล์ลงแผลนี้ {d.file.records.length} แถว แถวเก่ายังเป็น Waiting Repair</div>}
+                        {isRefound(d) && <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--muted)' }}>ระบบเจอแผลนี้หลังวันที่ซ่อมในไฟล์ (เจอซ้ำ) · ปุ่มแก้ตามไฟล์ไม่แตะ</div>}
+                        {statusClass(d.system.current) !== 'open' && statusClass(d.file.current) === 'open' && <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--muted)' }}>ยึดตามระบบ · ให้ทีม CO อัปเดตไฟล์</div>}
                       </td>
                     </tr>
                   ))}
