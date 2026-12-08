@@ -201,7 +201,7 @@ export function Damages() {
     () => (currentSite ? allUnits.filter(u => !u.site || u.site === currentSite) : allUnits),
     [allUnits, currentSite],
   )
-  const { updateDamage } = useYard()
+  const { updateDamage, updateRepairStatus } = useYard()
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const [addOpen, setAddOpen] = useState(false)
@@ -228,16 +228,10 @@ export function Damages() {
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const pageRows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
 
-  // Status Repair — the same ladder the master sheet's Status column uses.
-  // Repaired stamps the repair date; going back to Waiting Repair clears it.
-  const setStatusRepair = (r: DamageRow, v: string) => {
-    updateDamage(r.unit.vin, r.damage.id, {
-      statusRepair: v as any,
-      repairDate: v === 'Repaired' ? (r.damage.repairDate ?? Date.now())
-        : v === 'Waiting Repair' ? undefined
-        : r.damage.repairDate,
-    })
-  }
+  // Status Repair — through the audited action like every other screen: it records who changed it and
+  // when (repairHistory), stamps the repair date on any closing status and clears it on Waiting Repair.
+  // The Co import keeps a defect a person has changed (lib/coDefectMerge touchedByPerson).
+  const setStatusRepair = (r: DamageRow, v: string) => updateRepairStatus(r.unit.vin, r.damage.id, v)
 
   return (
     <div>
