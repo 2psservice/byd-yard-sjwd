@@ -2328,6 +2328,17 @@ export function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }
                           </td>
                           <td className="px-3 py-2 whitespace-nowrap" style={{ color: 'var(--muted)' }}>{w.user || '—'}</td>
                         </tr>
+                        {/* this step at every yard the car has been in: slot · yard · date · who */}
+                        {w.yards?.map((y, yi) => (
+                          <tr key={`y${yi}`} style={{ background: 'var(--app-bg)' }} data-yard-step={w.code}>
+                            <td />
+                            <td className="px-3 py-1 text-[11.5px] font-bold whitespace-nowrap" style={{ color: 'var(--muted)' }}>{y.label ?? ''}</td>
+                            <td className="px-3 py-1 text-[12px] font-semibold whitespace-nowrap">{y.yard}</td>
+                            <td className="px-3 py-1 text-[12px] whitespace-nowrap">{y.date}</td>
+                            <td />
+                            <td className="px-3 py-1 text-[12px] whitespace-nowrap" style={{ color: 'var(--muted)' }}>{y.by || '—'}</td>
+                          </tr>
+                        ))}
                         {/* SOC / Tire Pressure — every recorded value, one line per save */}
                         {w.sub && w.sub.length > 0 && [...w.sub].reverse().map((v, vi) => (
                           <tr key={vi} style={{ background: 'var(--app-bg)' }}>

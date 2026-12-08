@@ -12,7 +12,7 @@
  */
 import type { Site } from '../types'
 import type { TrackRow, RowEvent } from './excelTracking'
-import { tripsOf, TRIPS_CELL, isSharedRoundEvent, type TripSnapshot } from './tripHistory'
+import { tripsOf, TRIPS_CELL, isSharedRoundEvent, LATE_COPIED_KEYS, lastValueBefore, type TripSnapshot } from './tripHistory'
 import { fmtGateOutStamp, gateOutScanMs } from './carStatus'
 
 export interface Visit {
@@ -70,6 +70,12 @@ export function visitFromTrip(
     if (!cells['Gate Out time stamp']) cells['Gate Out time stamp'] = fmtGateOutStamp(gateOutAt)
   }
   const cutoff = gateOutAt > 0 ? gateOutAt + 60_000 : t.closedAt + 60_000
+  // รอบที่ปิดก่อน 08/12 ไม่มีค่าที่สถานีวัด (เลขไมล์ / 12V / ลมยางรายล้อ / รูปหน้าปัด) ในก้อนรอบ — อ่านจากประวัติ ณ วันที่รถออก
+  for (const k of LATE_COPIED_KEYS) {
+    if (cells[k]) continue
+    const v = lastValueBefore(history, k, cutoff)
+    if (v && !v.startsWith('data:')) cells[k] = v
+  }
   // ประวัติของรอบนี้เท่านั้น: ตั้งแต่รอบก่อนหน้าถูกปิด (ยาร์ดก่อนหน้า) จนรถออก —
   // ยกเว้นงานที่ใช้ร่วมกัน (defect / PDI / PM / Final) ซึ่งเป็นของตัวรถ
   const since = tripsOf(liveCells).find((p) => p.round === t.round - 1)?.closedAt ?? 0

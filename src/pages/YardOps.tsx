@@ -6315,6 +6315,18 @@ function CheckView() {
                     {w.date || '—'}{w.user ? ` · ${w.user}` : ''}
                   </div>
                 )}
+                {/* this step at every yard the car has been in */}
+                {w.yards && w.yards.length > 0 && (
+                  <div className="mt-1 pl-[52px] space-y-0.5">
+                    {w.yards.map((y, yi) => (
+                      <div key={yi} className="flex items-baseline gap-2 text-[11.5px]">
+                        {y.label && <span className="font-bold shrink-0" style={{ color: 'var(--muted)' }}>{y.label}</span>}
+                        <span className="font-semibold">{y.yard}</span>
+                        <span className="ml-auto text-right tabular" style={{ color: 'var(--muted)' }}>{y.date}{y.by ? ` · ${y.by}` : ''}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {/* SOC / Tire Pressure — every recorded value */}
                 {w.sub && w.sub.length > 0 && (
                   <div className="mt-1 pl-[52px] space-y-0.5">

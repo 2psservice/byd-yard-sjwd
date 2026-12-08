@@ -15,7 +15,7 @@
  * old round is not lost, it is just filed: the car card shows "รอบที่ 2" and
  * lists the closed rounds underneath.
  */
-import { PM_KEYS, PDI_KEYS, defaultColumns, type Column } from './trackingColumns'
+import { PM_KEYS, PDI_KEYS, DASH_PHOTO_CELL, defaultColumns, type Column } from './trackingColumns'
 import type { RowEvent } from './excelTracking'
 
 /** Hidden cell holding the closed rounds as JSON. Like Vin Photo it lives only
@@ -74,8 +74,33 @@ export const TRIP_SCOPED_KEYS: string[] = [
 export const ROUND_COPIED_KEYS: string[] = [
   'Status', 'Vin Of Status', 'Final Status', 'Final check date', 'OK date', 'PIC (PDI)',
   '% SOC', 'Tire Pressure', 'Aging PM',
+  // ค่าที่สถานีวัดพร้อม PDI / PM / FINAL ทุกครั้ง — เป็นของตัวรถเหมือน % SOC กับลมยาง (08/12)
+  // เดิมตกหล่น: ยาร์ดใหม่ไม่เห็นเลขไมล์ / 12V / รูปหน้าปัดของ PDI·PM ที่ยาร์ดเดิมทำ และแท็บ PM
+  // ไปแสดงค่าของ PDI ครั้งหลังที่ยาร์ดอื่นแทน · แถวรอบของยาร์ดเดิมก็ไม่มีค่าเหล่านี้
+  'Mileage', 'Voltage of 12V',
+  'Tire Pressure FL', 'Tire Pressure FR', 'Tire Pressure RL', 'Tire Pressure RR',
+  DASH_PHOTO_CELL,
   ...PDI_KEYS, ...PM_KEYS,
 ]
+
+/** The station readings added to ROUND_COPIED_KEYS on 08/12. A round closed before that date has none of
+ *  them in its snapshot — its value is read back from the row's history instead (lastValueBefore). */
+export const LATE_COPIED_KEYS: string[] = [
+  'Mileage', 'Voltage of 12V',
+  'Tire Pressure FL', 'Tire Pressure FR', 'Tire Pressure RL', 'Tire Pressure RR',
+  DASH_PHOTO_CELL,
+]
+
+/** What a cell held at `cutoff`, read from the row's history: the last change logged at or before it. */
+export function lastValueBefore(history: RowEvent[] | undefined, key: string, cutoff: number): string | undefined {
+  const label = defaultColumns().find((c) => c.key === key)?.label
+  let hit: RowEvent | undefined
+  for (const h of history ?? []) {
+    if (h.at > cutoff || (h.field !== key && h.field !== label)) continue
+    if (!hit || h.at >= hit.at) hit = h
+  }
+  return hit?.to
+}
 
 export function tripsOf(cells: Record<string, string>): TripSnapshot[] {
   try {
