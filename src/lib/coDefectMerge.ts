@@ -26,6 +26,7 @@ const dayStart = (ts: number) => new Date(ts).setHours(0, 0, 0, 0)
 const statusOf = (d: Pick<Damage, 'statusRepair' | 'repairDate'>) =>
   canonRepairStatus(d.statusRepair ?? (d.repairDate ? 'Repaired' : 'Waiting Repair'))
 const isOpen = (d: Pick<Damage, 'statusRepair' | 'repairDate'>) => statusOf(d) === 'Waiting Repair'
+export const isOpenStatus = isOpen
 
 /** The file's current row of one wound: the one found last; on the same day, the one lower in the file. */
 export function latestFileRow<T extends Pick<Damage, 'at'>>(rows: T[]): T {
@@ -92,6 +93,41 @@ export function carryOver(file: Damage, base: Damage, now: number): { dmg: Damag
     dmg = { ...dmg, repairHistory: hist }
   }
   return { dmg, keptRepaired: false }
+}
+
+/** A person has worked on this record in the app: a status change, a photo or a remark.
+ *  Such a record is kept even when its row is no longer in the Co file (admin, 08/12). */
+export function touchedByPerson(d: Pick<Damage, 'photo' | 'photos' | 'remark' | 'repairHistory'>): boolean {
+  return !!(d.photos?.length || d.photo) || !!d.remark?.trim() || (d.repairHistory ?? []).some((h) => h.by !== CO_IMPORT_BY)
+}
+
+/**
+ * The file lists one wound on several rows (found at PDI, again at PM …) and only the latest is closed:
+ * the older rows are closed the same way (admin, 08/12) — they are the same wound, and an old row left
+ * at Waiting Repair kept the car NG. Changes `rows` in place; returns the ids it closed.
+ */
+export function closeByLatestRow(rows: Damage[], now: number): Set<string> {
+  const groups = new Map<string, Damage[]>()
+  for (const r of rows) {
+    const k = `${r.source}|${r.area.toLowerCase().replace(/\s+/g, '')}|${(r.item || r.type).toLowerCase().replace(/\s+/g, '')}`
+    const g = groups.get(k); if (g) g.push(r); else groups.set(k, [r])
+  }
+  const closed = new Set<string>()
+  for (const g of groups.values()) {
+    if (g.length < 2) continue
+    const latest = latestFileRow(g)
+    if (isOpen(latest)) continue
+    const status = latest.statusRepair ?? 'Repaired'
+    for (const r of g) {
+      if (r === latest || !isOpen(r)) continue
+      r.statusRepair = status
+      r.repairDate = latest.repairDate
+      r.repairedBy = CO_IMPORT_BY
+      r.repairHistory = [{ status, from: 'Waiting Repair', at: now, by: CO_IMPORT_BY }]
+      closed.add(r.id)
+    }
+  }
+  return closed
 }
 
 /** one wound of one car as the file names it: same sheet, position, defect and day found */

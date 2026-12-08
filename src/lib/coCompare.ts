@@ -13,7 +13,7 @@
  */
 import { canonRepairStatus, isStockOrAccessoryItem } from './repairStatus'
 import { defectBilingual, partBilingual } from './damageLabel'
-import { defectToDamage, latestFileRow } from './coDefectMerge'
+import { defectToDamage, latestFileRow, touchedByPerson } from './coDefectMerge'
 import { hasLeftGate } from './carStatus'
 import type { DefectRow, TrackRow } from './excelTracking'
 import type { Damage, Unit } from '../types'
@@ -173,7 +173,7 @@ export const coDay = (ts?: number): string => {
 
 /** where a system wound came from */
 export function systemOrigin(d: Damage): string {
-  if (d.source === 'yardDefect' || d.source === 'factoryDefect' || d.source === 'whaleDefect') return 'ไฟล์ Co รอบก่อน'
+  if (d.source === 'yardDefect' || d.source === 'factoryDefect' || d.source === 'whaleDefect') return touchedByPerson(d) ? 'ไฟล์ Co รอบก่อน · มีคนแก้ในระบบ' : 'ไฟล์ Co รอบก่อน'
   const where = d.station || ({ walkaround: 'Gate-in', pdi: 'PDI/PM', mechanic: 'ช่าง', update: 'แอดมิน', walkcheck: 'Walk check', manual: 'แอดมิน' } as Record<string, string>)[d.source ?? ''] || 'Gate-in'
   return `บันทึกในแอป · ${where}`
 }

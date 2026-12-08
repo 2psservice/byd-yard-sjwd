@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { carryOver, CO_IMPORT_BY } from '../src/lib/coDefectMerge'
+import { carryOver, closeByLatestRow, CO_IMPORT_BY, touchedByPerson } from '../src/lib/coDefectMerge'
 import type { Damage } from '../src/types'
 
 /**
@@ -30,6 +30,27 @@ describe('carryOver', () => {
     expect(r.keptRepaired).toBe(false)
     expect(r.dmg.statusRepair).toBe('Accept')
     expect(r.dmg.repairHistory).toEqual([{ status: 'Accept', from: 'Waiting Repair', at: NOW, by: CO_IMPORT_BY }])
+  })
+})
+
+describe('closeByLatestRow · touchedByPerson (08/12)', () => {
+  it('แผลเดียวกันหลายแถว แถวล่าสุดปิดแล้ว → ปิดแถวเก่าตาม', () => {
+    const rows = [dm({ id: 'a', statusRepair: 'Waiting Repair' }), dm({ id: 'b', at: D(2026, 10, 17), statusRepair: 'Accept', repairDate: D(2026, 11, 9) }), dm({ id: 'c', area: 'Hood', statusRepair: 'Waiting Repair' })]
+    expect([...closeByLatestRow(rows, NOW)]).toEqual(['a'])
+    expect(rows[0].statusRepair).toBe('Accept')
+    expect(rows[0].repairDate).toBe(D(2026, 11, 9))
+    expect(rows[2].statusRepair).toBe('Waiting Repair') // ตำแหน่งอื่น ไม่เกี่ยว
+  })
+  it('แถวล่าสุดยังรอซ่อม (เจอซ้ำหลังซ่อม) → ไม่ปิดอะไร', () => {
+    const rows = [dm({ id: 'a', statusRepair: 'Repaired', repairDate: D(2026, 10, 1) }), dm({ id: 'b', at: D(2026, 11, 20), statusRepair: 'Waiting Repair' })]
+    expect(closeByLatestRow(rows, NOW).size).toBe(0)
+  })
+  it('คนแตะ = เปลี่ยนสถานะในแอป · แนบรูป · ใส่หมายเหตุ · ระบบนำเข้าอย่างเดียวไม่นับ', () => {
+    expect(touchedByPerson(dm({}))).toBe(false)
+    expect(touchedByPerson(dm({ repairHistory: [{ status: 'Accept', at: NOW, by: CO_IMPORT_BY }] }))).toBe(false)
+    expect(touchedByPerson(dm({ repairHistory: [{ status: 'Repaired', at: NOW, by: 'admin' }] }))).toBe(true)
+    expect(touchedByPerson(dm({ photos: ['p'] }))).toBe(true)
+    expect(touchedByPerson(dm({ remark: 'ช่างนัดซ่อม 10/12' }))).toBe(true)
   })
 })
 
@@ -93,6 +114,36 @@ describe('importDefects — แผลจากไฟล์ Co', () => {
     await useYard.getState().importDefects([row({ statusRepair: 'Accept', repairDate: '9 Nov 26' })], tr)
     expect(roof().id).toBe(id)
     expect(roof().repairHistory).toHaveLength(1)
+    expect(cloud.deleted).toEqual([])
+  })
+
+  it('ไฟล์ลง Roof 2 แถว (เก่ารอซ่อม · ล่าสุด Repaired) → ระบบปิดทั้งคู่ · นำเข้าซ้ำไม่ลงประวัติซ้ำ', async () => {
+    const { useYard, tr, row } = await setup()
+    const rows = [row({}), row({ date: '20 Oct 26', statusRepair: 'Repaired', repairDate: '21 Oct 26' })]
+    const r1 = await useYard.getState().importDefects(rows, tr)
+    const roofs = () => useYard.getState().units[VIN].damages.filter((d) => d.area === 'Roof')
+    expect(roofs().map((d) => d.statusRepair)).toEqual(['Repaired', 'Repaired'])
+    expect(r1.closedByLatest).toBe(1)
+    const r2 = await useYard.getState().importDefects(rows, tr)
+    expect(r2.closedByLatest).toBe(0)
+    expect(r2.keptRepaired).toBe(0)
+    expect(roofs().map((d) => (d.repairHistory ?? []).length)).toEqual([1, 0])
+  })
+
+  it('แถวถูกลบออกจากไฟล์ แต่มีคนแก้สถานะ / แนบรูปไว้ → เก็บไว้ · ไม่มีใครแตะ → ลบ', async () => {
+    const { useYard, tr, row, cloud, reset } = await setup()
+    await useYard.getState().importDefects([row({}), row({ position: 'Hood', defect: 'Scratched' }), row({ position: 'Door', defect: 'Dent' })], tr)
+    const find = (a: string) => useYard.getState().units[VIN].damages.find((d) => d.area === a)
+    useYard.getState().updateRepairStatus(VIN, find('Hood')!.id, 'Repaired')
+    const u = useYard.getState().units[VIN]
+    useYard.setState({ units: { [VIN]: { ...u, damages: u.damages.map((d) => (d.area === 'Door' ? { ...d, photos: ['https://x/p.jpg'] } : d)) } } })
+    reset()
+    const tr2 = { ...tr }
+    const extra = { vin: VIN, source: 'yard', position: 'Bumper', defect: 'Crack', date: '8 Sep 26', statusRepair: 'Waiting Repair' } as any
+    const res = await useYard.getState().importDefects([row({}), extra], tr2)
+    expect(find('Hood')?.statusRepair).toBe('Repaired')
+    expect(find('Door')?.photos).toEqual(['https://x/p.jpg'])
+    expect(res.keptTouched).toBe(2)
     expect(cloud.deleted).toEqual([])
   })
 

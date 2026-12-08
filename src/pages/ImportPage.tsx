@@ -492,6 +492,8 @@ export function ImportPage() {
           (def.damages ? ` · Defect ${def.damages.toLocaleString()}` : '') +
           (def.closedInApp ? ` · ปิดแผลที่บันทึกในแอปตามไฟล์ ${def.closedInApp.toLocaleString()} รายการ` : '') +
           (def.keptRepaired ? ` · คงสถานะซ่อมแล้วตามระบบ ${def.keptRepaired.toLocaleString()} รายการ (ไฟล์ยังรอซ่อม)` : '') +
+          (def.closedByLatest ? ` · ปิดแถวเก่าตามแถวล่าสุดของแผลเดียวกัน ${def.closedByLatest.toLocaleString()} รายการ` : '') +
+          (def.keptTouched ? ` · เก็บแผลที่ไม่มีในไฟล์แล้วแต่มีคนแก้ในระบบ ${def.keptTouched.toLocaleString()} รายการ` : '') +
           (coParsed.defects.length ? ' · ดูแผลที่ยังไม่ตรงกับไฟล์ได้ที่ Damages → เทียบไฟล์ Co' : '') +
           (goneSkipped ? ` · ข้ามรถที่ออกไปแล้ว ${goneSkipped.toLocaleString()} รายการ` : '') +
           (otherYardVins.size ? ` · ข้าม Defect ของรถที่ไม่ได้อยู่ยาร์ดนี้ ${otherYardVins.size.toLocaleString()} คัน` : '') +
