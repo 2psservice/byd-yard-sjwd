@@ -159,6 +159,14 @@ const dayStart = (ts: number) => new Date(ts).setHours(0, 0, 0, 0)
  * Never the other way round — a system that says repaired is ahead of a file not yet updated (admin, 08/12).
  * A system record found after the file's repair date is the wound found again: it stays open (`refound`).
  */
+/** One row's own "แก้แผลนี้ตามไฟล์" (08/12): every waiting record of the wound, the re-found ones too —
+ *  the admin has looked at that row. null when the row is not waiting-in-system / closed-in-file. */
+export function fixForDiff(d: StatusDiff): FileFix | null {
+  if (statusClass(d.system.current) !== 'open' || statusClass(d.file.current) === 'open') return null
+  const open = d.system.records.filter((r) => statusClass(r) === 'open')
+  return open.length ? { vin: d.vin, ids: open.map((r) => r.id), status: d.file.current.statusRepair ?? 'Repaired', repairDate: d.file.current.repairDate } : null
+}
+
 export function fixesFromFile(diffs: StatusDiff[]): { fixes: FileFix[]; refound: number } {
   const fixes: FileFix[] = []
   let refound = 0
