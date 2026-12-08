@@ -4,7 +4,7 @@ import { useYard } from '../store/useYard'
 import { useTracking } from '../store/useTracking'
 import { parseTrackingWorkbook } from '../lib/excelTracking'
 import { coFileFrom, useCoFile } from '../store/useCoFile'
-import { coDay, compareCoFile, diffKind, fileHasStaleOpenRow, fixesFromFile, isRefound, statusClass, statusText, systemOrigin, type StatusClass, type Wound } from '../lib/coCompare'
+import { coDay, compareCoFile, diffKind, fileHasStaleOpenRow, fixesFromFile, fixForDiff, isRefound, statusClass, statusText, systemOrigin, type StatusClass, type StatusDiff, type Wound } from '../lib/coCompare'
 import { exportCoCompareExcel } from '../lib/coCompareExcel'
 import { useCarDetail } from './CarDetailLink'
 import type { Unit } from '../types'
@@ -123,6 +123,27 @@ export function CoCompare({ units }: { units: Unit[] }) {
       const done = await applyFileStatus(fixable.fixes)
       toast('ok', `แก้สถานะตามไฟล์ Co แล้ว ${done.toLocaleString()} รายการ`)
       setRefresh(true); setPage(1)
+    } catch (e: any) {
+      toast('err', e?.message || 'แก้ไม่สำเร็จ')
+    } finally { setApplying(false) }
+  }
+
+  // one row: the admin has looked at it — re-found wounds included, after a confirm that shows both dates
+  const applyOne = async (d: StatusDiff) => {
+    const fix = fixForDiff(d)
+    if (!fix || applying) return
+    const found = d.system.records.filter((r) => statusClass(r) === 'open').map((r) => coDay(r.at)).join(', ')
+    const fileDay = coDay(d.file.current.repairDate ?? d.file.current.at)
+    const ok = window.confirm(
+      `${d.vin} · ${d.file.position} / ${d.file.defect}\nเปลี่ยนในระบบเป็น ${statusText(d.file.current)}${d.file.current.repairDate ? ` (ซ่อม ${fileDay})` : ''} ตามไฟล์ Co?` +
+      (isRefound(d) ? `\n\nระบบเจอแผลนี้ ${found} หลังวันที่ซ่อมในไฟล์ (${fileDay}) อาจเป็นแผลที่เจอซ้ำ · ตรวจกับรถ/รูปก่อนยืนยัน` : ''),
+    )
+    if (!ok) return
+    setApplying(true)
+    try {
+      await applyFileStatus([fix])
+      toast('ok', `แก้ ${d.vin} ${d.file.position} ตามไฟล์ Co แล้ว`)
+      setRefresh(true)
     } catch (e: any) {
       toast('err', e?.message || 'แก้ไม่สำเร็จ')
     } finally { setApplying(false) }
@@ -261,8 +282,14 @@ export function CoCompare({ units }: { units: Unit[] }) {
                       <td className="px-4 py-3 text-[12.5px]">
                         <div className="font-semibold" style={{ minWidth: 150, color: statusClass(d.system.current) === 'open' ? '#dc2626' : statusClass(d.file.current) === 'open' ? '#d97706' : 'var(--muted)' }}>{diffKind(d)}</div>
                         {fileHasStaleOpenRow(d) && <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--muted)' }}>ไฟล์ลงแผลนี้ {d.file.records.length} แถว แถวเก่ายังเป็น Waiting Repair</div>}
-                        {isRefound(d) && <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--muted)' }}>ระบบเจอแผลนี้หลังวันที่ซ่อมในไฟล์ (เจอซ้ำ) · ปุ่มแก้ตามไฟล์ไม่แตะ</div>}
+                        {isRefound(d) && <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--muted)' }}>ระบบเจอแผลนี้หลังวันที่ซ่อมในไฟล์ (อาจเจอซ้ำ) · ปุ่มแก้ทั้งหมดข้ามแถวนี้ ตรวจแล้วกดแก้แผลนี้ได้</div>}
                         {statusClass(d.system.current) !== 'open' && statusClass(d.file.current) === 'open' && <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--muted)' }}>ยึดตามระบบ · ให้ทีม CO อัปเดตไฟล์</div>}
+                        {fixForDiff(d) && (
+                          <button className="btn mt-1.5 text-[12px] px-2.5 py-1" disabled={applying} data-fix-one
+                            onClick={(e) => { e.stopPropagation(); void applyOne(d) }} title="เปลี่ยนสถานะแผลนี้ในระบบตามไฟล์ Co">
+                            <CheckCheck size={13} /> แก้แผลนี้ตามไฟล์
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}

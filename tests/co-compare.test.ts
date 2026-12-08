@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { coDay, compareCoFile, diffKind, fileHasStaleOpenRow, fixesFromFile, isRefound, statusClass, systemOrigin } from '../src/lib/coCompare'
+import { coDay, compareCoFile, diffKind, fileHasStaleOpenRow, fixesFromFile, fixForDiff, isRefound, statusClass, systemOrigin } from '../src/lib/coCompare'
 import type { DefectRow } from '../src/lib/excelTracking'
 import type { Damage, Unit } from '../src/types'
 
@@ -110,6 +110,7 @@ describe('แก้ไขระบบให้ตรงไฟล์ (08/12)', ()
     const r2 = compareCoFile({ units: [v5], fileDefects: [row('LGXC74C40SG000055', { date: '5 Nov 26', position: 'Front Bumper', defect: 'Dent', statusRepair: 'Waiting Repair' })], fileGoneVins: new Set(), trackRows: {}, includeGone: false })
     expect(r2.statusDiff).toHaveLength(1)
     expect(fixesFromFile(r2.statusDiff).fixes).toHaveLength(0)
+    expect(fixForDiff(r2.statusDiff[0])).toBeNull() // ระบบซ่อมแล้ว · ไฟล์ยังรอซ่อม → ไม่มีปุ่ม
   })
 
   it('ระบบเจอแผลหลังวันที่ซ่อมในไฟล์ (เจอซ้ำ) → ไม่แก้', () => {
@@ -117,6 +118,8 @@ describe('แก้ไขระบบให้ตรงไฟล์ (08/12)', ()
     const r = compareCoFile({ units: [v], fileDefects: [row('LC0CE4CB9T4000099', { date: '8 Sep 26', position: 'Roof', defect: 'Dent', statusRepair: 'Repaired', repairDate: '1 Oct 26' })], fileGoneVins: new Set(), trackRows: {}, includeGone: false })
     expect(isRefound(r.statusDiff[0])).toBe(true)
     expect(fixesFromFile(r.statusDiff)).toEqual({ fixes: [], refound: 1 })
+    // ปุ่มรายแถว: แก้ได้ (แอดมินดูแถวนั้นแล้ว)
+    expect(fixForDiff(r.statusDiff[0])).toEqual({ vin: 'LC0CE4CB9T4000099', ids: [expect.any(String)], status: 'Repaired', repairDate: D(2026, 10, 1) })
   })
 
   describe('applyFileStatus', () => {
