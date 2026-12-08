@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { coDay, compareCoFile, diffKind, fileHasStaleOpenRow, statusClass, systemOrigin } from '../src/lib/coCompare'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { coDay, compareCoFile, diffKind, fileHasStaleOpenRow, fixesFromFile, isRefound, statusClass, systemOrigin } from '../src/lib/coCompare'
 import type { DefectRow } from '../src/lib/excelTracking'
 import type { Damage, Unit } from '../src/types'
 
@@ -95,5 +95,48 @@ describe('compareCoFile', () => {
   it('ที่มาของแผลในระบบ', () => {
     expect(systemOrigin(units[0].damages[0])).toBe('บันทึกในแอป · PM')
     expect(systemOrigin(units[0].damages[1])).toBe('ไฟล์ Co รอบก่อน')
+  })
+})
+
+describe('แก้ไขระบบให้ตรงไฟล์ (08/12)', () => {
+  it('แก้เฉพาะ ระบบรอซ่อม · ไฟล์ปิดแล้ว · ไม่แตะ ระบบซ่อมแล้ว · ไฟล์ยังรอซ่อม', () => {
+    const r = run()
+    const { fixes } = fixesFromFile(r.statusDiff)
+    expect(fixes.map((f) => f.vin).sort()).toEqual([V1, V1, V3].sort())
+    expect(fixes.find((f) => f.vin === V3)!.status).toBe('Repaired')
+    expect(fixes.find((f) => f.vin === V3)!.repairDate).toBe(D(2026, 10, 21))
+    // ระบบซ่อมแล้ว แต่ไฟล์ยังรอซ่อม → ไม่อยู่ในรายการแก้
+    const v5 = unit('LGXC74C40SG000055', [dmg({ area: 'Front Bumper', type: 'Dent', item: 'Dent', source: 'yardDefect', statusRepair: 'Repaired', repairDate: D(2026, 11, 20) })])
+    const r2 = compareCoFile({ units: [v5], fileDefects: [row('LGXC74C40SG000055', { date: '5 Nov 26', position: 'Front Bumper', defect: 'Dent', statusRepair: 'Waiting Repair' })], fileGoneVins: new Set(), trackRows: {}, includeGone: false })
+    expect(r2.statusDiff).toHaveLength(1)
+    expect(fixesFromFile(r2.statusDiff).fixes).toHaveLength(0)
+  })
+
+  it('ระบบเจอแผลหลังวันที่ซ่อมในไฟล์ (เจอซ้ำ) → ไม่แก้', () => {
+    const v = unit('LC0CE4CB9T4000099', [dmg({ area: 'Roof', type: 'Dent', item: 'Dent', source: 'pdi', at: D(2026, 12, 5) })])
+    const r = compareCoFile({ units: [v], fileDefects: [row('LC0CE4CB9T4000099', { date: '8 Sep 26', position: 'Roof', defect: 'Dent', statusRepair: 'Repaired', repairDate: '1 Oct 26' })], fileGoneVins: new Set(), trackRows: {}, includeGone: false })
+    expect(isRefound(r.statusDiff[0])).toBe(true)
+    expect(fixesFromFile(r.statusDiff)).toEqual({ fixes: [], refound: 1 })
+  })
+
+  describe('applyFileStatus', () => {
+    afterEach(() => { vi.resetModules(); vi.doUnmock('../src/lib/db') })
+    it('ปิดแผลตามไฟล์ · วันที่ซ่อมจากไฟล์ · ประวัติบอกว่าใครกดและทำตามไฟล์ · ส่งคลาวด์เฉพาะช่องสถานะ', async () => {
+      vi.resetModules(); localStorage.clear()
+      const patched: { id: string; patch: Partial<Damage> }[] = []
+      vi.doMock('../src/lib/db', async (orig) => ({ ...(await orig<object>()), isConfigured: () => true, patchDamage: async (id: string, patch: Partial<Damage>) => { patched.push({ id, patch }) } }))
+      const { useYard } = await import('../src/store/useYard')
+      useYard.setState({ units: { [V1]: units[0] }, currentUser: 'admin' } as any)
+      const r = compareCoFile({ units: [units[0]], fileDefects: file, fileGoneVins: new Set(), trackRows: {}, includeGone: false })
+      const n = await useYard.getState().applyFileStatus(fixesFromFile(r.statusDiff).fixes)
+      expect(n).toBe(2)
+      const dm = useYard.getState().units[V1].damages
+      expect(dm.map((d) => d.statusRepair)).toEqual(['Accept', 'Accept'])
+      expect(dm.find((d) => d.id === 'app')!.repairDate).toBe(D(2026, 11, 9))
+      expect(dm.find((d) => d.id === 'app')!.repairHistory).toEqual([{ status: 'Accept', from: undefined, at: expect.any(Number), by: 'admin · ตามไฟล์ Co' }])
+      expect(patched.map((p) => Object.keys(p.patch).sort())).toEqual([['repairDate', 'repairHistory', 'repairedBy', 'statusRepair'], ['repairDate', 'repairHistory', 'repairedBy', 'statusRepair']])
+      // เทียบใหม่ → ไม่มี Status ไม่ตรงของคันนี้แล้ว
+      expect(compareCoFile({ units: [useYard.getState().units[V1]], fileDefects: file, fileGoneVins: new Set(), trackRows: {}, includeGone: false }).statusDiff).toHaveLength(0)
+    })
   })
 })

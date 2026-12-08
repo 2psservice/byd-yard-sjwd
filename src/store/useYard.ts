@@ -241,6 +241,8 @@ interface YardState {
   removeDamage: (vin: string, id: string) => void
   updateDamage: (vin: string, id: string, patch: Partial<import('../types').Damage>) => void
   updateRepairStatus: (vin: string, id: string, status: string) => void
+  /** Damages → เทียบไฟล์ Co → "แก้ไขระบบให้ตรงไฟล์": close the given defects with the file's status and repair date */
+  applyFileStatus: (fixes: import('../lib/coCompare').FileFix[]) => Promise<number>
   addManualDamage: (vin: string, f: { position?: string; defect?: string; categoryNG?: string; categoryRepair?: string; incharge?: string; note?: string; date?: string; statusRepair?: string; repairDate?: string; severity?: 'minor' | 'major'; photos?: string[] }) => void
   /** Add the SAME manual defect to many VINs at once (Unit List bulk action).
    *  `source` routes it to the right Report sheet (yardDefect → Defect-Yard,
@@ -1357,6 +1359,39 @@ export const useYard = create<YardState>()(
           }).catch((e) => console.error('[db] updateRepairStatus', e))
           return { units: { ...s.units, [vin]: { ...u, damages } } }
         }),
+
+      applyFileStatus: async (fixes) => {
+        const s = get()
+        const now = Date.now()
+        const by = s.currentUser
+        const units = { ...s.units }
+        const patches: { id: string; patch: Partial<Damage> }[] = []
+        for (const f of fixes) {
+          const u = units[f.vin]
+          if (!u) continue
+          const ids = new Set(f.ids)
+          units[f.vin] = {
+            ...u,
+            damages: u.damages.map((d) => {
+              if (!ids.has(d.id)) return d
+              // the person who pressed the button is who changed it — the trail says it followed the Co file
+              const patch: Partial<Damage> = {
+                statusRepair: f.status as Damage['statusRepair'],
+                repairDate: f.repairDate ?? now,
+                repairedBy: by,
+                repairHistory: [...(d.repairHistory ?? []), { status: f.status, from: d.statusRepair, at: now, by: `${by} · ตามไฟล์ Co` }],
+              }
+              patches.push({ id: d.id, patch })
+              return { ...d, ...patch }
+            }),
+          }
+        }
+        set({ units })
+        for (let i = 0; i < patches.length; i += 8) {
+          await Promise.all(patches.slice(i, i + 8).map((p) => db.patchDamage(p.id, p.patch).catch((e) => console.error('[db] applyFileStatus', e))))
+        }
+        return patches.length
+      },
 
       suggest: (vin) => {
         const u = get().units[vin]
