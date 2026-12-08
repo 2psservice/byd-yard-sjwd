@@ -184,19 +184,20 @@ export function stampStationDate(vin: string, type: QueueType, at?: number): boo
     const field = tr.columns.find((c) => c.key === key)?.label ?? key
     tr.appendHistory(vin, { at: Date.now(), by: useYard.getState().currentUser, field, from: value, to: value, src: 'scan' })
   }
-  // idempotent per date: walk the ladder to the first empty slot, but if the
-  // LAST filled slot already carries this same date this is a re-save of the
-  // same inspection (double-tap / corrected entry) — don't burn another slot.
+  // The new date goes in the slot AFTER the last filled one (08/12). It used to take the FIRST empty
+  // slot: a car whose sheet had a gap (PM1 blank, PM2–PM4 filled) got its December PM written into
+  // PM1 — dates out of order, PM5 still empty, and the PM list kept saying P4.
+  // Idempotent per date: when the LAST filled slot already carries this same day this is a re-save of
+  // the same inspection (double-tap / corrected entry) — no new slot is burnt.
   const ladder = (keys: readonly string[]): boolean => {
-    let slot: string | null = null
-    for (let i = 0; i < keys.length; i++) {
-      const val = (row.cells[keys[i]] || '').trim()
-      if (!val) { slot = keys[i]; break }
-      if (sameDay(val) && (i === keys.length - 1 || !(row.cells[keys[i + 1]] || '').trim())) {
-        logScan(keys[i]) // latest stamp is already this day → no new slot, but the scan is recorded
-        return false
-      }
+    let last = -1
+    for (let i = 0; i < keys.length; i++) if ((row.cells[keys[i]] || '').trim()) last = i
+    if (last >= 0 && sameDay((row.cells[keys[last]] || '').trim())) {
+      logScan(keys[last]) // latest stamp is already this day → no new slot, but the scan is recorded
+      return false
     }
+    // the ladder's last slot is taken → fall back to a gap, so the work still gets its date
+    const slot = last + 1 < keys.length ? keys[last + 1] : keys.find((k) => !(row.cells[k] || '').trim())
     if (!slot) return false // all slots already used
     // 'scan' — this only ever runs from a station save, and the entry's `at` is
     // then the only record of WHEN the yard did the work for a car with no

@@ -115,6 +115,29 @@ describe('สถานีบันทึก: ช่องมีวันที�
     expect(b.useTracking.getState().rows.V.history!.at(-1)).toMatchObject({ field: 'Final check date', src: 'scan', by: 'รัชนีกร' })
   })
 
+  it('ช่องแรกว่างแต่ช่องหลังมีวันที่ (08/12): PM ใหม่ต่อท้ายช่องล่าสุด ไม่เติมลงช่องว่างข้างหน้า', async () => {
+    const { useTracking, ops } = await setup({ PM2: '2-Oct-26', PM3: '1-Nov-26', PM4: '14/11/2026' })
+    expect(ops.stampStationDate('V', 'PM')).toBe(true)
+    const c = useTracking.getState().rows.V.cells
+    expect(c.PM5).toBe('07/11/2026')
+    expect(c.PM1 ?? '').toBe('')
+  })
+
+  it('PDI ว่างแต่ RE PDI #1 มีวันที่ → ลง RE PDI #2 · บันทึกซ้ำวันเดียวกับช่องล่าสุดไม่เปลืองช่อง', async () => {
+    const a = await setup({ 'RE PDI  Date #1': '10/10/2026' })
+    expect(a.ops.stampStationDate('V', 'PDI')).toBe(true)
+    expect(a.useTracking.getState().rows.V.cells['RE PDI  Date #2']).toBe('07/11/2026')
+    const b = await setup({ PM2: '2-Oct-26', PM4: '07/11/2026' })
+    expect(b.ops.stampStationDate('V', 'PM')).toBe(false)
+    expect(b.useTracking.getState().rows.V.cells.PM5 ?? '').toBe('')
+  })
+
+  it('ช่องสุดท้าย (PM15) มีวันที่แล้ว แต่ยังมีช่องว่างข้างหน้า → ลงช่องว่างนั้น งานยังได้วันที่', async () => {
+    const { useTracking, ops } = await setup({ PM1: '10/10/2026', PM15: '1-Nov-26' })
+    expect(ops.stampStationDate('V', 'PM')).toBe(true)
+    expect(useTracking.getState().rows.V.cells.PM2).toBe('07/11/2026')
+  })
+
   it('ย้อนบันทึกงานเก่า (repair) ไม่นับเป็นการสแกนใหม่', async () => {
     const { useTracking, ops } = await setup({ PM1: '07/11/2026' })
     ops.stampStationDate('V', 'PM', Date.now())
