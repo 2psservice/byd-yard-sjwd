@@ -103,7 +103,10 @@ export function buildWorkRows(row: TrackRow, unit: Unit | undefined, columns: Co
     { code: 'GOD', name: 'Grouping Order', done: !!(c['Grouping  Number'] || '').trim(),
       date: grpHist ? fmtHistAt(grpHist.at) : '', user: grpHist?.by, note: (c['Grouping  Number'] || '').trim() || undefined },
     { code: 'GOT', name: 'Gate Out', done: !!(c['Gate Out time stamp'] || '').trim() || /gate-?out/i.test(c['Car Status'] || ''),
-      date: (c['Gate Out time stamp'] || '').trim(), user: lastHist(row, columns, 'Gate Out time stamp')?.by },
+      // who scanned THIS yard's gate-out — the previous yard's scan is logged at the instant its round
+      // closed and used to show here as the user of a gate-out that has not happened (see row.yards)
+      date: (c['Gate Out time stamp'] || '').trim(),
+      user: (c['Gate Out time stamp'] || '').trim() ? lastHist(row, columns, 'Gate Out time stamp')?.by : undefined },
   ]
   // every yard's Gate In / PDI / Final Check / PM / Gate Out (08/12). Listed when the car has been in more
   // than one yard, or a step was done more than once — a first-yard car with one PDI reads as before.

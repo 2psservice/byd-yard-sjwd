@@ -45,14 +45,16 @@ export function gateInByYard(row: Row): YardStep[] {
 /** every departure: a closed round left when its gate-out was scanned, else when the round was closed */
 export function gateOutByYard(row: Row): YardStep[] {
   const out: YardStep[] = []
+  // who scanned it out: the history line that wrote this very stamp
+  const scannedBy = (stamp: string) => (row.history ?? []).find((h) => h.field === 'Gate Out time stamp' && clean(h.to) === stamp)?.by
   for (const t of tripsOf(row.cells)) {
     const ms = gateOutScanMs(t.cells) || t.closedAt || 0
     const date = clean(t.gateOut) || clean(t.cells['Gate Out time stamp']) || (ms ? fmtGateOutStamp(ms) : '')
-    if (date) out.push({ yard: yardOf(t), date })
+    if (date) out.push({ yard: yardOf(t), date, by: scannedBy(date) })
   }
   const c = row.cells
   const now = clean(c['Gate Out time stamp'])
-  if (now) out.push({ yard: liveYard(c), date: now })
+  if (now) out.push({ yard: liveYard(c), date: now, by: scannedBy(now) })
   return out
 }
 

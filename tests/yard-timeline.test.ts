@@ -50,7 +50,7 @@ describe('Work tab แยกยาร์ด', () => {
       { yard: 'NYB2 Phase 2', date: '05/12/2026', by: 'พัชรี' },
       { yard: 'RAYONG #2(72Rai)', date: '08/12/2026', by: 'วิไลภรณ์' },
     ])
-    expect(Y.gateOutByYard(row).map((s) => `${s.yard} ${s.date.slice(0, 10)}`)).toEqual(['60 RAI 02/12/2026', 'NYB2 Phase 2 06/12/2026'])
+    expect(Y.gateOutByYard(row).map((s) => `${s.yard} ${s.date.slice(0, 10)} ${s.by}`)).toEqual(['60 RAI 02/12/2026 เสกสรร', 'NYB2 Phase 2 06/12/2026 พัชรี'])
   })
 
   it('PDI จากไฟล์ → ยาร์ดแรก · PM1 / PM2 / PM3 แต่ละยาร์ด พร้อมชื่อคนบันทึก', async () => {
@@ -74,6 +74,8 @@ describe('Work tab แยกยาร์ด', () => {
     expect(of('PM')!.map((s) => s.label)).toEqual(['PM1', 'PM2', 'PM3'])
     expect(of('GOT')).toHaveLength(2)
     expect(of('SOC')).toBeUndefined()
+    // ยาร์ดนี้ยังไม่ Gate out → แถวหลักไม่มีชื่อคน (เดิมขึ้นชื่อคนยิงออกของยาร์ดก่อนหน้า)
+    expect(rows.find((w) => w.code === 'GOT')!.user).toBeUndefined()
     // PM1 ถูกบันทึกซ้ำ (from === to) ทีหลังที่ยาร์ดอื่น → ยังเป็นของ 60 RAI
     const again = { ...row, history: [...(row.history ?? []), { at: Date.now(), by: 'x', field: 'PM1', from: '01/12/2026', to: '01/12/2026' }] }
     const Y = await import('../src/lib/yardTimeline')
