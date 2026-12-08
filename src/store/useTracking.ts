@@ -687,7 +687,8 @@ function closeRoundRow(
   // แสดงงาน ณ วันที่รถออก ไม่ขยับตามงานที่ยาร์ดใหม่ทำต่อ (ดู ROUND_COPIED_KEYS)
   for (const k of ROUND_COPIED_KEYS) {
     const v = (cells[k] ?? '').trim()
-    if (v) cleared[k] = v
+    // รูปที่ยังอัปโหลดไม่ขึ้น (data:) ไม่คัดลอกลงก้อนรอบ — ใหญ่เกินไปสำหรับแถวที่ต้องซิงก์ทุกเครื่อง
+    if (v && !v.startsWith('data:')) cleared[k] = v
   }
   const snap: TripSnapshot = {
     round: closing,

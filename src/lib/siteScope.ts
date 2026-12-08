@@ -5,7 +5,7 @@
  */
 import type { Site } from '../types'
 import type { TrackRow } from './excelTracking'
-import { tripsOf, TRIPS_CELL, TRIP_SCOPED_KEYS, ROUND_COPIED_KEYS, type TripSnapshot } from './tripHistory'
+import { tripsOf, TRIPS_CELL, TRIP_SCOPED_KEYS, ROUND_COPIED_KEYS, LATE_COPIED_KEYS, lastValueBefore, type TripSnapshot } from './tripHistory'
 import { GATE_OUT_ORIGIN_SITE_KEY, CAR_STATUS_KEY, gateOutOriginAt, inYardAssertedAt, fmtGateOutStamp, gateOutScanMs } from './carStatus'
 
 const norm = (s?: string) => (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
@@ -207,6 +207,12 @@ export function departedViewFrom(r: TrackRow, siteId: string | null | undefined,
   // (ROUND_COPIED_KEYS) PDI/PM ที่ยาร์ดใหม่ทำต่อต้องไม่ทะลุมาในมุมมองของยาร์ดนี้
   for (const k of ROUND_COPIED_KEYS) delete cells[k]
   Object.assign(cells, d.trip?.cells ?? {})
+  // รอบที่ปิดก่อน 08/12 ไม่มีเลขไมล์ / 12V / ลมยางรายล้อ / รูปหน้าปัดในก้อนรอบ — อ่านค่าที่รถมี ณ วันที่ออกจากประวัติของแถว
+  for (const k of LATE_COPIED_KEYS) {
+    if (cells[k]) continue
+    const v = lastValueBefore(r.history, k, cutoff)
+    if (v) cells[k] = v
+  }
   const site = sites.find((s) => s.id === siteId)
   if (d.trip?.yard) cells['Location yard'] = d.trip.yard
   else if (site) cells['Location yard'] = site.name
