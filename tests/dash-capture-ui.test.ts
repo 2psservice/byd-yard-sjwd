@@ -79,13 +79,13 @@ describe('DashCapture', () => {
     expect(host.textContent).toContain('ตรวจให้ตรงกับรูปก่อน Save')
   })
 
-  it('ระหว่างอ่าน: popup กลางจอ "AI กำลังอ่านค่า…" · ได้คำตอบแล้วปิดเอง', async () => {
+  it('ระหว่างอ่าน: popup กลางจอ "ระบบกำลังอ่านค่า…" · ได้คำตอบแล้วปิดเอง', async () => {
     let answer: (r: unknown) => void = () => {}
     readDash.mockReturnValue(new Promise((res) => { answer = res }))
     const onRead = vi.fn()
     await shoot(onRead)
     const popup = document.querySelector('[data-dash-ai-popup]')
-    expect(popup?.textContent).toContain('AI กำลังอ่านค่า')
+    expect(popup?.textContent).toContain('ระบบกำลังอ่านค่า')
     await act(async () => { answer({ soc: 26, odoKm: 16, tire: { fl: 45.9, fr: 43.7, rl: 44.9, rr: 44.9 }, tireUnit: 'psi' }) })
     expect(document.querySelector('[data-dash-ai-popup]')).toBeNull()
     expect(onRead).toHaveBeenCalledTimes(1)
