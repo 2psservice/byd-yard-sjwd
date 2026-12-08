@@ -2586,21 +2586,25 @@ export function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }
                                 )}
                               </td>
                               <td className="px-2.5 py-3">
-                                <span className="flex items-center gap-1.5">
-                                  {(() => {
-                                    const photos = d.photos?.length ? d.photos : (d.photo ? [d.photo] : [])
-                                    return photos.map((p, pi) => (
-                                      <img key={pi} src={p} onClick={() => setLightbox({ photos, index: pi })}
-                                        className="w-5 h-5 rounded object-cover cursor-pointer shrink-0" alt="" title={`ดูรูป ${pi + 1}/${photos.length}`} />
-                                    ))
-                                  })()}
-                                  <span>
-                                    {defectBilingual(d).en}
-                                    {defectBilingual(d).th !== defectBilingual(d).en && (
-                                      <span className="block text-[11px]" style={{ color: 'var(--muted)' }}>{defectBilingual(d).th}</span>
-                                    )}
-                                  </span>
+                                <span className="block">
+                                  {defectBilingual(d).en}
+                                  {defectBilingual(d).th !== defectBilingual(d).en && (
+                                    <span className="block text-[11px]" style={{ color: 'var(--muted)' }}>{defectBilingual(d).th}</span>
+                                  )}
                                 </span>
+                                {/* photos the same size as the dashboard photo on the PDI / PM tabs (08/12) — they were 20 px dots */}
+                                {(() => {
+                                  const photos = d.photos?.length ? d.photos : (d.photo ? [d.photo] : [])
+                                  return photos.length > 0 && (
+                                    <span className="flex flex-wrap gap-1.5 mt-1.5" data-damage-photos>
+                                      {photos.map((p, pi) => (
+                                        <img key={pi} src={p} onClick={() => setLightbox({ photos, index: pi })}
+                                          className="rounded-lg object-cover cursor-pointer shrink-0" alt="" title={`ดูรูป ${pi + 1}/${photos.length}`}
+                                          style={{ width: 120, height: 90, border: '1px solid var(--line)' }} />
+                                      ))}
+                                    </span>
+                                  )
+                                })()}
                               </td>
                               <td className="px-2.5 py-3 whitespace-nowrap">{d.categoryNG ?? '—'}</td>
                               <td className="px-2.5 py-3 whitespace-nowrap">{d.categoryRepair ?? '—'}</td>
