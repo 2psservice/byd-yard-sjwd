@@ -8,6 +8,7 @@ import type { Column } from './trackingColumns'
 import { LOCATION_KEY } from './trackingColumns'
 import { yardLocFull } from './groupingImport'
 import { roundHistory } from './tripHistory'
+import { gateInByYard, gateOutByYard, hasYardHistory, stationByYard, type YardStep } from './yardTimeline'
 import type { Unit, Damage } from '../types'
 import type { WorkQueue } from '../store/useOps'
 
@@ -62,6 +63,8 @@ export interface WorkRowData {
   code: string; name: string; done: boolean
   date?: string; user?: string; note?: string; value?: string
   sub?: { value: string; at?: number; by?: string }[]
+  /** this step at every yard the car has been in (lib/yardTimeline) — listed under the row */
+  yards?: YardStep[]
 }
 
 /** The car's whole workflow as checklist rows (Gate In … Gate Out). */
@@ -102,6 +105,18 @@ export function buildWorkRows(row: TrackRow, unit: Unit | undefined, columns: Co
     { code: 'GOT', name: 'Gate Out', done: !!(c['Gate Out time stamp'] || '').trim() || /gate-?out/i.test(c['Car Status'] || ''),
       date: (c['Gate Out time stamp'] || '').trim(), user: lastHist(row, columns, 'Gate Out time stamp')?.by },
   ]
+  // every yard's Gate In / PDI / Final Check / PM / Gate Out (08/12). Listed when the car has been in more
+  // than one yard, or a step was done more than once — a first-yard car with one PDI reads as before.
+  const multi = hasYardHistory(row)
+  const steps: Record<string, YardStep[]> = {
+    GAI: gateInByYard(row), GOT: gateOutByYard(row),
+    PDI: stationByYard(row, PDI_DATE_KEYS, columns), PM: stationByYard(row, PM_DATE_KEYS, columns),
+    FNC: stationByYard(row, ['Final check date'], columns),
+  }
+  for (const w of rows) {
+    const list = steps[w.code]
+    if (list && list.length && (multi || list.length > 1)) w.yards = list
+  }
   return { rows, done: rows.filter((w) => w.done).length }
 }
 
