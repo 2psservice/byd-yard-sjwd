@@ -3979,7 +3979,8 @@ function DriverView() {
                 </div>
               </div>
               <div className="p-3 space-y-3">
-                <SelfDrivePanel mode="out" form={{ ...sdForm, driver: driverName }} onChange={setSdForm} to={sdHit.dest.name} showMissing={sdMissing} strict fixedDriver />
+                <SelfDrivePanel mode="out" form={{ ...sdForm, driver: driverName }} onChange={setSdForm} to={sdHit.dest.name} showMissing={sdMissing} strict fixedDriver
+                  carColor={unit.colorHex} baseCells={sdRow?.cells} />
                 {sdAlerts && (
                   <ReadingsAlert vin={unit.vin} model={unit.modelName} alerts={sdAlerts}
                     note={`รถคันนี้มีค่าผิดปกติ · ยืนยันว่าจะขับไป ${sdHit.dest.name} (Gate-out) หรือไม่`}

@@ -1,5 +1,8 @@
-import { Car, User } from 'lucide-react'
+import { useState } from 'react'
+import { Car, Pencil, User } from 'lucide-react'
 import { DashCapture } from './DashCapture'
+import { CarReadings } from './CarReadings'
+import { CarTopView } from './CarTopView'
 import { kmOk, socOk, type SelfDrive } from '../lib/selfDrive'
 import { fillFromReading } from '../lib/dashRead'
 import { mileageHigh, socLow, tireLow } from '../lib/readingAlerts'
@@ -27,7 +30,7 @@ export const selfDriveReady = (f: SelfDriveForm, mode: 'out' | 'in' | 'start', s
 
 const fmtAt = (ms?: number) => (ms ? new Date(ms).toLocaleString('th-TH', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')
 
-export function SelfDrivePanel({ mode, form, onChange, to, drive, showMissing, strict, fixedDriver }: {
+export function SelfDrivePanel({ mode, form, onChange, to, drive, showMissing, strict, fixedDriver, carColor, baseCells }: {
   mode: 'out' | 'in' | 'start'
   form: SelfDriveForm
   /** a state setter: updates merge into the LATEST form (the photo read answers after the photo is stored) */
@@ -39,7 +42,15 @@ export function SelfDrivePanel({ mode, form, onChange, to, drive, showMissing, s
   strict?: boolean
   /** the driver is the logged-in user — shown, not typed */
   fixedDriver?: boolean
+  /** strict: the readings are drawn around the car (like the car card), in its colour; the car's other
+   *  last readings (12V) come from its row */
+  carColor?: string
+  baseCells?: Record<string, string>
 }) {
+  // strict: the picture is the view; the typed boxes open only to correct a reading (or when one is missing)
+  const [editOpen, setEditOpen] = useState(false)
+  const missingValue = !kmOk(form.km) || !form.soc.trim() || TIRE_KEYS.some((k) => !tireOk(form.tire?.[k]))
+  const showInputs = !strict || editOpen || (!!form.photo && missingValue) || (!!showMissing && missingValue)
   const accent = '#7c3aed'
   const set = (p: Partial<SelfDriveForm>) => onChange((f) => ({ ...f, ...p }))
   const driven = mode === 'in' && drive?.outKm != null && kmOk(form.km) ? Math.round((+form.km - drive.outKm) * 10) / 10 : null
@@ -110,6 +121,24 @@ export function SelfDrivePanel({ mode, form, onChange, to, drive, showMissing, s
           }))} />
       </div>
 
+      {strict && (
+        <div className="rounded-2xl pt-3 pb-2" style={{ background: 'linear-gradient(135deg,#0d1726,#1b2c45)' }} data-sd-readings>
+          <CarReadings tone="dark" className="w-full px-3"
+            cells={{ ...(baseCells ?? {}), '% SOC': form.soc, Mileage: form.km, ...Object.fromEntries(TIRE_KEYS.map((k) => [k, form.tire?.[k] ?? ''])) }}>
+            <CarTopView color={carColor} width={96} />
+          </CarReadings>
+          {!showInputs && (
+            <div className="px-3 pt-1.5 text-right">
+              <button type="button" onClick={() => setEditOpen(true)} data-sd-edit
+                className="inline-flex items-center gap-1 text-[11.5px] font-semibold px-2.5 py-1 rounded-lg" style={{ color: '#c4b5fd', background: 'rgba(255,255,255,0.08)' }}>
+                <Pencil size={12} /> แก้ค่า (ถ้าระบบอ่านผิด)
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {showInputs && <>
       <div className="grid grid-cols-2 gap-2">
         <label className="block">
           <span className="text-[11.5px] font-semibold" style={{ color: 'var(--muted)' }}>เลขไมล์ (km)</span>
@@ -141,6 +170,7 @@ export function SelfDrivePanel({ mode, form, onChange, to, drive, showMissing, s
           </div>
         </div>
       )}
+      </>}
 
       {driven != null && (
         <div className="rounded-lg px-3 py-2 text-[13px] font-bold flex items-center justify-between" data-self-drive-driven
