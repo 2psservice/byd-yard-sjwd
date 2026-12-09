@@ -46,7 +46,15 @@ export const awaitingArrival = (cells?: Record<string, string> | null): boolean 
   return !!d && !!d.outAt && !d.inAt
 }
 
-export interface DashEnd { km: string; soc: string; photo: string; at: number }
+export interface DashEnd {
+  km: string; soc: string; photo: string; at: number
+  /** tyre pressures read at that moment, keyed like the sheet ("Tire Pressure FL" …) — they become the car's readings */
+  tire?: Record<string, string>
+}
+const withTires = (c: Record<string, string>, tire?: Record<string, string>) => {
+  for (const [k, v] of Object.entries(tire ?? {})) if (k.startsWith('Tire Pressure ') && v.trim()) c[k] = v.trim()
+  return c
+}
 
 /** cells to write when the car leaves on a self drive (also its current Mileage / % SOC — a real reading) */
 export function departCells(o: { from: string; to: string; driver: string } & DashEnd): Record<string, string> {
@@ -59,7 +67,7 @@ export function departCells(o: { from: string; to: string; driver: string } & Da
   if (o.photo && !o.photo.startsWith('data:')) c[SD.outPhoto] = o.photo
   if (o.km.trim()) c['Mileage'] = o.km.trim()
   if (o.soc.trim()) c['% SOC'] = o.soc.trim()
-  return c
+  return withTires(c, o.tire)
 }
 
 /** cells to write when the car arrives. `start` = a self drive the destination records alone (factory). */
@@ -69,7 +77,7 @@ export function arriveCells(o: DashEnd & { start?: { from: string; driver: strin
   if (o.photo && !o.photo.startsWith('data:')) c[SD.inPhoto] = o.photo
   if (o.km.trim()) c['Mileage'] = o.km.trim()
   if (o.soc.trim()) c['% SOC'] = o.soc.trim()
-  return c
+  return withTires(c, o.tire)
 }
 
 /** a typed odometer / battery reading is usable */

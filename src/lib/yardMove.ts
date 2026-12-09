@@ -5,29 +5,26 @@
  *               round, Pre Gate-in at the destination) together with the departure record (driver,
  *               dashboard photo, mileage, battery) — ONE row write, the same one the gate makes.
  *   ยืนยันถึง → selfDriveArrive: the Gate-in at the destination (In Yard, Gate In date/time, inspector =
- *               the driver, car cover, "Gate In Via = Self drive") and the position: the next free spot of
- *               the destination's WCL staging block, exactly what every gate-in gets.
+ *               the driver, "Gate In Via = Self drive"). No model / colour / cover ticks (admin 09/12). The car
+ *               waits for its spot (GATE_IN), and the driver then types where it was parked, the same
+ *               location form as every free drive (DriverView), at the destination's lanes.
  *
  * Nothing here runs by itself — each function is one person's button. The destination's gate can still
  * receive the car the normal way (WalkView), and if it already did, the driver's arrival never writes
  * over it (human data wins).
  */
 import { useTracking } from '../store/useTracking'
-import { useYard, WCL_STAGING_BLOCK } from '../store/useYard'
+import { useYard } from '../store/useYard'
 import { useOps, isPreGateInQueue } from '../store/useOps'
 import * as db from './db'
-import { laneFromCloudStrict } from './laneCloud'
 import { hasLeftGate, deriveCarStatus } from './carStatus'
 import { siteIdForLocation } from './siteScope'
 import { arriveCells, awaitingArrival, departCells, selfDriveOf, SD } from './selfDrive'
-import { CAR_COVER_KEY } from './carCover'
-import { blockTag, blockKeyOfTag } from './format'
-import type { Block, Unit } from '../types'
 
 /** who received the car this round — a driver's Self drive arrival vs the gate's own scan */
 export const GATE_IN_VIA_KEY = 'Gate In Via'
 
-export interface DriveForm { photo: string; km: string; soc: string }
+export interface DriveForm { photo: string; km: string; soc: string; tire?: Record<string, string> }
 
 const two = (n: number) => String(n).padStart(2, '0')
 const stampText = (d: Date) => `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()} ${two(d.getHours())}:${two(d.getMinutes())}`
@@ -68,7 +65,7 @@ export function selfDriveGateOut(p: {
   // destination's record, and a later markDeparted would write DEPARTED over it
   useYard.getState().markDeparted(p.vin)
   if (p.seqQueueId) useOps.getState().confirmSeqGateOut(p.seqQueueId, p.vin, p.driver)
-  const cells = departCells({ from: origin.name, to: dest.name, driver: p.driver, km: p.form.km, soc: p.form.soc, photo: p.form.photo, at })
+  const cells = departCells({ from: origin.name, to: dest.name, driver: p.driver, km: p.form.km, soc: p.form.soc, photo: p.form.photo, tire: p.form.tire, at })
   const moved = useTracking.getState().transferToYard(p.vin, p.destId, {
     at, queue: false,
     gateOut: { stampText: stampText(now), at, lastLocation: p.lastLocation || undefined },
@@ -81,41 +78,21 @@ export function selfDriveGateOut(p: {
   return true
 }
 
-/** The destination's blocks and the cars its WCL holds, from the cloud — this phone belongs to the origin
- *  and does not hold the destination's yard. Unreadable = no spot (the car waits for one, never a guess). */
-async function destinationWcl(destId: string): Promise<{ blocks: Block[]; taken: Unit[] } | null> {
-  const ys = useYard.getState()
-  let blocks = ys.blocksBySite[destId] ?? []
-  if (!blocks.length) blocks = await db.fetchBlocks(destId).catch(() => [])
-  const wcl = blocks.find((b) => blockTag(b) === WCL_STAGING_BLOCK)
-  if (!wcl) return null
-  const local = Object.values(ys.units).filter((u) => u.site === destId)
-  try {
-    const lanes = await Promise.all(Array.from({ length: wcl.cols }, (_, i) =>
-      laneFromCloudStrict(local, destId, blockKeyOfTag(blockTag(wcl)), i + 1)))
-    const byVin = new Map<string, Unit>()
-    for (const u of [...local, ...lanes.flat()]) byVin.set(u.vin, u)
-    return { blocks, taken: [...byVin.values()] }
-  } catch { return null }
-}
-
 export interface ArriveResult {
   ok: boolean
   why?: string
   /** the gate received the car first — only the blank arrival cells were filled */
   gateFirst?: boolean
-  /** where the car was put: "WCL 1.3" — undefined = waiting for a spot at the destination */
-  spot?: { block: string; slot: number; row: number }
 }
 
-/** ยืนยันถึง = Gate-in at the destination + its WCL spot. */
-export async function selfDriveArrive(p: { vin: string; destId: string; driver: string; form: DriveForm; cover: string; at?: number }): Promise<ArriveResult> {
+/** ยืนยันถึง = Gate-in at the destination; the car then waits for the driver to type its spot. */
+export function selfDriveArrive(p: { vin: string; destId: string; driver: string; form: DriveForm; at?: number }): ArriveResult {
   const tr = useTracking.getState()
   const row = tr.rows[p.vin]
   if (!row) return { ok: false, why: 'ไม่พบข้อมูลรถคันนี้' }
   const at = p.at ?? Date.now()
   const sd = selfDriveOf(row.cells)
-  const inCells = arriveCells({ km: p.form.km, soc: p.form.soc, photo: p.form.photo, at })
+  const inCells = arriveCells({ km: p.form.km, soc: p.form.soc, photo: p.form.photo, tire: p.form.tire, at })
   // human wins: the destination's gate already scanned this car in after it left — keep the gate's record
   // (inspector, time, spot) and only add what the drive itself knows
   const gateAt = Number(row.cells['Gate In Time'] || 0)
@@ -133,14 +110,12 @@ export async function selfDriveArrive(p: { vin: string; destId: string; driver: 
     'Gate In (Rayong yard)': dayText(new Date(at)),
     'Gate In Inspector': p.driver,
     'Gate In Time': String(at),
-    ...(p.cover ? { [CAR_COVER_KEY]: p.cover } : {}),
     [GATE_IN_VIA_KEY]: 'Self drive',
     ...inCells,
   }, undefined, p.destId)
   if (p.form.photo.startsWith('data:')) tr.setCellNoHistory(p.vin, SD.inPhoto, p.form.photo)
-  // the position: next free spot of the destination's WCL (the driver's ยืนยันถึง is the person's action)
-  const wcl = await destinationWcl(p.destId)
-  useYard.getState().gateIn(p.vin, { siteId: p.destId, blocks: wcl?.blocks ?? [], taken: wcl?.taken ?? [] })
+  // received at the destination, no spot yet (no blocks given = no WCL staging): the driver types it next
+  useYard.getState().gateIn(p.vin, { siteId: p.destId, blocks: [], taken: [] })
   // the destination's arrival lot: this car has come in
   const ops = useOps.getState()
   for (const q of ops.queues) {
@@ -148,6 +123,5 @@ export async function selfDriveArrive(p: { vin: string; destId: string; driver: 
     const it = q.items.find((i) => i.vin === p.vin)
     if (it && !it.done) ops.toggleDone(q.id, p.vin, p.driver)
   }
-  const u = useYard.getState().units[p.vin]
-  return { ok: true, spot: u?.status === 'PARKED' && u.block && u.slot && u.row ? { block: u.block, slot: u.slot, row: u.row } : undefined }
+  return { ok: true }
 }

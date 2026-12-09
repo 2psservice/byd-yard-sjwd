@@ -9,7 +9,6 @@ import { loadDriveSession, saveDriveSession, DRIVE_RESUME_MAX_MS } from '../src/
 const R1 = { id: 'R1', name: 'Rayong 1', code: 'RY1', createdAt: 0 }
 const R2 = { id: 'R2', name: 'RAYONG #2(72Rai)', code: 'RY2', createdAt: 0 }
 const V = 'TESTSD00000000001'
-const WCL2 = { id: 'wcl-r2', name: 'WCL', cols: 2, rows: 2, site: 'R2', x: 0, y: 0, w: 10, h: 10, color: '#000', kind: 'park' }
 
 async function setup(cloud: { taken?: unknown[] } = {}) {
   vi.resetModules(); localStorage.clear()
@@ -21,7 +20,7 @@ async function setup(cloud: { taken?: unknown[] } = {}) {
     ...(await orig<object>()), isConfigured: () => true,
     upsertVisits: async () => {}, insertVisitsIfAbsent: async (vs: { id: string }[]) => new Set(vs.map((v) => v.id)), upsertTrackingRows: async () => {}, bulkUpsert: async () => {}, deleteTrackingRows: async () => {},
     fetchTrackingRows: async () => [], countTrackingRows: async () => 0, upsertUnit: async () => {}, upsertOpsQueue: async () => {},
-    fetchTrackingRowsByVins: async () => [], fetchBlocks: async (site: string) => (site === 'R2' ? [WCL2] : []),
+    fetchTrackingRowsByVins: async () => [], fetchBlocks: async () => [],
     fetchUnitsInLane: async (_site: string, slot: number) => ((cloud.taken ?? []) as { slot: number }[]).filter((u) => u.slot === slot),
     fetchUnitsByVins: async () => [],
   }))
@@ -34,7 +33,8 @@ async function setup(cloud: { taken?: unknown[] } = {}) {
   useYard.setState({ units: { [V]: { vin: V, model: 'atto2', modelName: 'BYD ATTO 2', color: 'BLACK', category: 'EXPORT', status: 'PARKED', trailer: 0, damages: [], block: 'A', row: 1, slot: 3, site: 'R1', lot: 'L7' } as never } })
   return { useTracking, useYard, ops, move }
 }
-const form = (km: string, soc: string) => ({ photo: 'https://p/dash.jpg', km, soc })
+const TIRES = { 'Tire Pressure FL': '36', 'Tire Pressure FR': '36', 'Tire Pressure RL': '35', 'Tire Pressure RR': '30' }
+const form = (km: string, soc: string) => ({ photo: 'https://p/dash.jpg', km, soc, tire: TIRES })
 
 describe('Self drive queue', () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-09T03:00:00Z')) })
@@ -52,8 +52,8 @@ describe('Self drive queue', () => {
     expect(ops.stampStationDate(V, 'SELFDRIVE')).toBe(false) // no "Final check date"
   })
 
-  it('เริ่มขับ = Gate-out at Rayong 1 in one write · ยืนยันถึง = Gate-in at Rayong 2 + the first WCL spot', async () => {
-    const { useTracking, useYard, ops, move } = await setup({ taken: [{ vin: 'OTHER', site: 'R2', status: 'PARKED', block: 'WCL', slot: 1, row: 1, model: 'x', modelName: 'x', color: 'x', category: 'EXPORT', trailer: 0, damages: [] }] })
+  it('เริ่มขับ = Gate-out at Rayong 1 in one write · ยืนยันถึง = Gate-in at Rayong 2, waiting for the typed spot', async () => {
+    const { useTracking, useYard, ops, move } = await setup()
     const id = ops.useOps.getState().createTypedQueue('SELFDRIVE', 'Self drive → RAYONG #2(72Rai)', 'admin', 'R1', 'selfdrive:R2')
     ops.useOps.getState().addVins(id, [V])
     const item = () => ops.useOps.getState().queues.find((x) => x.id === id)!.items[0]
@@ -65,6 +65,7 @@ describe('Self drive queue', () => {
     expect(r.cells['Car Status']).toBe('Pre Gate-in')
     expect(r.cells['Self Drive Out Km']).toBe('12')
     expect(r.cells['Self Drive From']).toBe('Rayong 1')
+    expect(r.cells['Tire Pressure RR']).toBe('30') // the start's readings are the car's readings
     expect(ops.selfDriveItemState(item(), r.cells)).toBe('onRoad')
     // the same car cannot be started twice
     const again = await move.selfDriveStartCheck(V, 'R1')
@@ -73,17 +74,17 @@ describe('Self drive queue', () => {
     expect(ops.useOps.getState().queues.some((q) => ops.isPreGateInQueue(q) && q.site === 'R2' && q.items.some((i) => i.vin === V))).toBe(true)
 
     vi.setSystemTime(new Date('2026-12-09T03:40:00Z'))
-    const res = await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '74'), cover: 'ไม่คลุม' })
+    const res = move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '74') })
     expect(res.ok).toBe(true)
-    expect(res.spot).toEqual({ block: 'WCL', slot: 1, row: 2 }) // WCL 1.1 is taken at Rayong 2
     r = useTracking.getState().rows[V]
     expect(r.cells['Car Status']).toBe('In Yard')
     expect(r.cells['Gate In Inspector']).toBe('driver A')
     expect(r.cells['Gate In Via']).toBe('Self drive')
-    expect(r.cells['Car Cover']).toBe('ไม่คลุม')
+    expect(r.cells['Car Cover']).toBeUndefined() // no cover tick on a driver's arrival (admin 09/12)
     expect(r.cells.Mileage).toBe('31')
     const u = useYard.getState().units[V]
-    expect(u).toMatchObject({ site: 'R2', status: 'PARKED', block: 'WCL', slot: 1, row: 2, gateInBy: 'driver A' })
+    expect(u).toMatchObject({ site: 'R2', status: 'GATE_IN', gateInBy: 'driver A' }) // not WCL: the driver types the spot
+    expect(u.block).toBeUndefined()
     expect(u.lot).toBeUndefined() // Rayong 1's lot does not follow the car
     expect(ops.selfDriveItemState(item(), r.cells)).toBe('arrived')
     expect(ops.queueProgress(ops.useOps.getState().queues.find((x) => x.id === id)!).done).toBe(1)
@@ -96,25 +97,12 @@ describe('Self drive queue', () => {
     vi.setSystemTime(new Date('2026-12-09T03:30:00Z'))
     useTracking.getState().updateCells(V, { 'Car Status': 'In Yard', 'Gate In Inspector': 'guard B', 'Gate In Time': String(Date.now()) })
     vi.setSystemTime(new Date('2026-12-09T03:35:00Z'))
-    const res = await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', ''), cover: 'คลุม' })
+    const res = move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '') })
     expect(res).toMatchObject({ ok: true, gateFirst: true })
     const r = useTracking.getState().rows[V]
     expect(r.cells['Gate In Inspector']).toBe('guard B')
     expect(r.cells['Gate In Via']).toBeUndefined()
     expect(r.cells['Self Drive In Km']).toBe('31')
-  })
-
-  it('no WCL readable at the destination → Gate-in still happens, the car waits for a spot (no guess)', async () => {
-    const { useYard, move } = await setup()
-    useYard.setState({ sites: [R1, { ...R2, id: 'R3' }] })
-    useYard.setState({ sites: [R1, R2] })
-    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
-    const db = await import('../src/lib/db')
-    vi.spyOn(db, 'fetchBlocks').mockResolvedValue([])
-    const res = await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('30', '75'), cover: 'คลุม' })
-    expect(res.ok).toBe(true)
-    expect(res.spot).toBeUndefined()
-    expect(useYard.getState().units[V]).toMatchObject({ site: 'R2', status: 'GATE_IN' })
   })
 })
 
@@ -127,5 +115,19 @@ describe('drive session', () => {
     expect(loadDriveSession(at + DRIVE_RESUME_MAX_MS + 60_000, 'driver A', 'R1', st)?.sd?.destId).toBe('R2')
     saveDriveSession({ vin: V, user: 'driver A', site: 'R1', at, free: { from: 'A01', at, wasGateIn: false } }, st)
     expect(loadDriveSession(at + DRIVE_RESUME_MAX_MS + 60_000, 'driver A', 'R1', st)).toBeNull()
+  })
+})
+
+describe('start readiness (Driver)', () => {
+  it('strict: photo, mileage, battery and all four tyres — and out-of-range readings are flagged', async () => {
+    const { selfDriveReady, blankSelfDrive } = await import('../src/components/SelfDrivePanel')
+    const { formAlerts } = await import('../src/lib/readingAlerts')
+    const f = { ...blankSelfDrive('driver A'), photo: 'https://p/x.jpg', km: '12', soc: '80', tire: { 'Tire Pressure FL': '36', 'Tire Pressure FR': '36', 'Tire Pressure RL': '35' } }
+    expect(selfDriveReady(f, 'out')).toBe(true)
+    expect(selfDriveReady(f, 'out', true)).toBe(false) // RR missing
+    const full = { ...f, tire: { ...f.tire, 'Tire Pressure RR': '30' } }
+    expect(selfDriveReady(full, 'out', true)).toBe(true)
+    expect(selfDriveReady({ ...full, photo: '' }, 'out', true)).toBe(false)
+    expect(formAlerts({ soc: '80', mileage: '48', tire: full.tire }).map((a) => a.label)).toEqual(['เลขไมล์', 'ลมยาง RR'])
   })
 })
