@@ -6,9 +6,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { X, Navigation, MapPin, Gauge, Crosshair, Satellite, ArrowUp } from 'lucide-react'
+import { X, Navigation, MapPin, Gauge, Crosshair, Satellite, ArrowUp, Check } from 'lucide-react'
 import { CarTopView } from './CarTopView'
-import { SlideToConfirm } from './SlideToConfirm'
 import { LiveTrackingMap } from './LiveTrackingMap'
 import { useGeoTracker } from '../lib/useGeoTracker'
 import { useYard, useTrips } from '../store/useYard'
@@ -188,8 +187,13 @@ export function DrivingScreen({
             <span className="live" style={{ color: '#4ade80' }}>●</span> {m}:{s}
           </span>
         </div>
-        {/* slide, not tap: a hand or a pocket must not "arrive" the car by accident */}
-        <SlideToConfirm testId="drive-arrive" label={`เลื่อนเพื่อ${arriveLabel ?? `ยืนยันจอด ${destLabel}`}`} onConfirm={onArrive} />
+        {/* a plain button again (09/12 — the admin asked for "ถึงแล้ว" instead of the slider) */}
+        <button type="button" data-testid="drive-arrive" onClick={onArrive}
+          className="w-full rounded-2xl py-3.5 flex flex-col items-center justify-center active:scale-[0.98] transition"
+          style={{ background: '#16a34a', color: '#fff', boxShadow: '0 10px 28px -10px rgba(22,163,74,0.7)' }}>
+          <span className="flex items-center gap-2 text-[19px] font-black"><Check size={22} strokeWidth={3} /> ถึงแล้ว</span>
+          <span className="text-[12px] font-semibold mt-0.5" style={{ opacity: 0.85 }}>{arriveLabel ?? `ยืนยันจอด ${destLabel}`}</span>
+        </button>
       </div>
     </div>
   ), document.body)
