@@ -3,11 +3,14 @@
  * ends (Gate-out / Gate-in): battery, mileage, the four tyre pressures around the car, and the photo the
  * readings came from. Below it, what the drive itself did: km on the odometer, battery used, time on the road.
  */
-import { useState } from 'react'
-import { ArrowRight, Car, Clock, Gauge, User, X } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { ArrowRight, Car, Clock, Gauge, Route, User, X } from 'lucide-react'
 import { selfDriveOf } from '../lib/selfDrive'
+import { tripSummary } from '../lib/driverTrips'
 import { CarReadings } from './CarReadings'
 import { CarTopView } from './CarTopView'
+import { LiveTrackingMap } from './LiveTrackingMap'
+import type { Trip } from '../types'
 
 const when = (ms?: number) => (ms ? new Date(ms).toLocaleString('th-TH', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—')
 const span = (a?: number, b?: number) => {
@@ -16,10 +19,22 @@ const span = (a?: number, b?: number) => {
   return m >= 60 ? `${Math.floor(m / 60)} ชม. ${m % 60} นาที` : `${m} นาที`
 }
 
-export function SelfDriveCard({ cells, carColor }: { cells?: Record<string, string>; carColor?: string }) {
+const SLACK_MS = 15 * 60_000
+const mins = (sec: number) => { const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)} ชม. ${m % 60} นาที` : `${m} นาที` }
+
+export function SelfDriveCard({ cells, carColor, trips }: { cells?: Record<string, string>; carColor?: string; trips?: Trip[] }) {
   const d = selfDriveOf(cells)
   const [zoom, setZoom] = useState<string | null>(null)
+  // the GPS trip of this drive: the one the driver's phone recorded between เริ่มขับ and ถึงแล้ว
+  const trip = useMemo(() => {
+    if (!d?.outAt) return null
+    const end = (d.inAt ?? Date.now()) + SLACK_MS
+    const cands = (trips ?? []).filter((t) => t.path.length > 1 && t.startedAt >= d.outAt! - SLACK_MS && t.startedAt <= end)
+    return cands.find((t) => (t.from ?? '') === d.from) ?? cands[0] ?? null
+  }, [trips, d?.outAt, d?.inAt, d?.from]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return null
+  const gps = trip ? tripSummary(trip) : null
+  const first = trip?.path[0], last = trip?.path[trip.path.length - 1]
   const onRoad = !!d.outAt && !d.inAt
   const End = ({ title, at, km, soc, tire, photo, tag }: { title: string; at?: number; km?: number; soc?: number; tire?: string; photo?: string; tag: string }) => (
     <div className="rounded-2xl overflow-hidden flex flex-col" style={{ background: 'linear-gradient(135deg,#0d1726,#1b2c45)' }} data-sd-end={tag}>
@@ -76,6 +91,28 @@ export function SelfDriveCard({ cells, carColor }: { cells?: Record<string, stri
           </div>
         ))}
       </div>
+      {/* the route on the road, like a navigation app */}
+      {trip && first && last ? (
+        <div className="relative" data-sd-route>
+          <LiveTrackingMap height={360} path={trip.path} routeColor="#4f46e5"
+            markers={[
+              { vin: 'from', lat: first.lat, lng: first.lng, color: '#111827', label: d.from || 'ต้นทาง' },
+              { vin: 'to', lat: last.lat, lng: last.lng, color: '#7c3aed', label: d.inAt ? (d.to || 'ปลายทาง') : 'ล่าสุด' },
+            ]} />
+          {gps && (
+            <div className="absolute top-3 right-3 z-[500] rounded-lg px-3 py-2 text-white shadow-lg" style={{ background: '#4338ca' }} data-sd-route-box>
+              <div className="flex items-center gap-1.5 text-[16px] font-black leading-none"><Car size={16} /> {mins(gps.durationSec)}</div>
+              <div className="text-[13px] font-bold mt-1">{gps.distanceM >= 1000 ? `${(gps.distanceM / 1000).toFixed(1)} กม.` : `${gps.distanceM} ม.`}</div>
+              <div className="text-[10.5px] mt-0.5" style={{ opacity: 0.75 }}>เฉลี่ย {gps.avgKmh} · สูงสุด {gps.maxKmh} km/h</div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="rounded-xl py-5 text-center text-[12.5px] flex items-center justify-center gap-1.5" style={{ background: 'var(--chip)', color: 'var(--muted)' }}>
+          <Route size={14} /> ไม่มีเส้นทาง GPS ของการขับนี้ (มือถือคนขับไม่ได้ส่งตำแหน่ง)
+        </div>
+      )}
+
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
         <End title={`Gate-out · ${d.from || 'ต้นทาง'}`} at={d.outAt} km={d.outKm} soc={d.outSoc} tire={d.outTire} photo={d.outPhoto} tag="out" />
         <End title={`Gate-in · ${d.to || 'ปลายทาง'}`} at={d.inAt} km={d.inKm} soc={d.inSoc} tire={d.inTire} photo={d.inPhoto} tag="in" />

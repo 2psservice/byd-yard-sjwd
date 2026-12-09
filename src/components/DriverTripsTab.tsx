@@ -37,7 +37,7 @@ export function DriverTripsTab({ trips, cloud, cells, carColor }: { trips: Trip[
   const sd = !!selfDriveOf(cells)
   return (
     <div className="space-y-3">
-    {sd && <div className="panel-solid p-5"><SelfDriveCard cells={cells} carColor={carColor} /></div>}
+    {sd && <div className="panel-solid p-5"><SelfDriveCard cells={cells} carColor={carColor} trips={trips} /></div>}
     <div className="panel-solid p-5 space-y-2" data-driver-tab>
       {sd && trips.length > 0 && <div className="text-[12px] font-bold pb-1" style={{ color: 'var(--muted)' }}>เส้นทาง GPS ทุกเที่ยวขับ</div>}
       {trips.length === 0 ? (
