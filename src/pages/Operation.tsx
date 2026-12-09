@@ -9,7 +9,7 @@ import {
   ShieldCheck, ClipboardCheck, Layers, QrCode, ListChecks, CheckCircle2, MapPin,
   Archive, RotateCcw,
 } from 'lucide-react'
-import { useOps, useActiveQueues, queueProgress, isSequenceQueue, isPreGateInQueue, queueTypeOf, QUEUE_TYPES, type QueueType, type WorkQueue } from '../store/useOps'
+import { useOps, useActiveQueues, queueProgress, isSequenceQueue, isPreGateInQueue, queueTypeOf, QUEUE_TYPES, selfDriveDest, selfDriveItemState, type QueueType, type WorkQueue } from '../store/useOps'
 import { useTrackingRows } from '../store/useTracking'
 import { useYard, useUnits } from '../store/useYard'
 import { yardLocCode, byYardLocation } from '../lib/groupingImport'
@@ -29,6 +29,7 @@ const typeIcon = (type: QueueType, size = 18) => {
     case 'PDI': return <ShieldCheck size={size} />
     case 'FINAL': return <ClipboardCheck size={size} />
     case 'REPAIR': return <Wrench size={size} />
+    case 'SELFDRIVE': return <Car size={size} />
     default: return <Layers size={size} />
   }
 }
@@ -43,6 +44,7 @@ const TYPE_WRITEBACK: Record<QueueType, string> = {
   WASH: 'บันทึกใน Event log',
   SPECIAL: 'บันทึกใน Event log',
   GATEIN: 'บันทึกเวลา Gate-in ที่หน้าสแกน',
+  SELFDRIVE: '',
 }
 
 // arrival lots (created by import, worked at the gate) don't belong on this board
@@ -63,6 +65,9 @@ export function Operation() {
   const sites = useYard((s) => s.sites)
   const [type, setType] = useState<QueueType>('PM')
   const [label, setLabel] = useState('')
+  // Self drive: the yard the cars are driven to — any other yard of the app (BYD Factory is not one)
+  const [toSite, setToSite] = useState('')
+  const destSites = sites.filter((x) => x.id !== currentSite)
   const [openId, setOpenId] = useState<string | null>(null)
   // calendar day filter — defaults to today; red days = days that have queues
   const [day, setDay] = useState<string | 'all'>(dayKeyOf(new Date()))
@@ -104,9 +109,12 @@ export function Operation() {
   const make = () => {
     const l = label.trim()
     if (type === 'SPECIAL' && !l) { toast('err', 'ใส่ชื่องานพิเศษก่อน'); return }
+    const dest = type === 'SELFDRIVE' ? destSites.find((x) => x.id === toSite) : undefined
+    if (type === 'SELFDRIVE' && !dest) { toast('err', 'เลือกยาร์ดปลายทางของ Self drive ก่อน'); return }
     const typeName = QUEUE_TYPES.find((t) => t.type === type)?.name ?? type
-    const name = type === 'SPECIAL' ? l : (l ? `${typeName} · ${l}` : typeName)
-    createTypedQueue(type, name, currentUser)
+    const base = dest ? `${typeName} → ${dest.name}` : typeName
+    const name = type === 'SPECIAL' ? l : (l ? `${base} · ${l}` : base)
+    createTypedQueue(type, name, currentUser, undefined, dest ? `selfdrive:${dest.id}` : undefined)
     setLabel('')
     toast('ok', `สร้างคิวงาน "${name}"`)
   }
@@ -151,6 +159,18 @@ export function Operation() {
             )
           })}
         </div>
+        {type === 'SELFDRIVE' && (
+          <div className="flex flex-wrap items-center gap-2 mb-3" data-selfdrive-dest>
+            <span className="text-[12.5px] font-semibold" style={{ color: 'var(--muted)' }}>ขับจาก <b style={{ color: 'var(--text)' }}>{siteName || '—'}</b> ไปยาร์ด</span>
+            {destSites.map((x) => (
+              <button key={x.id} onClick={() => setToSite(x.id)}
+                className="px-3 py-1.5 rounded-xl text-[13px] font-semibold transition-all active:scale-95"
+                style={toSite === x.id ? { background: '#7c3aed', color: '#fff', border: '1px solid #7c3aed' } : { background: 'rgba(124,58,237,0.08)', color: '#7c3aed', border: '1px solid rgba(124,58,237,0.25)' }}>
+                {x.name}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <input className="input py-2 text-[13.5px] flex-1" style={{ minWidth: 220 }}
             placeholder={type === 'SPECIAL' ? 'ชื่องานพิเศษ (เช่น เปลี่ยนล้อ Lot 5, ตรวจกระจก)…' : 'ระบุ Lot / รายละเอียด (ไม่ใส่ก็ได้ เช่น Lot 3)…'}
@@ -160,7 +180,9 @@ export function Operation() {
           </button>
         </div>
         <div className="text-[11.5px] mt-2 flex items-center gap-1.5" style={{ color: 'var(--faint)' }}>
-          <CheckCircle2 size={12} /> เมื่อกด “เสร็จ” ระบบจะ{TYPE_WRITEBACK[type]} · สร้างคิวเดิมซ้ำได้หลายครั้ง (หลาย lot)
+          <CheckCircle2 size={12} /> {type === 'SELFDRIVE'
+            ? 'คนขับกด “เริ่มขับ” = ระบบ Gate-out รถออกจากยาร์ดนี้ · กด “ยืนยันถึง” = Gate-in ที่ปลายทาง + จอดช่องว่างใน WCL'
+            : <>เมื่อกด “เสร็จ” ระบบจะ{TYPE_WRITEBACK[type]} · สร้างคิวเดิมซ้ำได้หลายครั้ง (หลาย lot)</>}
         </div>
       </div>
 
@@ -369,6 +391,9 @@ function QueueDetail({ q, onClose }: { q: WorkQueue; onClose: () => void }) {
   const addRef = useRef<HTMLTextAreaElement>(null)
 
   const { total, done, remaining, pct } = queueProgress(q)
+  // Self drive: each car's state comes from its own drive record (เริ่มขับ / ถึงแล้ว), never a manual tick
+  const sdQueue = queueTypeOf(q) === 'SELFDRIVE'
+  const sdDest = sdQueue ? sites.find((x) => x.id === selfDriveDest(q))?.name : undefined
 
   // Same per-car detail the Gate-out queue shows — model · color · grouping + the
   // yard location and loading lane — so the office reads one consistent card
@@ -414,7 +439,7 @@ function QueueDetail({ q, onClose }: { q: WorkQueue; onClose: () => void }) {
             <div className="min-w-0 flex-1">
               <div className="font-bold text-[17px] text-white leading-tight clip">{q.name}</div>
               <div className="text-[12.5px]" style={{ color: 'rgba(255,255,255,0.6)' }}>
-                เหลือ <b style={{ color: remaining > 0 ? '#fbbf24' : '#4ade80' }}>{remaining}</b> · เสร็จ {done}/{total} คัน
+                {sdQueue && <>ขับไป <b style={{ color: '#c4b5fd' }}>{sdDest ?? '—'}</b> · </>}เหลือ <b style={{ color: remaining > 0 ? '#fbbf24' : '#4ade80' }}>{remaining}</b> · เสร็จ {done}/{total} คัน
               </div>
             </div>
             <button className="p-1.5 rounded-lg shrink-0" style={{ color: 'rgba(255,255,255,0.7)' }} onClick={onClose}><X size={18} /></button>
@@ -451,6 +476,11 @@ function QueueDetail({ q, onClose }: { q: WorkQueue; onClose: () => void }) {
               </div>
             </div>
           )}
+          {sdQueue ? (
+            <div className="text-[12px]" style={{ color: 'var(--muted)' }} data-selfdrive-howto>
+              คนขับเปิดหน้า <b>Driver</b> → แตะรถในคิวนี้ → ถ่ายหน้าปัด → <b>เริ่มขับ</b> (= Gate-out) · ถึงแล้วกด <b>ยืนยันถึง</b> (= Gate-in + จอด WCL)
+            </div>
+          ) : (
           <div className="flex items-center gap-3 text-[12px]">
             <span style={{ color: '#d97706' }}>● ยังไม่บันทึก <b>{remaining}</b></span>
             <span style={{ color: 'var(--st-yard)' }}>● บันทึกแล้ว <b>{done}</b></span>
@@ -460,6 +490,7 @@ function QueueDetail({ q, onClose }: { q: WorkQueue; onClose: () => void }) {
               </button>
             )}
           </div>
+          )}
         </div>
 
         {/* vin list */}
@@ -474,6 +505,34 @@ function QueueDetail({ q, onClose }: { q: WorkQueue; onClose: () => void }) {
             <div className="space-y-2">
               {shown.map(({ it, model, color, grouping, location, lane }) => {
                 const out = it.gatedOut === true // car has left the yard — closed work
+                if (sdQueue) {
+                  const r = rows.find((x) => x.vin === it.vin)
+                  const st = selfDriveItemState(it, r?.cells)
+                  const pill = st === 'arrived' ? { t: `ถึง ${sdDest ?? ''} แล้ว`, c: 'var(--st-yard)', bg: 'rgba(34,197,94,0.12)' }
+                    : st === 'onRoad' ? { t: 'กำลังขับ · บนถนน', c: '#7c3aed', bg: 'rgba(124,58,237,0.12)' }
+                    : { t: 'รอคนขับ', c: '#d97706', bg: 'rgba(234,179,8,0.14)' }
+                  const who = r?.cells['Self Drive Driver']
+                  return (
+                    <div key={it.vin} data-selfdrive-item={st} className="rounded-xl px-3 py-2.5 flex items-center gap-3"
+                      style={{ background: '#fff', borderLeft: `4px solid ${pill.c}`, boxShadow: '0 1px 2px rgba(16,24,40,0.05)' }}>
+                      <div className="min-w-0 flex-1">
+                        <div className="vin text-[13.5px] font-bold clip">{it.vin}</div>
+                        <div className="text-[11.5px] flex flex-wrap gap-x-2 gap-y-0.5" style={{ color: 'var(--muted)' }}>
+                          <span>{model}</span><span>· {color}</span>{st !== 'queued' && who && <span>· คนขับ {who}</span>}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="tabular text-[12.5px] font-bold">{st === 'queued' ? location : `→ ${sdDest ?? ''}`}</div>
+                        <span className="badge mt-0.5" style={{ fontSize: 10, color: pill.c, background: pill.bg }}>{pill.t}</span>
+                      </div>
+                      {st === 'queued' && (
+                        <button onClick={() => removeVin(q.id, it.vin)} className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ color: 'var(--faint)' }} title="เอาออกจากคิว">
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  )
+                }
                 return (
                   <div key={it.vin} className="rounded-xl px-3 py-2.5 flex items-center gap-3"
                     style={{ background: '#fff', opacity: out ? 0.55 : 1, borderLeft: `4px solid ${out ? '#94a3b8' : it.done ? 'var(--st-yard)' : '#f59e0b'}`, boxShadow: '0 1px 2px rgba(16,24,40,0.05)' }}>

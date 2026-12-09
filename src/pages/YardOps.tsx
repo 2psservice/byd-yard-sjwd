@@ -21,7 +21,7 @@ import { isAtLanePos, planLaneUpdates, recordableDrafts, laneEntryKind } from '.
 import { useTracking, useTrackingRows } from '../store/useTracking'
 import { overlayInspection } from '../lib/inspectionStatus'
 import { isDamaged, deriveCarStatus, hasLeftGate, IN_YARD_STATUSES, CAR_STATUS_META, GATE_OUT_ORIGIN_SITE_KEY, GATE_OUT_ORIGIN_AT_KEY, returningGateOut, fmtGateOutStamp, gateScannedThisRound } from '../lib/carStatus'
-import { useOps, useActiveQueues, useSiteQueues, activeProcess, itemPendingIn, stageOf, isSequenceQueue, isPreGateInQueue, seqStageOf, isQueueComplete, isEmptyQueue, isStationWorkComplete, queueTypeOf, stampStationDate, stationProgress, drivingNow, gateInArrived, gateInPendingItems, isIncomingLotItem } from '../store/useOps'
+import { useOps, useActiveQueues, useSiteQueues, activeProcess, itemPendingIn, stageOf, isSequenceQueue, isPreGateInQueue, seqStageOf, isQueueComplete, isEmptyQueue, isStationWorkComplete, queueTypeOf, stampStationDate, stationProgress, drivingNow, gateInArrived, gateInPendingItems, isIncomingLotItem, isSelfDriveQueue, selfDriveDest } from '../store/useOps'
 import type { WorkQueue, QueueItem, QueueType, QueueStage } from '../store/useOps'
 import { CarTopView } from '../components/CarTopView'
 import { LogoMark } from '../components/Logo'
@@ -97,7 +97,8 @@ import { freeParkTarget, laterCarMove } from '../lib/freePark'
 import { DriverTripHistory } from '../components/DriverTripsTab'
 import { CAR_COVER_KEY, COVERED, UNCOVERED, type CarCover } from '../lib/carCover'
 import { CarReadings } from '../components/CarReadings'
-import { loadDriveSession, saveDriveSession } from '../lib/driveSession'
+import { loadDriveSession, saveDriveSession, type SelfDriveTrip } from '../lib/driveSession'
+import { selfDriveStartCheck, selfDriveGateOut, selfDriveArrive } from '../lib/yardMove'
 import { ReadingsAlert } from '../components/ReadingsAlert'
 import { v12Problem } from '../lib/voltage12'
 import { fillFromReading, readingValues } from '../lib/dashRead'
@@ -3119,7 +3120,9 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
               <div className="min-w-0 flex-1">
                 <div className="font-bold text-[12.5px]" style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{q.name}</div>
                 <div className="text-[11px] mt-0.5 flex items-center gap-1.5 flex-wrap" style={{ color: 'var(--muted)' }}>
-                  <span className="badge text-[9.5px] font-bold" style={{ background: 'rgba(22,163,74,0.1)', color: 'var(--st-yard)' }}>{queueTypeOf(q)}</span>
+                  {queueTypeOf(q) === 'SELFDRIVE'
+                    ? <span className="badge text-[9.5px] font-bold" style={{ background: 'rgba(124,58,237,0.12)', color: '#7c3aed' }}>Self drive</span>
+                    : <span className="badge text-[9.5px] font-bold" style={{ background: 'rgba(22,163,74,0.1)', color: 'var(--st-yard)' }}>{queueTypeOf(q)}</span>}
                   {total === 0
                     ? <span style={{ color: '#d97706' }}>ยังไม่มีรถในคิว</span>
                     : <span><b style={{ color: 'var(--text)' }}>{done}/{total}</b> คัน · เหลือ <b style={{ color: total - done > 0 ? '#d97706' : '#16a34a' }}>{total - done}</b></span>}
@@ -3196,6 +3199,19 @@ function DriverView() {
   // in that column. For a car the plan has no slot for ("ไม่มีตำแหน่งว่างตามกฎ"), or one being moved.
   const [free, setFree] = useState<{ from: string; at: number; wasGateIn: boolean } | null>(resume?.free ?? null)
   const [parkAsk, setParkAsk] = useState(!!resume?.free && !!resume.parkAsk)
+  // ── Self drive by queue (09/12): เริ่มขับ = Gate-out here, ถึงแล้ว → ยืนยันถึง = Gate-in at the other yard
+  // and its WCL spot. Once started the car belongs to the destination, so this drive reads the car from
+  // every yard's units (sdUnit), never from this yard's list.
+  const [sd, setSd] = useState<SelfDriveTrip | null>(resume?.sd ?? null)
+  const [sdArrive, setSdArrive] = useState(!!resume?.sd && !!resume.sdArrive)
+  const [sdForm, setSdForm] = useState<SelfDriveForm>(() => blankSelfDrive(currentUser))
+  const [sdMissing, setSdMissing] = useState(false)
+  const [sdCover, setSdCover] = useState<CarCover | null>(null)
+  const [sdBusy, setSdBusy] = useState(false)
+  const [sdCancelAsk, setSdCancelAsk] = useState(false)
+  const [sdDone, setSdDone] = useState<{ vin: string; destName: string; spot?: { block: string; slot: number; row: number }; driven: number | null; used: number | null; gateFirst?: boolean } | null>(null)
+  const sdUnit = useYard((st) => (vin ? st.units[vin] : undefined))
+  const sdRow = useTracking((st) => (vin ? st.rows[vin] : undefined))
 
   // the trip that was just recorded (latest for the parked vin)
   const lastTrip = useMemo(() => {
@@ -3206,36 +3222,40 @@ function DriverView() {
 
   const unit = vin ? units.find(u => u.vin === vin) ?? null : null
   useEffect(() => setAltIdx(0), [vin])
+  // a new car on the start card starts a clean form (not while a self drive is on the road)
+  useEffect(() => { if (!sd) { setSdForm(blankSelfDrive(currentUser)); setSdMissing(false) } }, [vin, currentUser]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // keep the drive in progress on the phone; forget it the moment it ends (parked / cancelled)
   const driveAt = useRef(resume?.at ?? 0)
   const unitStatus = unit?.status
   useEffect(() => {
-    if (vin && !unit) return // the car is still loading after a reload — keep what was saved
-    const driving = !!vin && (!!free || !!proc || unitStatus === 'ASSIGNED')
+    // a self drive's car has left this yard's list on purpose — keep saving it
+    if (vin && !unit && !sd) return // the car is still loading after a reload — keep what was saved
+    const driving = !!vin && (!!free || !!proc || !!sd || unitStatus === 'ASSIGNED')
     if (!driving) { driveAt.current = 0; saveDriveSession(null); return }
-    if (!driveAt.current) driveAt.current = free?.at ?? Date.now()
-    saveDriveSession({ vin: vin!, user: currentUser, site: currentSite ?? null, at: driveAt.current, free, parkAsk, proc })
-  }, [vin, unit, unitStatus, free, proc, parkAsk, currentUser, currentSite])
+    if (!driveAt.current) driveAt.current = sd?.at ?? free?.at ?? Date.now()
+    saveDriveSession({ vin: vin!, user: currentUser, site: currentSite ?? null, at: driveAt.current, free, parkAsk, proc, sd, sdArrive })
+  }, [vin, unit, unitStatus, free, proc, sd, sdArrive, parkAsk, currentUser, currentSite])
   // resumed a car this phone can no longer find (deleted / moved to another yard meanwhile) → drop the
   // drive after a short wait instead of leaving a driving screen armed for whatever is scanned next
   useEffect(() => {
-    if (!resume || unit) return
+    if (!resume || unit || (resume.sd && sdUnit)) return
     const t = setTimeout(() => {
-      setFree(null); setProc(null); setParkAsk(false); setVin(v => (v === resume.vin ? null : v)); saveDriveSession(null)
+      setFree(null); setProc(null); setParkAsk(false); setSd(null); setSdArrive(false); setVin(v => (v === resume.vin ? null : v)); saveDriveSession(null)
     }, 12_000)
     return () => clearTimeout(t)
-  }, [resume, unit])
+  }, [resume, unit, sdUnit])
   // resumed, but the open trip did not survive on this phone → open one again so GPS keeps recording
   const resumeChecked = useRef(false)
   useEffect(() => {
-    if (resumeChecked.current || !resume || !unit) return
+    const car = resume?.sd ? sdUnit : unit
+    if (resumeChecked.current || !resume || !car) return
     resumeChecked.current = true
-    const label = resume.free ? { from: resume.free.from, to: 'ตำแหน่งที่จอดจริง' } : resume.proc ? { from: resume.proc.fromLabel, to: resume.proc.destLabel } : null
+    const label = resume.sd ? { from: resume.sd.fromLabel, to: resume.sd.destName } : resume.free ? { from: resume.free.from, to: 'ตำแหน่งที่จอดจริง' } : resume.proc ? { from: resume.proc.fromLabel, to: resume.proc.destLabel } : null
     if (!label) return
-    if (!useYard.getState().trips.some(t => t.vin === unit.vin && !t.endedAt)) startTrip(unit.vin, driverName, label.from, label.to)
+    if (!useYard.getState().trips.some(t => t.vin === car.vin && !t.endedAt)) startTrip(car.vin, driverName, label.from, label.to)
     toast('ok', 'กลับมาที่การขับรถคันเดิม')
-  }, [resume, unit, startTrip, driverName, toast])
+  }, [resume, unit, sdUnit, startTrip, driverName, toast])
 
   // delivery-sequence step (Grouping to Dealer): scan #1 → Wash for sale, scan
   // #2 → the loading lane (laneLoad). Takes priority over the normal parking flow.
@@ -3273,7 +3293,14 @@ function DriverView() {
   // the car's current station task (PDI / PM / Wash …), if any — Pre Gate-in
   // queues are NOT stations: matching them offered "ส่งเข้าสถานี · (Rayong·…)"
   // and wrote a bogus "PARKING (…)" Car Status
-  const activeProc = useMemo(() => (unit ? activeProcess(unit.vin, queues.filter(q => !isPreGateInQueue(q))) : null), [unit, queues])
+  const activeProc = useMemo(() => (unit ? activeProcess(unit.vin, queues.filter(q => !isPreGateInQueue(q) && !isSelfDriveQueue(q))) : null), [unit, queues])
+  // this car's Self drive job, if a Self drive queue of this yard holds it and it has not left yet
+  const sdHit = useMemo(() => {
+    if (!unit) return null
+    const hit = activeProcess(unit.vin, queues.filter(q => isSelfDriveQueue(q) && !!selfDriveDest(q)))
+    const dest = hit ? sites.find(x => x.id === selfDriveDest(hit.queue)) : undefined
+    return hit && dest && dest.id !== currentSite ? { ...hit, dest } : null
+  }, [unit, queues, sites, currentSite])
   const procStage = activeProc ? stageOf(activeProc.item) : null
   // a slot proposal is needed both for the gate-in first-park AND for returning a checked car
   // a gate-in car no longer gets a planned slot (01/12: the driver parks, then types the spot) — only a car
@@ -3395,6 +3422,43 @@ function DriverView() {
   const cancelFree = () => {
     if (unit) endTrip(unit.vin)
     setFree(null); setParkAsk(false)
+  }
+  // ── Self drive: เริ่มขับ = Gate-out here (one row write, the same as the gate's yard transfer) ──
+  const startSelfDrive = async () => {
+    if (!unit || !sdHit || sdBusy || !currentSite) return
+    if (!selfDriveReady(sdForm, 'out')) { setSdMissing(true); toast('err', 'ถ่ายรูปหน้าปัดและใส่เลขไมล์ก่อนเริ่มขับ'); return }
+    const soc = sdForm.soc.trim() ? Number(sdForm.soc) : null
+    if (soc != null && soc < 20 && !window.confirm(`แบตเหลือ ${soc}% · ยืนยันขับไป ${sdHit.dest.name}?`)) return
+    setSdBusy(true)
+    const chk = await selfDriveStartCheck(unit.vin, currentSite)
+    if (!chk.ok) { setSdBusy(false); toast('err', chk.why); return }
+    const fromLabel = sites.find(x => x.id === currentSite)?.name ?? ''
+    const ok = selfDriveGateOut({ vin: unit.vin, originId: currentSite, destId: sdHit.dest.id, driver: driverName, form: sdForm, lastLocation: yardLocCode(unit) || undefined })
+    setSdBusy(false)
+    if (!ok) { toast('err', 'Gate-out ไม่สำเร็จ — ยังไม่ได้ย้ายรถ ลองใหม่หรือแจ้งแอดมิน'); return }
+    setDriving(sdHit.queue.id, unit.vin, driverName)
+    startTrip(unit.vin, driverName, fromLabel, sdHit.dest.name)
+    setSd({ queueId: sdHit.queue.id, destId: sdHit.dest.id, destName: sdHit.dest.name, fromLabel, at: Date.now() })
+    setSdForm(blankSelfDrive(driverName)); setSdMissing(false); setSdCover(null); setSdArrive(false)
+    toast('ok', `Gate-out แล้ว · ขับไป ${sdHit.dest.name}`)
+  }
+  // ── ยืนยันถึง = Gate-in at the destination + its WCL spot ──
+  const arriveSelfDrive = async () => {
+    if (!sd || !vin || sdBusy) return
+    const drive = sdRow ? selfDriveOf(sdRow.cells) : null
+    if (!selfDriveReady(sdForm, 'in') || !sdCover) { setSdMissing(true); toast('err', 'ถ่ายรูปหน้าปัดตอนถึง ใส่เลขไมล์ และเลือก คลุม / ไม่คลุม ก่อน'); return }
+    const driven = drive?.outKm != null ? Math.round((Number(sdForm.km) - drive.outKm) * 10) / 10 : null
+    if (driven != null && driven < 0) { toast('err', `เลขไมล์ตอนถึง (${sdForm.km}) น้อยกว่าตอนออก (${drive!.outKm}) — ตรวจเลขไมล์อีกครั้ง`); return }
+    if (driven != null && driven < 1 && !window.confirm(`วิ่งมาไม่ถึง 1 km · ถึง ${sd.destName} แล้วจริงใช่ไหม?`)) return
+    setSdBusy(true)
+    const res = await selfDriveArrive({ vin, destId: sd.destId, driver: driverName, form: sdForm, cover: sdCover })
+    setSdBusy(false)
+    if (!res.ok) { toast('err', res.why ?? 'บันทึกไม่สำเร็จ'); return }
+    const used = drive?.outSoc != null && sdForm.soc.trim() ? drive.outSoc - Number(sdForm.soc) : null
+    endTrip(vin, res.spot ? laneCodeOf(res.spot) : 'รอจัดที่')
+    setDriving(sd.queueId, vin, undefined)
+    setSdDone({ vin, destName: sd.destName, spot: res.spot, driven, used, gateFirst: res.gateFirst })
+    setSd(null); setSdArrive(false)
   }
   const [parkSaving, setParkSaving] = useState(false)
   const saveFreePark = async (want: { block: string; row: number; slot: number }) => {
@@ -3593,6 +3657,118 @@ function DriverView() {
     )
   }
 
+  // Self drive arrived → Gate-in done at the destination, the WCL spot it got
+  if (sdDone) {
+    const car = useYard.getState().units[sdDone.vin]
+    return (
+      <div className="fade-up space-y-3.5 pb-6" data-selfdrive-done>
+        <div className="flex flex-col items-center text-center pt-1">
+          <div className="relative">
+            <CarTopView color={car?.colorHex ?? '#cfd6dd'} width={112} />
+            <div className="absolute bottom-1 right-0 w-9 h-9 rounded-full flex items-center justify-center pop" style={{ background: '#7c3aed', border: '3px solid var(--app-bg)' }}>
+              <CheckCircle2 size={18} color="#fff" />
+            </div>
+          </div>
+          <div className="display text-[24px] font-bold mt-1.5">ถึง {sdDone.destName} แล้ว!</div>
+          <div className="vin text-[12.5px] mt-0.5" style={{ color: 'var(--muted)' }}>{sdDone.vin}</div>
+        </div>
+        <div className="panel p-4 text-center">
+          <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>{sdDone.gateFirst ? 'ยาม Gate-in ไปก่อนแล้ว' : 'Gate-in อัตโนมัติ · ตำแหน่งจอด'}</div>
+          <div className="display text-[34px] font-black leading-none mt-1" style={{ color: sdDone.spot ? 'var(--brand)' : '#d97706' }}>
+            {sdDone.gateFirst ? 'บันทึกการถึงแล้ว' : sdDone.spot ? laneCodeOf(sdDone.spot) : 'รอจัดที่'}
+          </div>
+          <div className="text-[12px] mt-1.5" style={{ color: 'var(--muted)' }}>
+            {sdDone.gateFirst ? 'ข้อมูลของยามไม่ถูกแก้ · เพิ่มเลขไมล์และรูปหน้าปัดตอนถึง'
+              : sdDone.spot ? `Block ${blockCode(sdDone.spot.block)} · ช่อง ${sdDone.spot.slot} · คันที่ ${sdDone.spot.row} · ${sdDone.destName}`
+              : `WCL ของ ${sdDone.destName} เต็มหรืออ่านไม่ได้ · ให้คนที่ ${sdDone.destName} จัดที่จอด`}
+          </div>
+        </div>
+        <div className="panel grid grid-cols-2 divide-x" style={{ borderColor: 'var(--line)' }}>
+          <div className="py-3 text-center">
+            <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>วิ่งมา</div>
+            <div className="text-[20px] font-black tabular" style={{ color: '#7c3aed' }}>{sdDone.driven != null ? `${sdDone.driven} km` : '—'}</div>
+          </div>
+          <div className="py-3 text-center">
+            <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>แบตลด</div>
+            <div className="text-[20px] font-black tabular">{sdDone.used != null ? `${sdDone.used}%` : '—'}</div>
+          </div>
+        </div>
+        <button onClick={() => { setSdDone(null); setVin(null) }}
+          className="w-full h-14 rounded-2xl text-[15px] font-bold flex items-center justify-center gap-2 transition-all active:scale-95"
+          style={{ background: '#7c3aed', color: '#fff', boxShadow: '0 8px 24px -6px rgba(124,58,237,0.5)' }}>
+          <CheckCircle2 size={20} /> เสร็จสิ้น · ขับคันต่อไป
+        </button>
+      </div>
+    )
+  }
+
+  // Self drive on the road: the driving HUD, then the arrival sheet (photo, mileage, cover → ยืนยันถึง)
+  if (sd && sdUnit) {
+    if (sdArrive) {
+      return (
+        <div className="fade-up space-y-3 pb-6" data-selfdrive-arrive>
+          <div className="panel px-4 py-3 flex items-center gap-3">
+            <button onClick={() => setSdArrive(false)} className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0" style={{ background: 'var(--chip)' }} title="กลับไปหน้าขับ"><ChevronLeft size={18} /></button>
+            <div className="min-w-0">
+              <div className="text-[16px] font-bold">ถึง {sd.destName}</div>
+              <div className="vin text-[12px]" style={{ color: 'var(--muted)' }}>{sdUnit.vin} · {sdUnit.modelName}</div>
+            </div>
+          </div>
+          <SelfDrivePanel mode="in" form={sdForm} onChange={setSdForm} drive={sdRow ? selfDriveOf(sdRow.cells) : null} showMissing={sdMissing} />
+          <div className="panel p-3">
+            <div className="text-[12px] font-semibold mb-1.5" style={{ color: 'var(--muted)' }}>รถคลุมผ้า</div>
+            <div className="grid grid-cols-2 gap-2">
+              {([COVERED, UNCOVERED] as const).map(v => (
+                <button key={v} onClick={() => setSdCover(v)} data-sd-cover={v}
+                  className="py-2.5 rounded-xl text-[14px] font-bold transition-all active:scale-95"
+                  style={sdCover === v ? { background: v === COVERED ? '#16a34a' : '#dc2626', color: '#fff' } : { background: 'var(--chip)', color: 'var(--muted)', ...(sdMissing && !sdCover ? { outline: '2px solid #dc2626' } : {}) }}>
+                  {v}
+                </button>
+              ))}
+            </div>
+          </div>
+          <button onClick={arriveSelfDrive} disabled={sdBusy} data-sd-confirm-arrive
+            className="w-full h-14 rounded-2xl text-[15.5px] font-bold text-white flex items-center justify-center gap-2 transition-all active:scale-95"
+            style={{ background: '#16a34a', opacity: sdBusy ? 0.6 : 1, boxShadow: '0 8px 24px -6px rgba(22,163,74,0.5)' }}>
+            <CheckCircle2 size={20} /> {sdBusy ? 'กำลังบันทึก…' : `ยืนยันถึง · Gate-in ${sd.destName}`}
+          </button>
+          <div className="text-[11px] text-center" style={{ color: 'var(--muted)' }}>ระบบ Gate-in ให้ และจอดช่องว่างถัดไปในโซน WCL ของ {sd.destName}</div>
+        </div>
+      )
+    }
+    return (
+      <>
+        <DrivingScreen
+          unit={sdUnit}
+          driverName={driverName}
+          dest={null}
+          destLabel={sd.destName}
+          fromLabel={sd.fromLabel}
+          arriveLabel={`ถึง ${sd.destName} · Gate-in`}
+          onArrive={() => setSdArrive(true)}
+          onCancel={() => setSdCancelAsk(true)}
+        />
+        {sdCancelAsk && (
+          <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.5)' }} onClick={() => setSdCancelAsk(false)}>
+            <div className="panel-solid w-full max-w-sm p-5 space-y-3 pop" onClick={e => e.stopPropagation()} data-sd-cancel>
+              <div className="font-bold text-[16px]">รถ Gate-out ออกจาก {sd.fromLabel} แล้ว</div>
+              <div className="text-[13px]" style={{ color: 'var(--muted)' }}>
+                ปิดหน้าขับได้ รถยังรอรับที่ {sd.destName} (ยามที่นั่นยิงรับได้ตามปกติ) · ถ้ารถไม่ได้ออกจริง แจ้งแอดมินยกเลิก Gate-out
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button className="btn py-2.5" onClick={() => setSdCancelAsk(false)}>ขับต่อ</button>
+                <button className="btn py-2.5" style={{ color: '#dc2626' }} onClick={() => {
+                  endTrip(sdUnit.vin); setDriving(sd.queueId, sdUnit.vin, undefined)
+                  setSd(null); setSdArrive(false); setSdCancelAsk(false); setVin(null)
+                }}>ปิดหน้าขับ</button>
+              </div>
+            </div>
+          </div>
+        )}
+      </>
+    )
+  }
+
   // free drive: GPS / speed HUD, then the park-location form
   if (free && unit) {
     return parkAsk ? (
@@ -3735,7 +3911,37 @@ function DriverView() {
         <div className="space-y-3 fade-up">
           {/* gate-in car (01/12): the parking spot is not known before the drive — ONE button, เริ่มขับ.
               Preload → Parking; the driver types the real spot when parking (จอด). */}
-          {unit.status === 'GATE_IN' && (
+          {sdHit && (
+            <div className="panel overflow-hidden" data-selfdrive-start>
+              <div className="p-5" style={{ background: 'linear-gradient(135deg,#1e1033,#3b1d6e)' }}>
+                <div className="text-[11px] font-bold mb-2 clip" style={{ color: 'rgba(255,255,255,0.55)' }}>{sdHit.queue.name}</div>
+                <div className="flex items-center justify-between gap-4">
+                  <div className="text-center min-w-0 flex-1">
+                    <div className="text-[10.5px] font-bold uppercase mb-1" style={{ color: 'rgba(255,255,255,0.45)' }}>FROM</div>
+                    <div className="text-[18px] font-bold text-white leading-tight break-words">{sites.find(x => x.id === currentSite)?.name}</div>
+                    <div className="text-[11px]" style={{ color: 'rgba(255,255,255,0.45)' }}>{slotLabelOf(unit)}</div>
+                  </div>
+                  <ArrowRight size={24} style={{ color: 'rgba(255,255,255,0.3)', flexShrink: 0 }} />
+                  <div className="text-center min-w-0 flex-1">
+                    <div className="text-[10.5px] font-bold uppercase mb-1" style={{ color: 'rgba(255,255,255,0.45)' }}>TO</div>
+                    <div className="text-[18px] font-black leading-tight break-words" style={{ color: '#c4b5fd' }}>{sdHit.dest.name}</div>
+                    <div className="text-[11px]" style={{ color: 'rgba(255,255,255,0.45)' }}>Self drive</div>
+                  </div>
+                </div>
+              </div>
+              <div className="p-3 space-y-3">
+                <SelfDrivePanel mode="out" form={sdForm} onChange={setSdForm} to={sdHit.dest.name} showMissing={sdMissing} />
+                <button onClick={startSelfDrive} disabled={sdBusy} data-sd-start
+                  className="w-full h-14 rounded-2xl text-[15.5px] font-bold flex items-center justify-center gap-2 transition-all active:scale-95"
+                  style={{ background: '#7c3aed', color: '#fff', opacity: sdBusy ? 0.6 : 1, boxShadow: '0 6px 20px -4px rgba(124,58,237,0.55)' }}>
+                  <Navigation size={20} /> {sdBusy ? 'กำลังตรวจสอบ…' : `เริ่มขับ · Gate-out ไป ${sdHit.dest.name}`}
+                </button>
+                <div className="text-[11px] text-center" style={{ color: 'var(--muted)' }}>กดเริ่มขับ = ระบบ Gate-out รถออกจาก {sites.find(x => x.id === currentSite)?.name} ให้ทันที</div>
+              </div>
+            </div>
+          )}
+
+          {!sdHit && unit.status === 'GATE_IN' && (
             <div className="panel overflow-hidden" data-gatein-drive>
               <div className="p-5" style={{ background: 'linear-gradient(135deg,#0d1f0f,#1a3b1d)' }}>
                 <div className="flex items-center justify-between gap-4">
@@ -3823,7 +4029,7 @@ function DriverView() {
           )}
 
           {/* ── parked, no pending station task ── */}
-          {unit.status === 'PARKED' && !activeProc && (
+          {unit.status === 'PARKED' && !activeProc && !sdHit && (
             <div className="panel p-6 text-center" style={{ borderColor: 'var(--st-yard)' }}>
               <CheckCircle2 size={32} className="mx-auto mb-2" style={{ color: 'var(--st-yard)' }} />
               <div className="font-bold text-[15px]">จอดแล้ว · {slotLabelOf(unit)}</div>
@@ -5000,18 +5206,17 @@ function GateOutView({ day }: { day: string }) {
       if (seqHit) confirmSeqGateOut(seqHit.queue.id, row.vin, currentUser)
     }
     let transferred = false
-    // self drive: the departure goes on the row BEFORE the transfer, so it rides along to the destination
-    if (isYardTransfer && selfDrive) {
-      const here = sites.find(x => x.id === currentSite)?.name ?? ''
-      const cells = departCells({ from: here, to: transferDest!.name, driver: sdForm.driver, km: sdForm.km, soc: sdForm.soc, photo: sdForm.photo, at: now.getTime() })
-      useTracking.getState().updateCells(row.vin, cells)
-      if (sdForm.photo.startsWith('data:')) useTracking.getState().setCellNoHistory(row.vin, SD.outPhoto, sdForm.photo)
-    }
+    // self drive: the departure rides in the same single write as the Gate-out (transferToYard opts.cells)
+    const sdCells = isYardTransfer && selfDrive
+      ? departCells({ from: sites.find(x => x.id === currentSite)?.name ?? '', to: transferDest!.name, driver: sdForm.driver, km: sdForm.km, soc: sdForm.soc, photo: sdForm.photo, at: now.getTime() })
+      : undefined
     if (isYardTransfer) {
       transferred = transferToYard(row.vin, transferDest!.id, {
         at: now.getTime(), queue: false,
         gateOut: { stampText: ts, at: now.getTime(), lastLocation: lastLoc || undefined },
+        cells: sdCells,
       })
+      if (transferred && sdCells && sdForm.photo.startsWith('data:')) useTracking.getState().setCellNoHistory(row.vin, SD.outPhoto, sdForm.photo)
     }
     if (!transferred) {
       updateCell(row.vin, 'Car Status', 'Gate-out')
