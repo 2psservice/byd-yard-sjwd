@@ -9,6 +9,7 @@ import { LOCATION_KEY } from './trackingColumns'
 import { yardLocFull } from './groupingImport'
 import { roundHistory } from './tripHistory'
 import { gateInByYard, gateOutByYard, hasYardHistory, stationByYard, type YardStep } from './yardTimeline'
+import { selfDriveOf } from './selfDrive'
 import type { Unit, Damage } from '../types'
 import type { WorkQueue } from '../store/useOps'
 
@@ -108,6 +109,17 @@ export function buildWorkRows(row: TrackRow, unit: Unit | undefined, columns: Co
       date: (c['Gate Out time stamp'] || '').trim(),
       user: (c['Gate Out time stamp'] || '').trim() ? lastHist(row, columns, 'Gate Out time stamp')?.by : undefined },
   ]
+  // the car's last self drive (09/12), under Gate In — only for a car that had one
+  const sd = selfDriveOf(c)
+  if (sd) {
+    const km = sd.driven != null ? ` · วิ่ง ${sd.driven} km` : ''
+    rows.splice(1, 0, {
+      code: 'SDV', name: 'Self drive', done: !!sd.inAt,
+      date: sd.inAt ? fmtHistAt(sd.inAt) : sd.outAt ? `ออก ${fmtHistAt(sd.outAt)}` : '',
+      user: sd.driver || undefined,
+      note: `${sd.from || '—'} → ${sd.to || '—'}${km}${sd.inAt ? '' : ' · กำลังเดินทาง'}`,
+    })
+  }
   // every yard's Gate In / PDI / Final Check / PM / Gate Out (08/12). Listed when the car has been in more
   // than one yard, or a step was done more than once — a first-yard car with one PDI reads as before.
   const multi = hasYardHistory(row)

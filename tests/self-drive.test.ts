@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest'
+import { arriveCells, awaitingArrival, departCells, kmOk, selfDriveOf, socOk, SD } from '../src/lib/selfDrive'
+import { selfDriveReady, blankSelfDrive } from '../src/components/SelfDrivePanel'
+import { buildWorkRows } from '../src/lib/carHistory'
+import { defaultColumns } from '../src/lib/trackingColumns'
+
+/** Self drive (09/12): ขับเองจาก Rayong 1 / Factory → Rayong 2 · บันทึกตอนออกและตอนถึง */
+const OUT = Date.UTC(2026, 11, 9, 1, 10), IN = Date.UTC(2026, 11, 9, 2, 5)
+
+describe('selfDrive', () => {
+  it('ออกจากยาร์ดต้นทาง → รอรับ · ถึงปลายทาง → วิ่งกี่ km แบตใช้กี่ %', () => {
+    let cells: Record<string, string> = { Vin: 'V', Mileage: '9' }
+    Object.assign(cells, departCells({ from: 'Rayong 1', to: 'RAYONG #2(72Rai)', driver: 'สมชาย', km: '12', soc: '80', photo: 'https://p/out.jpg', at: OUT }))
+    expect(awaitingArrival(cells)).toBe(true)
+    expect(cells.Mileage).toBe('12')
+    Object.assign(cells, arriveCells({ km: '31', soc: '74', photo: 'https://p/in.jpg', at: IN }))
+    const d = selfDriveOf(cells)!
+    expect(awaitingArrival(cells)).toBe(false)
+    expect(d).toMatchObject({ from: 'Rayong 1', to: 'RAYONG #2(72Rai)', driver: 'สมชาย', outKm: 12, inKm: 31, driven: 19, socUsed: 6, outPhoto: 'https://p/out.jpg', inPhoto: 'https://p/in.jpg' })
+    expect(cells.Mileage).toBe('31')
+    expect(cells['% SOC']).toBe('74')
+  })
+
+  it('จาก Factory (ไม่มีแอป): ปลายทางบันทึกเองตอนถึง · ไม่มีค่าตอนออก', () => {
+    const cells: Record<string, string> = { Vin: 'V' }
+    Object.assign(cells, arriveCells({ km: '28', soc: '90', photo: 'https://p/in.jpg', at: IN, start: { from: 'BYD Factory', driver: 'คนขับ A', to: 'RAYONG #2(72Rai)' } }))
+    const d = selfDriveOf(cells)!
+    expect(d).toMatchObject({ from: 'BYD Factory', driver: 'คนขับ A', inKm: 28 })
+    expect(d.driven).toBeUndefined()
+    expect(awaitingArrival(cells)).toBe(false)
+  })
+
+  it('ขับรอบใหม่ล้างค่าตอนถึงของรอบก่อน · รูปที่ยังไม่อัปโหลด (data:) ไม่ลงช่อง', () => {
+    const cells: Record<string, string> = { [SD.flag]: 'Y', [SD.inAt]: String(IN), [SD.inKm]: '31' }
+    Object.assign(cells, departCells({ from: 'A', to: 'B', driver: 'x', km: '40', soc: '', photo: 'data:image/jpeg;base64,xx', at: OUT }))
+    expect(awaitingArrival(cells)).toBe(true)
+    expect(cells[SD.outPhoto]).toBeUndefined()
+    expect(cells['% SOC']).toBeUndefined()
+  })
+
+  it('ฟอร์มครบ: ต้องมีรูป + เลขไมล์ · ออก/มาเองต้องมีชื่อคนขับ · มาเองต้องมีต้นทาง', () => {
+    const f = { ...blankSelfDrive('admin'), photo: 'https://p/x.jpg', km: '12' }
+    expect(selfDriveReady(f, 'out')).toBe(true)
+    expect(selfDriveReady({ ...f, driver: ' ' }, 'out')).toBe(false)
+    expect(selfDriveReady({ ...f, driver: '' }, 'in')).toBe(true)
+    expect(selfDriveReady({ ...f, from: '' }, 'start')).toBe(false)
+    expect(selfDriveReady({ ...f, photo: '' }, 'in')).toBe(false)
+    expect(kmOk('12.5')).toBe(true); expect(kmOk('')).toBe(false)
+    expect(socOk('')).toBe(true); expect(socOk('101')).toBe(false)
+  })
+
+  it('แท็บ Work: แถว Self drive ใต้ Gate In เฉพาะรถที่เคยขับเอง', () => {
+    const cols = defaultColumns()
+    const cells: Record<string, string> = { Vin: 'V', ...departCells({ from: 'Rayong 1', to: 'RAYONG #2(72Rai)', driver: 'สมชาย', km: '12', soc: '80', photo: '', at: OUT }), ...arriveCells({ km: '31', soc: '74', photo: '', at: IN }) }
+    const { rows } = buildWorkRows({ vin: 'V', cells, history: [], updatedAt: 1 } as any, undefined, cols)
+    expect(rows[1]).toMatchObject({ code: 'SDV', done: true, user: 'สมชาย', note: 'Rayong 1 → RAYONG #2(72Rai) · วิ่ง 19 km' })
+    const plain = buildWorkRows({ vin: 'W', cells: { Vin: 'W' }, history: [], updatedAt: 1 } as any, undefined, cols)
+    expect(plain.rows.some((w) => w.code === 'SDV')).toBe(false)
+  })
+})

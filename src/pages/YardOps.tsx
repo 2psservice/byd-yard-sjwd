@@ -41,6 +41,8 @@ import StockAccessoryCheck from '../components/StockAccessoryCheck'
 import { MasterCombo } from '../components/MasterCombo'
 import { MeasurementField, TirePressureField, TIRE_WHEELS, TIRE_LABEL, joinTirePressure } from '../components/MeasurementField'
 import { DashCapture } from '../components/DashCapture'
+import { SelfDrivePanel, blankSelfDrive, selfDriveReady, type SelfDriveForm } from '../components/SelfDrivePanel'
+import { arriveCells, awaitingArrival, departCells, selfDriveOf, SD } from '../lib/selfDrive'
 import { FINAL_CHECK_TABS, realDefects, accessoryEntries } from '../lib/finalCheckList'
 import { yardLocCode, yardLocFull, blockCode, byYardLocation, LAST_LOCATION_KEY, parseYardLocCode } from '../lib/groupingImport'
 import { parseLane } from '../lib/laneImport'
@@ -2079,7 +2081,12 @@ function WalkView() {
   const [returnOk, setReturnOk] = useState(false)
   // รถคลุมผ้า: หน้างานต้องเลือกทุกคัน (คลุม / ไม่คลุม) ก่อน Confirm Gate in — บันทึกลงช่อง Car Cover
   const [cover, setCover] = useState<CarCover | null>(null)
-  useEffect(() => { setModelOk(null); setColorOk(null); setReturnOk(false); setCover(null) }, [trackingVin])
+  // Self drive (09/12): a car that left another yard on a self drive is received with a dashboard photo
+  // (the arrival); one that came by itself from somewhere without the app (factory) can be marked here
+  const [sdOn, setSdOn] = useState(false)
+  const [sdForm, setSdForm] = useState<SelfDriveForm>(() => blankSelfDrive(currentUser))
+  const [sdMissing, setSdMissing] = useState(false)
+  useEffect(() => { setModelOk(null); setColorOk(null); setReturnOk(false); setCover(null); setSdOn(false); setSdForm(blankSelfDrive(currentUser)); setSdMissing(false) }, [trackingVin, currentUser])
 
   // safety net: a Pre Gate-in car this station doesn't cover with any queue —
   // same fix as the admin Gate In/Out board's virtual card (PR #263). A device
@@ -2356,6 +2363,10 @@ function WalkView() {
 
   const doTrackingGateIn = (damages?: DamageInput[]) => {
     if (!trackRow) return
+    // self drive: the arrival — must be complete before the car is received
+    const sdArriving = awaitingArrival(trackRow.cells)
+    const sdMode = sdArriving ? 'in' : sdOn ? 'start' : null
+    if (sdMode && !selfDriveReady(sdForm, sdMode)) { setSdMissing(true); toast('err', 'Self drive: ถ่ายรูปหน้าปัดตอนถึงและใส่เลขไมล์ก่อน'); return }
     // ก่อนย้ายแถว — หลังย้ายรถเป็นของยาร์ดนี้แล้ว จะไม่นับเป็นรถที่กำลังย้ายมาอีก
     const incomingLot = incomingLotOf(trackRow.vin)
     const now = new Date()
@@ -2379,7 +2390,12 @@ function WalkView() {
       'Gate In Inspector': currentUser,
       'Gate In Time': String(now.getTime()),
       ...(cover ? { [CAR_COVER_KEY]: cover } : {}),
+      ...(sdMode ? arriveCells({
+        km: sdForm.km, soc: sdForm.soc, photo: sdForm.photo, at: now.getTime(),
+        start: sdMode === 'start' ? { from: sdForm.from, driver: sdForm.driver, to: sites.find(x => x.id === currentSite)?.name ?? '' } : undefined,
+      }) : {}),
     })
+    if (sdMode && sdForm.photo.startsWith('data:')) useTracking.getState().setCellNoHistory(trackRow.vin, SD.inPhoto, sdForm.photo)
     // register as yard unit so Driver can find it for parking assignment. ALWAYS
     // (re)register — a car that had a placeholder unit (e.g. a manual defect added
     // pre-gate-in, model '') would otherwise keep an empty model, and the parking
@@ -2782,6 +2798,19 @@ function WalkView() {
                         <span className="block font-semibold">{fromYard ? `ติ๊กเพื่อยืนยันรับรถเข้า ${hereName}` : 'ติ๊กเพื่อยืนยันว่ารถกลับเข้าลาน'}</span>
                       </span>
                     </label>
+                  )}
+                  {/* self drive: arriving from another yard (recorded there), or came by itself (factory) */}
+                  {awaitingArrival(trackRow.cells) ? (
+                    <SelfDrivePanel mode="in" form={sdForm} onChange={setSdForm} drive={selfDriveOf(trackRow.cells)} showMissing={sdMissing} />
+                  ) : (
+                    <>
+                      <label className="flex items-center gap-2 text-[12.5px] font-semibold cursor-pointer select-none" data-self-drive-toggle
+                        style={{ color: sdOn ? '#7c3aed' : 'var(--muted)' }}>
+                        <input type="checkbox" checked={sdOn} onChange={(e) => setSdOn(e.target.checked)} style={{ width: 17, height: 17 }} />
+                        รถขับมาเอง (Self drive) เช่น จาก Factory
+                      </label>
+                      {sdOn && <SelfDrivePanel mode="start" form={sdForm} onChange={setSdForm} showMissing={sdMissing} />}
+                    </>
                   )}
                   <button
                     onClick={() => doTrackingGateIn()}
@@ -4937,11 +4966,18 @@ function GateOutView({ day }: { day: string }) {
   const transferDest = row ? deliveryDestinationSite(row.cells['Dealer Location'] || '', sites) : undefined
   const curSiteOfRow = row ? (row.site ?? siteIdForLocation(row.cells, sites)) : undefined
   const isYardTransfer = !!transferDest && transferDest.id !== curSiteOfRow
+  // Self drive (09/12): the car is driven to the other yard by a person — dashboard photo, mileage, battery
+  // and who drives are recorded at this gate, and the destination's Gate-in records the arrival
+  const [selfDrive, setSelfDrive] = useState(false)
+  const [sdForm, setSdForm] = useState<SelfDriveForm>(() => blankSelfDrive(currentUser))
+  const [sdMissing, setSdMissing] = useState(false)
+  useEffect(() => { setSelfDrive(false); setSdForm(blankSelfDrive(currentUser)); setSdMissing(false) }, [vin, currentUser])
 
   // ค่าผิดปกติ (แบต < 20% · ไมล์ > 35 km · ลมยางต่ำ): Gate-out ต้องกดยืนยันอีกครั้งใน popup ก่อนปล่อยรถ (07/12)
   const [mileOut, setMileOut] = useState<ReadingAlert[] | null>(null)
   const askGateOut = () => {
     if (!row) return
+    if (isYardTransfer && selfDrive && !selfDriveReady(sdForm, 'out')) { setSdMissing(true); toast('err', 'Self drive: ถ่ายรูปหน้าปัด ใส่เลขไมล์ และชื่อคนขับก่อน'); return }
     const bad = readingAlerts(row.cells)
     if (bad.length) { setMileOut(bad); return }
     doGateOut()
@@ -4964,6 +5000,13 @@ function GateOutView({ day }: { day: string }) {
       if (seqHit) confirmSeqGateOut(seqHit.queue.id, row.vin, currentUser)
     }
     let transferred = false
+    // self drive: the departure goes on the row BEFORE the transfer, so it rides along to the destination
+    if (isYardTransfer && selfDrive) {
+      const here = sites.find(x => x.id === currentSite)?.name ?? ''
+      const cells = departCells({ from: here, to: transferDest!.name, driver: sdForm.driver, km: sdForm.km, soc: sdForm.soc, photo: sdForm.photo, at: now.getTime() })
+      useTracking.getState().updateCells(row.vin, cells)
+      if (sdForm.photo.startsWith('data:')) useTracking.getState().setCellNoHistory(row.vin, SD.outPhoto, sdForm.photo)
+    }
     if (isYardTransfer) {
       transferred = transferToYard(row.vin, transferDest!.id, {
         at: now.getTime(), queue: false,
@@ -5296,10 +5339,25 @@ function GateOutView({ day }: { day: string }) {
             </div>
           ) : (
             <div className="space-y-2">
+              {/* to another yard of the app: by trailer (as before) or driven there by a person */}
+              {isYardTransfer && (
+                <div className="grid grid-cols-2 gap-1.5" data-transfer-how>
+                  {([[false, 'รถเทรลเลอร์ / รถลาก'], [true, 'Self drive · ขับไปเอง']] as const).map(([v, label]) => (
+                    <button key={label} type="button" onClick={() => setSelfDrive(v)}
+                      className="py-2 rounded-xl text-[12.5px] font-bold transition"
+                      style={selfDrive === v ? { background: v ? '#7c3aed' : '#475569', color: '#fff' } : { background: 'var(--chip)', color: 'var(--muted)' }}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {isYardTransfer && selfDrive && (
+                <SelfDrivePanel mode="out" form={sdForm} onChange={setSdForm} to={transferDest!.name} showMissing={sdMissing} />
+              )}
               <button onClick={askGateOut}
                 className="w-full py-3 rounded-2xl text-[15px] font-bold text-white flex items-center justify-center gap-2 transition-all active:scale-95"
-                style={{ background: '#f59e0b' }}>
-                <LogOut size={18} /> ยืนยัน Gate-out
+                style={{ background: isYardTransfer && selfDrive ? '#7c3aed' : '#f59e0b' }}>
+                <LogOut size={18} /> {isYardTransfer && selfDrive ? `ยืนยัน Gate-out · Self drive ไป ${transferDest!.name}` : 'ยืนยัน Gate-out'}
               </button>
               {mileOut && (
                 <ReadingsAlert vin={row.vin} model={row.cells['Model name'] ?? row.cells['Model']} alerts={mileOut}

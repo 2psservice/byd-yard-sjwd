@@ -1,0 +1,120 @@
+import { useMemo, useState } from 'react'
+import { Car, FileSpreadsheet } from 'lucide-react'
+import { useYard } from '../store/useYard'
+import { useTrackingRows } from '../store/useTracking'
+import { selfDriveOf, type SelfDrive } from '../lib/selfDrive'
+import { downloadBlob } from '../lib/defectReport'
+import { rowInSite } from '../lib/siteScope'
+import { useCarDetail } from './CarDetailLink'
+import type { TrackRow } from '../lib/excelTracking'
+
+/**
+ * Report → Self drive (09/12): every car driven by a person into or out of this yard — who drove, from
+ * where to where, when it left and arrived, mileage and battery at both ends, km driven, both dashboard photos.
+ */
+const fmt = (ms?: number) => (ms ? new Date(ms).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '')
+const norm = (s?: string) => (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
+
+interface Line { row: TrackRow; d: SelfDrive }
+
+export function SelfDriveReport() {
+  const rows = useTrackingRows()
+  const sites = useYard((s) => s.sites)
+  const currentSite = useYard((s) => s.currentSite)
+  const here = sites.find((s) => s.id === currentSite)
+  const [lightbox, setLightbox] = useState<string | null>(null)
+  const car = useCarDetail()
+
+  const lines = useMemo<Line[]>(() => {
+    const names = new Set([here?.name, here?.code].filter(Boolean).map((x) => norm(x)))
+    const out: Line[] = []
+    for (const row of rows) {
+      const d = selfDriveOf(row.cells)
+      if (!d) continue
+      // a car this yard holds now (it arrived here), or one that left from / is heading to this yard
+      if (currentSite && !rowInSite(row, currentSite, sites) && !names.has(norm(d.from)) && !names.has(norm(d.to))) continue
+      out.push({ row, d })
+    }
+    return out.sort((a, b) => (b.d.inAt ?? b.d.outAt ?? 0) - (a.d.inAt ?? a.d.outAt ?? 0))
+  }, [rows, sites, currentSite, here])
+
+  const onRoad = lines.filter((l) => !l.d.inAt).length
+
+  const doExport = async () => {
+    const XJS: any = await import('exceljs')
+    const ExcelJS = XJS.default ?? XJS
+    const wb = new ExcelJS.Workbook()
+    const ws = wb.addWorksheet('Self drive', { views: [{ state: 'frozen', ySplit: 1 }] })
+    const H = ['No', 'Vin', 'Model', 'Color', 'จาก', 'ไป', 'คนขับ', 'ออก', 'ถึง', 'ไมล์ออก', 'ไมล์ถึง', 'วิ่ง (km)', 'SOC ออก', 'SOC ถึง', 'แบตใช้ (%)', 'สถานะ']
+    ws.columns = H.map((h) => ({ header: h, width: h === 'Vin' ? 21 : h === 'Model' ? 24 : 13 }))
+    ws.getRow(1).font = { bold: true }
+    lines.forEach(({ row, d }, i) => ws.addRow([
+      i + 1, row.vin, row.cells['Model name'] || row.cells['Model'] || '', row.cells['Color'] || '', d.from, d.to, d.driver,
+      fmt(d.outAt), fmt(d.inAt), d.outKm ?? '', d.inKm ?? '', d.driven ?? '', d.outSoc ?? '', d.inSoc ?? '', d.socUsed ?? '',
+      d.inAt ? 'ถึงแล้ว' : 'กำลังเดินทาง',
+    ]))
+    const buf = await wb.xlsx.writeBuffer()
+    downloadBlob(buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', `Self drive ${(here?.code || here?.name || '').replace(/[^\w .#()-]+/g, '')} ${new Date().toLocaleDateString('en-GB').replace(/\//g, '.')}.xlsx`)
+  }
+
+  const Thumb = ({ src }: { src?: string }) => src
+    ? <img src={src} alt="หน้าปัด" onClick={(e) => { e.stopPropagation(); setLightbox(src) }} className="rounded-md object-cover cursor-zoom-in" style={{ width: 56, height: 42, border: '1px solid var(--line)' }} />
+    : <span style={{ color: 'var(--faint)' }}>—</span>
+  const th = 'text-left px-3 py-2 text-[11.5px] font-bold whitespace-nowrap'
+  const td = 'px-3 py-2 whitespace-nowrap'
+
+  return (
+    <div className="panel overflow-hidden" data-self-drive-report>
+      <div className="px-4 py-2 border-b hairline flex items-center gap-2 text-[12.5px] font-bold flex-wrap" style={{ background: 'var(--chip)' }}>
+        <Car size={14} style={{ color: '#7c3aed' }} /> Self drive · ขับเองเข้า/ออกยาร์ดนี้
+        <span className="badge" style={{ background: 'rgba(124,58,237,0.12)', color: '#7c3aed' }}>{lines.length} คัน</span>
+        {onRoad > 0 && <span className="badge" style={{ background: 'rgba(217,119,6,0.12)', color: '#b45309' }}>กำลังเดินทาง {onRoad}</span>}
+        <button className="btn btn-ghost ml-auto px-2.5 py-1 text-[12px]" disabled={!lines.length} onClick={doExport}><FileSpreadsheet size={14} /> Export Excel</button>
+      </div>
+      <div className="overflow-x-auto allow-select">
+        <table className="w-full text-[12.5px]">
+          <thead>
+            <tr className="border-b hairline">
+              {['Vehicle', 'จาก → ไป', 'คนขับ', 'ออก', 'ถึง', 'เลขไมล์', 'แบต', 'หน้าปัด ออก / ถึง', 'สถานะ'].map((h) => <th key={h} className={th} style={{ color: 'var(--muted)' }}>{h}</th>)}
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {lines.length === 0 && <tr><td colSpan={9} className="text-center py-10" style={{ color: 'var(--faint)' }}>ยังไม่มีรถ Self drive</td></tr>}
+            {lines.map(({ row, d }) => (
+              <tr key={row.vin} className="hover:bg-chip" {...car.rowProps(row.vin)}>
+                <td className={td}>
+                  <div className="vin font-bold text-[12px]" style={{ color: 'var(--brand)' }}>{row.vin}</div>
+                  <div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>{row.cells['Model name'] || row.cells['Model'] || '—'} · {row.cells['Color'] || '—'}</div>
+                </td>
+                <td className={td}><b>{d.from || '—'}</b> → <b>{d.to || '—'}</b></td>
+                <td className={td}>{d.driver || '—'}</td>
+                <td className={`${td} tabular`}>{fmt(d.outAt) || '—'}</td>
+                <td className={`${td} tabular`}>{fmt(d.inAt) || '—'}</td>
+                <td className={`${td} tabular`}>
+                  {d.outKm ?? '—'} → {d.inKm ?? '—'}
+                  {d.driven != null && <div className="font-bold" style={{ color: d.driven < 0 ? '#dc2626' : '#7c3aed' }}>วิ่ง {d.driven} km</div>}
+                </td>
+                <td className={`${td} tabular`}>
+                  {d.outSoc ?? '—'}% → {d.inSoc ?? '—'}%
+                  {d.socUsed != null && <div style={{ color: 'var(--muted)' }}>ใช้ {d.socUsed}%</div>}
+                </td>
+                <td className={td}><span className="flex gap-1.5"><Thumb src={d.outPhoto} /><Thumb src={d.inPhoto} /></span></td>
+                <td className={td}>
+                  <span className="badge font-bold" style={d.inAt ? { background: 'rgba(22,163,74,0.12)', color: '#16a34a' } : { background: 'rgba(217,119,6,0.12)', color: '#b45309' }}>
+                    {d.inAt ? 'ถึงแล้ว' : 'กำลังเดินทาง'}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {lightbox && (
+        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.8)' }} onClick={() => setLightbox(null)}>
+          <img src={lightbox} alt="" className="max-w-full max-h-full rounded-xl" />
+        </div>
+      )}
+      {car.popup}
+    </div>
+  )
+}
