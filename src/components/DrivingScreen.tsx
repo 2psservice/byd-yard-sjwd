@@ -11,6 +11,9 @@ import { CarTopView } from './CarTopView'
 import { LiveTrackingMap } from './LiveTrackingMap'
 import { useGeoTracker } from '../lib/useGeoTracker'
 import { useYard, useTrips } from '../store/useYard'
+import { useTracking } from '../store/useTracking'
+import { tireReadings } from '../lib/tireReadings'
+import { mileageHigh, tireLow } from '../lib/readingAlerts'
 import { haversineM } from '../lib/geo'
 import type { Unit } from '../types'
 
@@ -28,6 +31,8 @@ export function DrivingScreen({
   arriveLabel?: string
 }) {
   const appendGps = useYard((s) => s.appendGps)
+  // the car being driven (09/12): VIN, model, colour, last tyre pressures and mileage — from its sheet row
+  const cells = useTracking((s) => s.rows[unit.vin]?.cells)
   const trips = useTrips()
   const mountedAt = useRef(Date.now())
   const [elapsed, setElapsed] = useState(0)
@@ -54,9 +59,13 @@ export function DrivingScreen({
   // the stat tiles — the car and the map give way to the space there is
   const vh = useViewportHeight()
   const compact = vh < 900
-  const mapH = vh < 700 ? 70 : compact ? 110 : 150
-  // everything but the car and the map takes ~490px (speed, labels, stat tiles, timer, slide control)
-  const carW = Math.max(72, Math.min(132, Math.floor((vh - 490 - mapH) / 1.97)))
+  // very short phones (SE / small Android): the car info strip took the room the speed had — smaller
+  // speed and destination, no GPS caption, a lower map and button
+  const tight = vh < 780
+  const mapH = vh < 700 ? 64 : tight ? 84 : compact ? 110 : 150
+  // everything but the car and the map (car info strip, speed, labels, stat tiles, timer, button)
+  const fixedH = tight ? 484 : 560
+  const carW = Math.max(52, Math.min(132, Math.floor((vh - fixedH - mapH) / 1.97)))
 
   // live path of the current (open) trip
   const path = useMemo(() => {
@@ -78,6 +87,25 @@ export function DrivingScreen({
   }, [dest, readout.lat, readout.lng])
 
   const color = unit.colorHex ?? '#cfd6dd'
+  const modelName = (cells?.['Model name'] || unit.modelName || cells?.['Model'] || '').trim()
+  const colorName = (cells?.['Color'] || unit.color || '').trim()
+  const km = String(cells?.['Mileage'] ?? '').replace(/[^\d.]/g, '')
+  const kmOver = mileageHigh(cells?.['Mileage'])
+  const tires = tireReadings(cells)
+  const hasTires = tires.values.some(Boolean)
+  const Tire = ({ i, label, side }: { i: number; label: string; side: 'l' | 'r' }) => {
+    const v = tires.values[i]
+    const low = !!v && tireLow(v, tires.unit)
+    return (
+      <div className={`flex flex-col ${side === 'l' ? 'items-end' : 'items-start'}`} data-drive-tire={label}>
+        <span className="text-[9px] font-bold tracking-wider" style={{ color: 'rgba(255,255,255,0.45)' }}>{label}</span>
+        <span className="leading-none whitespace-nowrap">
+          <span className={`text-[17px] font-black tabular${low ? ' alarm-blink' : ''}`} style={{ color: low ? '#f87171' : v ? '#fff' : 'rgba(255,255,255,0.25)' }}>{v || '—'}</span>
+          {v && <span className="text-[10px] font-bold ml-0.5" style={{ color: 'rgba(255,255,255,0.5)' }}>{tires.unit}</span>}
+        </span>
+      </div>
+    )
+  }
   const m = Math.floor(elapsed / 60)
   const s = String(elapsed % 60).padStart(2, '0')
   const acquiring = readout.status === 'acquiring'
@@ -107,20 +135,47 @@ export function DrivingScreen({
         <GpsBadge status={readout.status} acc={readout.acc} />
       </div>
 
+      {/* which car this is: VIN · model · colour · mileage */}
+      <div className="relative mx-4 mt-2.5 rounded-xl px-3 py-2 flex items-center gap-3" data-drive-car
+        style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)' }}>
+        <div className="min-w-0 flex-1">
+          <div className="font-mono font-bold text-[14px] tracking-wide text-white truncate">{unit.vin}</div>
+          <div className="flex items-center gap-1.5 text-[11.5px] mt-0.5 min-w-0" style={{ color: 'rgba(255,255,255,0.65)' }}>
+            <span className="truncate">{modelName || '—'}</span>
+            {colorName && <>
+              <span style={{ color: 'rgba(255,255,255,0.3)' }}>·</span>
+              <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: color, border: '1px solid rgba(255,255,255,0.35)' }} />
+              <span className="truncate">{colorName}</span>
+            </>}
+          </div>
+        </div>
+        {km && (
+          <div className="text-right shrink-0" data-drive-mileage>
+            <div className="leading-none">
+              <span className={`text-[20px] font-black tabular${kmOver ? ' alarm-blink' : ''}`} style={{ color: kmOver ? '#f87171' : '#fff' }}>{Number(km).toLocaleString()}</span>
+              <span className="text-[11px] font-bold ml-0.5" style={{ color: 'rgba(255,255,255,0.5)' }}>km</span>
+            </div>
+            <div className="text-[9.5px] font-bold tracking-wider mt-0.5" style={{ color: kmOver ? '#f87171' : 'rgba(255,255,255,0.45)' }}>เลขไมล์ล่าสุด</div>
+          </div>
+        )}
+      </div>
+
       {/* speed + car */}
       <div className="relative flex-1 flex flex-col items-center justify-center min-h-0">
         {/* big speed (replaces the P) */}
         <div className="flex flex-col items-center -mb-1">
           <div className="flex items-end gap-2 leading-none">
             <span className="display font-black tabular" style={{
-              fontSize: compact ? 76 : 96, color: '#fff', textShadow: '0 4px 30px rgba(96,165,250,0.45)',
+              fontSize: tight ? 52 : compact ? 76 : 96, color: '#fff', textShadow: '0 4px 30px rgba(96,165,250,0.45)',
               letterSpacing: '-3px',
             }}>{acquiring ? '–' : readout.speedKmh}</span>
-            <span className="font-bold mb-4" style={{ fontSize: 17, color: 'rgba(255,255,255,0.55)' }}>km/h</span>
+            <span className={`font-bold ${tight ? 'mb-2' : 'mb-4'}`} style={{ fontSize: tight ? 14 : 17, color: 'rgba(255,255,255,0.55)' }}>km/h</span>
           </div>
-          <div className="flex items-center gap-1.5 text-[12px] font-semibold -mt-1" style={{ color: '#60a5fa' }}>
-            <Gauge size={13} /> {acquiring ? 'กำลังหาสัญญาณ GPS…' : 'ความเร็วจาก GPS มือถือ'}
-          </div>
+          {!tight && (
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold -mt-1" style={{ color: '#60a5fa' }}>
+              <Gauge size={13} /> {acquiring ? 'กำลังหาสัญญาณ GPS…' : 'ความเร็วจาก GPS มือถือ'}
+            </div>
+          )}
         </div>
 
         {/* route: ปลายทาง (บน) ▲ ต้นทาง (ล่าง) — direction of travel */}
@@ -130,12 +185,19 @@ export function DrivingScreen({
             <div className="text-[9.5px] font-bold uppercase tracking-[0.18em]" style={{ color: 'rgba(74,222,128,0.7)' }}>ปลายทาง</div>
             <div className="flex items-center gap-1.5 leading-none mt-0.5">
               <Navigation size={16} style={{ color: '#4ade80' }} />
-              <span className="display font-black" style={{ fontSize: 28, color: '#4ade80', textShadow: '0 2px 16px rgba(74,222,128,0.4)' }}>{destLabel}</span>
+              <span className="display font-black" style={{ fontSize: tight ? 21 : 28, color: '#4ade80', textShadow: '0 2px 16px rgba(74,222,128,0.4)' }}>{destLabel}</span>
             </div>
-            <ArrowUp size={22} className="arrow-up mt-1" style={{ color: '#4ade80' }} />
+            <ArrowUp size={tight ? 16 : 22} className="arrow-up mt-1" style={{ color: '#4ade80' }} />
           </div>
 
-          <CarTopView color={color} width={carW} />
+          {/* the last tyre pressures beside each wheel, when the car has them */}
+          {hasTires ? (
+            <div className="grid items-center" style={{ gridTemplateColumns: '1fr auto 1fr', columnGap: 12 }}>
+              <div className="flex flex-col justify-between h-full py-[18%]"><Tire i={0} label="FL" side="l" /><Tire i={2} label="RL" side="l" /></div>
+              <CarTopView color={color} width={carW} />
+              <div className="flex flex-col justify-between h-full py-[18%]"><Tire i={1} label="FR" side="r" /><Tire i={3} label="RR" side="r" /></div>
+            </div>
+          ) : <CarTopView color={color} width={carW} />}
 
           {/* origin below */}
           <div className="flex flex-col items-center -mt-1">
@@ -189,7 +251,7 @@ export function DrivingScreen({
         </div>
         {/* a plain button again (09/12 — the admin asked for "ถึงแล้ว" instead of the slider) */}
         <button type="button" data-testid="drive-arrive" onClick={onArrive}
-          className="w-full rounded-2xl py-3.5 flex flex-col items-center justify-center active:scale-[0.98] transition"
+          className={`w-full rounded-2xl ${tight ? 'py-2.5' : 'py-3.5'} flex flex-col items-center justify-center active:scale-[0.98] transition`}
           style={{ background: '#16a34a', color: '#fff', boxShadow: '0 10px 28px -10px rgba(22,163,74,0.7)' }}>
           <span className="flex items-center gap-2 text-[19px] font-black"><Check size={22} strokeWidth={3} /> ถึงแล้ว</span>
           <span className="text-[12px] font-semibold mt-0.5" style={{ opacity: 0.85 }}>{arriveLabel ?? `ยืนยันจอด ${destLabel}`}</span>
