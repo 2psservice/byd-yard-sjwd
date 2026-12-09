@@ -13,12 +13,14 @@ export const SD = {
   flag: 'Self Drive', from: 'Self Drive From', to: 'Self Drive To', driver: 'Self Drive Driver',
   outAt: 'Self Drive Out At', outKm: 'Self Drive Out Km', outSoc: 'Self Drive Out SOC', outPhoto: 'Self Drive Out Photo',
   inAt: 'Self Drive In At', inKm: 'Self Drive In Km', inSoc: 'Self Drive In SOC', inPhoto: 'Self Drive In Photo',
+  // tyre pressures at each end, "FL / FR / RL / RR" (the car's own Tire Pressure cells only keep the latest)
+  outTire: 'Self Drive Out Tire', inTire: 'Self Drive In Tire',
 } as const
 
 export interface SelfDrive {
   from: string; to: string; driver: string
-  outAt?: number; outKm?: number; outSoc?: number; outPhoto?: string
-  inAt?: number; inKm?: number; inSoc?: number; inPhoto?: string
+  outAt?: number; outKm?: number; outSoc?: number; outPhoto?: string; outTire?: string
+  inAt?: number; inKm?: number; inSoc?: number; inPhoto?: string; inTire?: string
   /** km on the road (arrival odometer − departure odometer), when both are known */
   driven?: number
   /** battery points used on the road */
@@ -32,8 +34,8 @@ export function selfDriveOf(cells?: Record<string, string> | null): SelfDrive | 
   if (!cells || (cells[SD.flag] ?? '').trim() !== 'Y') return null
   const d: SelfDrive = {
     from: (cells[SD.from] ?? '').trim(), to: (cells[SD.to] ?? '').trim(), driver: (cells[SD.driver] ?? '').trim(),
-    outAt: t(cells[SD.outAt]), outKm: n(cells[SD.outKm]), outSoc: n(cells[SD.outSoc]), outPhoto: cells[SD.outPhoto] || undefined,
-    inAt: t(cells[SD.inAt]), inKm: n(cells[SD.inKm]), inSoc: n(cells[SD.inSoc]), inPhoto: cells[SD.inPhoto] || undefined,
+    outAt: t(cells[SD.outAt]), outKm: n(cells[SD.outKm]), outSoc: n(cells[SD.outSoc]), outPhoto: cells[SD.outPhoto] || undefined, outTire: cells[SD.outTire] || undefined,
+    inAt: t(cells[SD.inAt]), inKm: n(cells[SD.inKm]), inSoc: n(cells[SD.inSoc]), inPhoto: cells[SD.inPhoto] || undefined, inTire: cells[SD.inTire] || undefined,
   }
   if (d.outKm != null && d.inKm != null) d.driven = Math.round((d.inKm - d.outKm) * 10) / 10
   if (d.outSoc != null && d.inSoc != null) d.socUsed = Math.round((d.outSoc - d.inSoc) * 10) / 10
@@ -51,8 +53,14 @@ export interface DashEnd {
   /** tyre pressures read at that moment, keyed like the sheet ("Tire Pressure FL" …) — they become the car's readings */
   tire?: Record<string, string>
 }
-const withTires = (c: Record<string, string>, tire?: Record<string, string>) => {
+const WHEELS = ['FL', 'FR', 'RL', 'RR'] as const
+/** "36 / 36 / 35 / 30" — the same combined form the sheet's Tire Pressure cell takes (lib/tireReadings) */
+export const tireLine = (tire?: Record<string, string>) =>
+  WHEELS.some((w) => (tire?.[`Tire Pressure ${w}`] ?? '').trim()) ? WHEELS.map((w) => (tire?.[`Tire Pressure ${w}`] ?? '').trim() || '-').join(' / ') : ''
+const withTires = (c: Record<string, string>, tire: Record<string, string> | undefined, key: string) => {
   for (const [k, v] of Object.entries(tire ?? {})) if (k.startsWith('Tire Pressure ') && v.trim()) c[k] = v.trim()
+  const line = tireLine(tire)
+  if (line) c[key] = line
   return c
 }
 
@@ -62,22 +70,22 @@ export function departCells(o: { from: string; to: string; driver: string } & Da
     [SD.flag]: 'Y', [SD.from]: o.from, [SD.to]: o.to, [SD.driver]: o.driver.trim(),
     [SD.outAt]: String(o.at), [SD.outKm]: o.km.trim(), [SD.outSoc]: o.soc.trim(),
     // a new drive starts clean — the arrival of an earlier self drive is not this one's
-    [SD.inAt]: '', [SD.inKm]: '', [SD.inSoc]: '', [SD.inPhoto]: '',
+    [SD.inAt]: '', [SD.inKm]: '', [SD.inSoc]: '', [SD.inPhoto]: '', [SD.inTire]: '', [SD.outTire]: '',
   }
   if (o.photo && !o.photo.startsWith('data:')) c[SD.outPhoto] = o.photo
   if (o.km.trim()) c['Mileage'] = o.km.trim()
   if (o.soc.trim()) c['% SOC'] = o.soc.trim()
-  return withTires(c, o.tire)
+  return withTires(c, o.tire, SD.outTire)
 }
 
 /** cells to write when the car arrives. `start` = a self drive the destination records alone (factory). */
 export function arriveCells(o: DashEnd & { start?: { from: string; driver: string; to: string } }): Record<string, string> {
   const c: Record<string, string> = { [SD.inAt]: String(o.at), [SD.inKm]: o.km.trim(), [SD.inSoc]: o.soc.trim() }
-  if (o.start) Object.assign(c, { [SD.flag]: 'Y', [SD.from]: o.start.from, [SD.to]: o.start.to, [SD.driver]: o.start.driver.trim(), [SD.outAt]: '', [SD.outKm]: '', [SD.outSoc]: '', [SD.outPhoto]: '' })
+  if (o.start) Object.assign(c, { [SD.flag]: 'Y', [SD.from]: o.start.from, [SD.to]: o.start.to, [SD.driver]: o.start.driver.trim(), [SD.outAt]: '', [SD.outKm]: '', [SD.outSoc]: '', [SD.outPhoto]: '', [SD.outTire]: '' })
   if (o.photo && !o.photo.startsWith('data:')) c[SD.inPhoto] = o.photo
   if (o.km.trim()) c['Mileage'] = o.km.trim()
   if (o.soc.trim()) c['% SOC'] = o.soc.trim()
-  return withTires(c, o.tire)
+  return withTires(c, o.tire, SD.inTire)
 }
 
 /** a typed odometer / battery reading is usable */

@@ -3496,7 +3496,7 @@ function DriverView() {
       useTracking.getState().appendHistory(vinNow, { at, by: driverName, field: 'Location', src: 'scan', from: '', to: yardLocFull(slot) })
     })
     if (!placed) return
-    endTrip(vinNow, laneCodeOf(slot))
+    endTrip(vinNow, `${sdPark.destName} · ${laneCodeOf(slot)}`)
     confirmParked(vinNow)
     setSdDone({ vin: vinNow, destName: sdPark.destName, spot: slot, driven: sdPark.driven, used: sdPark.used })
     setSdPark(null)
@@ -3775,7 +3775,7 @@ function DriverView() {
               <div className="vin text-[12px]" style={{ color: 'var(--muted)' }}>{sdUnit.vin} · {sdUnit.modelName}</div>
             </div>
           </div>
-          <SelfDrivePanel mode="in" form={sdForm} onChange={setSdForm} drive={sdRow ? selfDriveOf(sdRow.cells) : null} showMissing={sdMissing} />
+          <SelfDrivePanel mode="in" form={sdForm} onChange={setSdForm} drive={sdRow ? selfDriveOf(sdRow.cells) : null} showMissing={sdMissing} strict carColor={sdUnit.colorHex} baseCells={sdRow?.cells} />
           <button onClick={arriveSelfDrive} disabled={sdBusy} data-sd-confirm-arrive
             className="w-full h-14 rounded-2xl text-[15.5px] font-bold text-white flex items-center justify-center gap-2 transition-all active:scale-95"
             style={{ background: '#16a34a', opacity: sdBusy ? 0.6 : 1, boxShadow: '0 8px 24px -6px rgba(22,163,74,0.5)' }}>

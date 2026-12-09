@@ -2390,7 +2390,7 @@ export function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }
             </div>
           )}
 
-          {tab === 'driver' && <DriverTripsTab trips={carTrips.trips} cloud={carTrips.cloud} />}
+          {tab === 'driver' && <DriverTripsTab trips={carTrips.trips} cloud={carTrips.cloud} cells={c} carColor={unit?.colorHex} />}
 
           {tab === 'pdi' && <StationTab title="PDI" dates={pdiDates} types={['PDI']} match="PDI" dateKeys={PDI_DATE_KEYS} />}
           {tab === 'final' && <StationTab title="Final Check" dates={fcDate ? [{ k: 'Final check date', v: fcDate }] : []} types={['FINAL']} match="FINAL" dateKeys={['Final check date']} />}

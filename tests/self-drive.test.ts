@@ -57,4 +57,15 @@ describe('selfDrive', () => {
     const plain = buildWorkRows({ vin: 'W', cells: { Vin: 'W' }, history: [], updatedAt: 1 } as any, undefined, cols)
     expect(plain.rows.some((w) => w.code === 'SDV')).toBe(false)
   })
+
+  it('tyre pressures at each end are kept apart (the car cells only hold the latest)', () => {
+    const tire = { 'Tire Pressure FL': '36', 'Tire Pressure FR': '36', 'Tire Pressure RL': '35', 'Tire Pressure RR': '30' }
+    const cells: Record<string, string> = {}
+    Object.assign(cells, departCells({ from: 'A', to: 'B', driver: 'x', km: '12', soc: '80', photo: '', at: OUT, tire }))
+    Object.assign(cells, arriveCells({ km: '31', soc: '74', photo: '', at: IN, tire: { ...tire, 'Tire Pressure RR': '33' } }))
+    const d = selfDriveOf(cells)!
+    expect(d.outTire).toBe('36 / 36 / 35 / 30')
+    expect(d.inTire).toBe('36 / 36 / 35 / 33')
+    expect(cells['Tire Pressure RR']).toBe('33')
+  })
 })
