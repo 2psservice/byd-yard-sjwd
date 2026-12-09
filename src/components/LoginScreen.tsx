@@ -32,8 +32,13 @@ const CSS = `
   border: 1px solid rgba(255,255,255,0.34); background: rgba(255,255,255,0.1); backdrop-filter: blur(4px); }
 .lg-panel { background: #fff; display: flex; flex-direction: column; justify-content: center;
   padding: calc(40px + env(safe-area-inset-top)) calc(clamp(28px, 4.2vw, 64px) + env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom)) clamp(28px, 4.2vw, 64px);
-  border-left: 1px solid #e2e8f2; position: relative; }
-.lg-form { width: 100%; max-width: 380px; margin: 0 auto; }
+  border-left: 1px solid #e2e8f2; position: relative; overflow: hidden; isolation: isolate; }
+/* the yard at sunset, faint behind the form (09/12): a white wash keeps every label and field readable —
+   strongest over the fields, lighter towards the bottom where the row of cars shows */
+.lg-panel::before { content: ''; position: absolute; inset: 0; z-index: -2; background: url(/login-panel.webp) 28% 100% / cover no-repeat; }
+.lg-panel::after { content: ''; position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(180deg, rgba(255,255,255,0.8) 0%, rgba(255,255,255,0.84) 30%, rgba(255,255,255,0.8) 62%, rgba(255,255,255,0.56) 100%); }
+.lg-form { width: 100%; max-width: 380px; margin: 0 auto; position: relative; }
 .lg-logo { height: 62px; max-width: 220px; object-fit: contain; object-position: left center; display: block; }
 .lg-title { margin: 30px 0 0; font-size: 28px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; }
 .lg-sub { margin: 6px 0 0; font-size: 14px; color: #5b6779; line-height: 1.5; }
@@ -43,7 +48,7 @@ const CSS = `
 .lg-input { position: relative; }
 .lg-input svg.lg-ic { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: #8693a6; pointer-events: none; }
 .lg-input input { width: 100%; box-sizing: border-box; height: 50px; padding: 0 44px; font-size: 16px; font-family: inherit; color: #0f172a;
-  background: #f7f9fc; border: 1.5px solid #d5ddea; border-radius: 10px; outline: none; transition: border-color .15s, box-shadow .15s, background .15s; }
+  background: rgba(255,255,255,0.94); border: 1.5px solid #c9d3e2; border-radius: 10px; outline: none; transition: border-color .15s, box-shadow .15s, background .15s; }
 .lg-input input::placeholder { color: #9aa6b8; }
 .lg-input input:focus { border-color: #1b4fa8; background: #fff; box-shadow: 0 0 0 4px rgba(27,79,168,0.13); }
 .lg-input input[aria-invalid='true'] { border-color: #dc2626; }
@@ -57,12 +62,12 @@ const CSS = `
 .lg-btn:hover { background: #163f88; }
 .lg-btn:active { transform: scale(0.985); }
 /* connection + version on one row right under the button — both stay on the first screen of a small phone */
-.lg-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; --faint: #64748b; }
+.lg-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; --faint: #475569; }
 .lg-net { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .lg-status [data-testid='build-stamp'] { text-align: right; }
-.lg-note { display: flex; align-items: flex-start; gap: 8px; margin-top: 26px; padding-top: 18px; border-top: 1px solid #e6ebf3; font-size: 12px; line-height: 1.55; color: #64748b; }
+.lg-note { display: flex; align-items: flex-start; gap: 8px; margin-top: 26px; padding-top: 18px; border-top: 1px solid rgba(100,116,139,0.28); font-size: 12px; line-height: 1.55; color: #475569; }
 .lg-note svg { flex-shrink: 0; margin-top: 1px; color: #1b4fa8; }
-.lg-foot { margin-top: 14px; font-size: 11.5px; color: #64748b; line-height: 1.6; }
+.lg-foot { margin-top: 14px; font-size: 11.5px; color: #475569; line-height: 1.6; }
 
 /* phone / portrait tablet: photo on top, form under it */
 @media (max-width: 899px), (orientation: portrait) and (max-width: 1100px) {
