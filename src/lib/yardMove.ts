@@ -19,7 +19,7 @@ import { useOps, isPreGateInQueue } from '../store/useOps'
 import * as db from './db'
 import { hasLeftGate, deriveCarStatus } from './carStatus'
 import { siteIdForLocation } from './siteScope'
-import { arriveCells, awaitingArrival, departCells, selfDriveOf, SD } from './selfDrive'
+import { arriveCells, awaitingArrival, departCells, logCurrentDrive, selfDriveOf, SD } from './selfDrive'
 
 /** who received the car this round — a driver's Self drive arrival vs the gate's own scan */
 export const GATE_IN_VIA_KEY = 'Gate In Via'
@@ -78,6 +78,13 @@ export function selfDriveGateOut(p: {
   return true
 }
 
+/** the drive that just arrived joins the car's list of self drives (the next drive overwrites the cells) */
+export function keepInLog(vin: string): void {
+  const r = useTracking.getState().rows[vin]
+  const log = r ? logCurrentDrive(r.cells)[SD.log] : undefined
+  if (log && log !== r!.cells[SD.log]) useTracking.getState().setCellNoHistory(vin, SD.log, log)
+}
+
 export interface ArriveResult {
   ok: boolean
   why?: string
@@ -99,6 +106,7 @@ export function selfDriveArrive(p: { vin: string; destId: string; driver: string
   if (sd?.outAt && gateAt > sd.outAt && row.site === p.destId) {
     const blanks = Object.fromEntries(Object.entries(inCells).filter(([k]) => !(row.cells[k] ?? '').trim()))
     if (Object.keys(blanks).length) tr.updateCells(p.vin, blanks)
+    keepInLog(p.vin)
     return { ok: true, gateFirst: true }
   }
   // the start push may still be on its way on a weak signal — the row must be the destination's first
@@ -114,6 +122,7 @@ export function selfDriveArrive(p: { vin: string; destId: string; driver: string
     ...inCells,
   }, undefined, p.destId)
   if (p.form.photo.startsWith('data:')) tr.setCellNoHistory(p.vin, SD.inPhoto, p.form.photo)
+  keepInLog(p.vin)
   // received at the destination, no spot yet (no blocks given = no WCL staging): the driver types it next
   useYard.getState().gateIn(p.vin, { siteId: p.destId, blocks: [], taken: [] })
   // the destination's arrival lot: this car has come in

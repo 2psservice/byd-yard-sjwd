@@ -98,7 +98,7 @@ import { DriverTripHistory } from '../components/DriverTripsTab'
 import { CAR_COVER_KEY, COVERED, UNCOVERED, type CarCover } from '../lib/carCover'
 import { CarReadings } from '../components/CarReadings'
 import { loadDriveSession, saveDriveSession, type SelfDriveTrip } from '../lib/driveSession'
-import { selfDriveStartCheck, selfDriveGateOut, selfDriveArrive } from '../lib/yardMove'
+import { selfDriveStartCheck, selfDriveGateOut, selfDriveArrive, keepInLog } from '../lib/yardMove'
 import { ReadingsAlert } from '../components/ReadingsAlert'
 import { v12Problem } from '../lib/voltage12'
 import { fillFromReading, readingValues } from '../lib/dashRead'
@@ -2397,6 +2397,7 @@ function WalkView() {
       }) : {}),
     })
     if (sdMode && sdForm.photo.startsWith('data:')) useTracking.getState().setCellNoHistory(trackRow.vin, SD.inPhoto, sdForm.photo)
+    if (sdMode) keepInLog(trackRow.vin)
     // register as yard unit so Driver can find it for parking assignment. ALWAYS
     // (re)register — a car that had a placeholder unit (e.g. a manual defect added
     // pre-gate-in, model '') would otherwise keep an empty model, and the parking

@@ -4,8 +4,8 @@
  * readings came from. Below it, what the drive itself did: km on the odometer, battery used, time on the road.
  */
 import { useMemo, useState } from 'react'
-import { ArrowRight, Car, Clock, Gauge, Route, User, X } from 'lucide-react'
-import { selfDriveOf } from '../lib/selfDrive'
+import { ArrowRight, Car, ChevronDown, Clock, Gauge, Route, User, X } from 'lucide-react'
+import { allSelfDrives, type SelfDrive } from '../lib/selfDrive'
 import { tripSummary } from '../lib/driverTrips'
 import { CarReadings } from './CarReadings'
 import { CarTopView } from './CarTopView'
@@ -22,8 +22,32 @@ const span = (a?: number, b?: number) => {
 const SLACK_MS = 15 * 60_000
 const mins = (sec: number) => { const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)} ชม. ${m % 60} นาที` : `${m} นาที` }
 
-export function SelfDriveCard({ cells, carColor, trips }: { cells?: Record<string, string>; carColor?: string; trips?: Trip[] }) {
-  const d = selfDriveOf(cells)
+/** every self drive of the car, newest first — the newest open, the older ones folded to one line */
+export function SelfDriveList({ cells, carColor, trips }: { cells?: Record<string, string>; carColor?: string; trips?: Trip[] }) {
+  const drives = useMemo(() => allSelfDrives(cells), [cells])
+  const [open, setOpen] = useState<Record<number, boolean>>({})
+  if (!drives.length) return null
+  return (
+    <div className="space-y-3" data-selfdrive-list>
+      {drives.length > 1 && (
+        <div className="text-[12.5px] font-bold" style={{ color: 'var(--muted)' }}>Self drive ทั้งหมด {drives.length} ครั้ง · ล่าสุดอยู่บน</div>
+      )}
+      {drives.map((d, i) => (
+        <SelfDriveCard key={`${d.outAt ?? ''}|${d.inAt ?? ''}|${i}`} drive={d} carColor={carColor} trips={trips}
+          no={drives.length > 1 ? drives.length - i : undefined}
+          open={open[i] ?? i === 0} onToggle={drives.length > 1 ? () => setOpen((o) => ({ ...o, [i]: !(o[i] ?? i === 0) })) : undefined} />
+      ))}
+    </div>
+  )
+}
+
+export function SelfDriveCard({ drive: d, carColor, trips, no, open = true, onToggle }: {
+  drive: SelfDrive | null; carColor?: string; trips?: Trip[]
+  /** "ครั้งที่ N" when the car has more than one */
+  no?: number
+  open?: boolean
+  onToggle?: () => void
+}) {
   const [zoom, setZoom] = useState<string | null>(null)
   // the GPS trip of this drive: the one the driver's phone recorded between เริ่มขับ and ถึงแล้ว
   const trip = useMemo(() => {
@@ -66,18 +90,35 @@ export function SelfDriveCard({ cells, carColor, trips }: { cells?: Record<strin
       )}
     </div>
   )
+  const header = (
+    <div className="flex items-center gap-2 flex-wrap">
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-bold" style={{ background: 'rgba(124,58,237,0.12)', color: '#7c3aed' }}>
+        <Car size={14} /> Self drive{no ? ` · ครั้งที่ ${no}` : ''}
+      </span>
+      <span className="text-[14px] font-bold flex items-center gap-1.5">{d.from || '—'} <ArrowRight size={14} style={{ color: 'var(--faint)' }} /> {d.to || '—'}</span>
+      <span className="text-[12.5px] flex items-center gap-1" style={{ color: 'var(--muted)' }}><User size={13} /> ผู้ขับ <b style={{ color: 'var(--text)' }}>{d.driver || '—'}</b></span>
+      <span className="text-[12px] tabular" style={{ color: 'var(--muted)' }}>{when(d.outAt ?? d.inAt)}</span>
+      {!open && (
+        <span className="text-[12px] tabular" style={{ color: 'var(--muted)' }}>
+          · วิ่ง <b style={{ color: '#7c3aed' }}>{d.driven != null ? `${d.driven} km` : '—'}</b> · แบตลด <b style={{ color: 'var(--text)' }}>{d.socUsed != null ? `${d.socUsed}%` : '—'}</b> · {span(d.outAt, d.inAt) ?? '—'}
+        </span>
+      )}
+      <span className="ml-auto badge" style={onRoad ? { background: 'rgba(124,58,237,0.12)', color: '#7c3aed' } : { background: 'rgba(22,163,74,0.12)', color: '#16a34a' }}>
+        {onRoad ? 'กำลังเดินทาง' : 'ถึงแล้ว'}
+      </span>
+      {onToggle && <ChevronDown size={18} style={{ color: 'var(--muted)', transform: open ? 'rotate(180deg)' : undefined, transition: 'transform .15s' }} />}
+    </div>
+  )
+  if (!open) {
+    return (
+      <button type="button" onClick={onToggle} className="w-full text-left rounded-xl px-3 py-2.5 hover:bg-[var(--chip)] transition" style={{ border: '1px solid var(--line)' }} data-selfdrive-card="closed">
+        {header}
+      </button>
+    )
+  }
   return (
-    <div className="space-y-3" data-selfdrive-card>
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-bold" style={{ background: 'rgba(124,58,237,0.12)', color: '#7c3aed' }}>
-          <Car size={14} /> Self drive
-        </span>
-        <span className="text-[14px] font-bold flex items-center gap-1.5">{d.from || '—'} <ArrowRight size={14} style={{ color: 'var(--faint)' }} /> {d.to || '—'}</span>
-        <span className="text-[12.5px] flex items-center gap-1" style={{ color: 'var(--muted)' }}><User size={13} /> ผู้ขับ <b style={{ color: 'var(--text)' }}>{d.driver || '—'}</b></span>
-        <span className="ml-auto badge" style={onRoad ? { background: 'rgba(124,58,237,0.12)', color: '#7c3aed' } : { background: 'rgba(22,163,74,0.12)', color: '#16a34a' }}>
-          {onRoad ? 'กำลังเดินทาง' : 'ถึงแล้ว'}
-        </span>
-      </div>
+    <div className="space-y-3 rounded-xl" data-selfdrive-card="open">
+      {onToggle ? <button type="button" onClick={onToggle} className="w-full text-left">{header}</button> : header}
       {/* the drive itself */}
       <div className="grid grid-cols-3 rounded-xl overflow-hidden" style={{ border: '1px solid var(--line)' }} data-sd-summary>
         {([

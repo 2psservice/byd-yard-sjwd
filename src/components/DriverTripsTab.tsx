@@ -10,8 +10,8 @@ import { fetchDriverTrips } from '../lib/db'
 import { mergeTrips, tripSummary, labelTrips } from '../lib/driverTrips'
 import { LiveTrackingMap } from './LiveTrackingMap'
 import type { Trip } from '../types'
-import { SelfDriveCard } from './SelfDriveCard'
-import { selfDriveOf } from '../lib/selfDrive'
+import { SelfDriveList } from './SelfDriveCard'
+import { allSelfDrives } from '../lib/selfDrive'
 
 const dmy = (t: number) => { const d = new Date(t); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}` }
 const hm = (t: number) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
@@ -34,10 +34,10 @@ export function useCarTrips(vin: string, history?: { at?: number; field?: string
 
 export function DriverTripsTab({ trips, cloud, cells, carColor }: { trips: Trip[]; cloud: 'loading' | 'ok' | 'unavailable'; cells?: Record<string, string>; carColor?: string }) {
   const [open, setOpen] = useState<string | null>(null)
-  const sd = !!selfDriveOf(cells)
+  const sd = allSelfDrives(cells).length > 0
   return (
     <div className="space-y-3">
-    {sd && <div className="panel-solid p-5"><SelfDriveCard cells={cells} carColor={carColor} trips={trips} /></div>}
+    {sd && <div className="panel-solid p-5"><SelfDriveList cells={cells} carColor={carColor} trips={trips} /></div>}
     <div className="panel-solid p-5 space-y-2" data-driver-tab>
       {sd && trips.length > 0 && <div className="text-[12px] font-bold pb-1" style={{ color: 'var(--muted)' }}>เส้นทาง GPS ทุกเที่ยวขับ</div>}
       {trips.length === 0 ? (

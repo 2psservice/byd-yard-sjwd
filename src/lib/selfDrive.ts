@@ -15,6 +15,8 @@ export const SD = {
   inAt: 'Self Drive In At', inKm: 'Self Drive In Km', inSoc: 'Self Drive In SOC', inPhoto: 'Self Drive In Photo',
   // tyre pressures at each end, "FL / FR / RL / RR" (the car's own Tire Pressure cells only keep the latest)
   outTire: 'Self Drive Out Tire', inTire: 'Self Drive In Tire',
+  // every finished self drive of the car (JSON list, oldest first) — the cells above only hold the latest
+  log: 'Self Drive Log',
 } as const
 
 export interface SelfDrive {
@@ -91,3 +93,38 @@ export function arriveCells(o: DashEnd & { start?: { from: string; driver: strin
 /** a typed odometer / battery reading is usable */
 export const kmOk = (v: string) => /^\d{1,6}(\.\d)?$/.test(v.trim())
 export const socOk = (v: string) => v.trim() === '' || (/^\d{1,3}$/.test(v.trim()) && +v <= 100)
+
+// ── every self drive of the car (09/12): the cells above are overwritten by the next drive, so each drive
+// is also kept in a list once it has arrived. A photo still on the phone (data:) is not copied in — it is
+// far too big for the list; the latest drive's photo is read from its own cell.
+const MAX_LOG = 30
+const keyOf = (d: SelfDrive) => `${d.outAt ?? ''}|${d.inAt ?? ''}`
+
+export function selfDriveLog(cells?: Record<string, string> | null): SelfDrive[] {
+  try {
+    const v = JSON.parse(cells?.[SD.log] || '[]')
+    return Array.isArray(v) ? (v as SelfDrive[]).filter((d) => d && typeof d === 'object') : []
+  } catch { return [] }
+}
+
+/** the log cell with the car's current (just arrived) drive added — or replacing its own earlier entry */
+export function logCurrentDrive(cells: Record<string, string>): Record<string, string> {
+  const d = selfDriveOf(cells)
+  if (!d?.inAt) return {}
+  const clean: SelfDrive = { ...d }
+  if (clean.outPhoto?.startsWith('data:')) delete clean.outPhoto
+  if (clean.inPhoto?.startsWith('data:')) delete clean.inPhoto
+  const list = selfDriveLog(cells).filter((x) => keyOf(x) !== keyOf(clean) && !(x.inAt === clean.inAt))
+  list.push(clean)
+  list.sort((a, b) => (a.inAt ?? a.outAt ?? 0) - (b.inAt ?? b.outAt ?? 0))
+  return { [SD.log]: JSON.stringify(list.slice(-MAX_LOG)) }
+}
+
+/** every self drive to show, newest first: the log, plus the current one (on the road, or with its photo
+ *  still on this phone), the current one taking the place of its own log entry */
+export function allSelfDrives(cells?: Record<string, string> | null): SelfDrive[] {
+  const cur = selfDriveOf(cells)
+  const list = selfDriveLog(cells).filter((x) => !cur || (keyOf(x) !== keyOf(cur) && !(cur.inAt && x.inAt === cur.inAt)))
+  if (cur) list.push(cur)
+  return list.sort((a, b) => (b.outAt ?? b.inAt ?? 0) - (a.outAt ?? a.inAt ?? 0))
+}

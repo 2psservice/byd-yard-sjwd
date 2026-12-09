@@ -68,4 +68,23 @@ describe('selfDrive', () => {
     expect(d.inTire).toBe('36 / 36 / 35 / 33')
     expect(cells['Tire Pressure RR']).toBe('33')
   })
+
+  it('three drives: each one stays, newest first — the cells only hold the latest', async () => {
+    const { logCurrentDrive, allSelfDrives } = await import('../src/lib/selfDrive')
+    let cells: Record<string, string> = { Vin: 'V' }
+    const drive = (from: string, to: string, out: number, kmOut: string, kmIn: string, photo: string) => {
+      Object.assign(cells, departCells({ from, to, driver: 'x', km: kmOut, soc: '80', photo: 'https://p/o.jpg', at: out }))
+      Object.assign(cells, arriveCells({ km: kmIn, soc: '70', photo, at: out + 3_600_000 }))
+      cells = { ...cells, ...logCurrentDrive(cells) }
+    }
+    drive('Rayong 1', 'RAYONG #2', OUT, '12', '60', 'https://p/1.jpg')
+    drive('RAYONG #2', 'Rayong 1', OUT + 86_400_000, '60', '108', 'data:image/jpeg;base64,xx')
+    drive('Rayong 1', 'RAYONG #2', OUT + 2 * 86_400_000, '108', '157', 'https://p/3.jpg')
+    const all = allSelfDrives(cells)
+    expect(all.map((d) => d.driven)).toEqual([49, 48, 48])
+    expect(all[0].from).toBe('Rayong 1')
+    expect(all[1].inPhoto).toBeUndefined() // a phone-only photo is not copied into the list
+    // logging the same arrival twice does not add it twice
+    expect(allSelfDrives({ ...cells, ...logCurrentDrive(cells) }).length).toBe(3)
+  })
 })
