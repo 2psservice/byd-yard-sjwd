@@ -10,7 +10,7 @@ const R1 = { id: 'R1', name: 'Rayong 1', code: 'RY1', createdAt: 0 }
 const R2 = { id: 'R2', name: 'RAYONG #2(72Rai)', code: 'RY2', createdAt: 0 }
 const V = 'TESTSD00000000001'
 
-async function setup(cloud: { taken?: unknown[] } = {}) {
+async function setup(cloud: { taken?: unknown[]; rows?: () => unknown[] } = {}) {
   vi.resetModules(); localStorage.clear()
   vi.doMock('../src/lib/supabase', () => ({
     isConfigured: () => true,
@@ -20,7 +20,7 @@ async function setup(cloud: { taken?: unknown[] } = {}) {
     ...(await orig<object>()), isConfigured: () => true,
     upsertVisits: async () => {}, insertVisitsIfAbsent: async (vs: { id: string }[]) => new Set(vs.map((v) => v.id)), upsertTrackingRows: async () => {}, bulkUpsert: async () => {}, deleteTrackingRows: async () => {},
     fetchTrackingRows: async () => [], countTrackingRows: async () => 0, upsertUnit: async () => {}, upsertOpsQueue: async () => {},
-    fetchTrackingRowsByVins: async () => [], fetchBlocks: async () => [],
+    fetchTrackingRowsByVins: async () => (cloud.rows ? cloud.rows() : []), fetchBlocks: async () => [],
     fetchUnitsInLane: async (_site: string, slot: number) => ((cloud.taken ?? []) as { slot: number }[]).filter((u) => u.slot === slot),
     fetchUnitsByVins: async () => [],
   }))
@@ -46,6 +46,14 @@ describe('Self drive queue', () => {
     ops.useOps.getState().addVins(id, [V])
     const q = ops.useOps.getState().queues.find((x) => x.id === id)!
     expect(ops.queueTypeOf(q)).toBe('SELFDRIVE')
+    // stored under a type every older build knows (an unknown type crashes their Operation board)
+    expect(q.type).toBe('SPECIAL')
+    expect(q.kind).toBe('selfdrive:R2')
+    expect(q.items[0].toSite).toBe('R2')
+    // the destination survives a cloud round-trip that drops `kind`
+    expect(ops.queueTypeOf({ ...q, kind: undefined })).toBe('SELFDRIVE')
+    expect(ops.selfDriveDest({ ...q, kind: undefined })).toBe('R2')
+    expect(ops.isSpecialQueue(q)).toBe(false)
     expect(ops.selfDriveDest(q)).toBe('R2')
     expect(ops.isSequenceQueue(q)).toBe(false)
     expect(ops.isPreGateInQueue(q)).toBe(false)
@@ -74,8 +82,9 @@ describe('Self drive queue', () => {
     expect(ops.useOps.getState().queues.some((q) => ops.isPreGateInQueue(q) && q.site === 'R2' && q.items.some((i) => i.vin === V))).toBe(true)
 
     vi.setSystemTime(new Date('2026-12-09T03:40:00Z'))
-    const res = move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '74') })
-    expect(res.ok).toBe(true)
+    const res = await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '74') })
+    expect(res).toMatchObject({ ok: true, placed: false })
+    expect(res.gateFirst).toBeFalsy()
     r = useTracking.getState().rows[V]
     expect(r.cells['Car Status']).toBe('In Yard')
     expect(r.cells['Gate In Inspector']).toBe('driver A')
@@ -89,20 +98,72 @@ describe('Self drive queue', () => {
     expect(ops.selfDriveItemState(item(), r.cells)).toBe('arrived')
     expect(ops.queueProgress(ops.useOps.getState().queues.find((x) => x.id === id)!).done).toBe(1)
     expect(ops.useOps.getState().queues.find((q) => ops.isPreGateInQueue(q) && q.site === 'R2')!.items[0].done).toBe(true)
+
+    // the app was reopened on the arrival sheet and the driver confirms again: nothing is rewritten, the
+    // car still needs its spot (not "the gate received it first")
+    const gateInTime = r.cells['Gate In Time']
+    vi.setSystemTime(new Date('2026-12-09T03:50:00Z'))
+    const twice = await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('35', '70') })
+    expect(twice).toMatchObject({ ok: true, placed: false })
+    expect(twice.gateFirst).toBeFalsy()
+    expect(useTracking.getState().rows[V].cells['Gate In Time']).toBe(gateInTime)
+    expect(useTracking.getState().rows[V].cells['Self Drive In Km']).toBe('31')
   })
 
   it('the gate at Rayong 2 received the car first → the driver only adds the arrival, never overwrites the gate', async () => {
     const { useTracking, move } = await setup()
     move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
     vi.setSystemTime(new Date('2026-12-09T03:30:00Z'))
-    useTracking.getState().updateCells(V, { 'Car Status': 'In Yard', 'Gate In Inspector': 'guard B', 'Gate In Time': String(Date.now()) })
+    // the guard's own scan at Rayong 2 (written as that yard)
+    useTracking.getState().updateCells(V, { 'Car Status': 'In Yard', 'Gate In Inspector': 'guard B', 'Gate In Time': String(Date.now()) }, undefined, 'R2')
     vi.setSystemTime(new Date('2026-12-09T03:35:00Z'))
-    const res = move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '') })
+    const res = await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '') })
     expect(res).toMatchObject({ ok: true, gateFirst: true })
     const r = useTracking.getState().rows[V]
     expect(r.cells['Gate In Inspector']).toBe('guard B')
     expect(r.cells['Gate In Via']).toBeUndefined()
     expect(r.cells['Self Drive In Km']).toBe('31')
+  })
+
+  it('the phone has not heard that the gate received the car (off Wi-Fi): the arrival is decided on the cloud copy', async () => {
+    let cloudRow: unknown = null
+    const { useTracking, useYard, move } = await setup({ rows: () => (cloudRow ? [cloudRow] : []) })
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    const local = useTracking.getState().rows[V]
+    // on the cloud the guard at Rayong 2 has scanned it in and typed the mileage; this phone still shows Pre Gate-in
+    const at = new Date('2026-12-09T03:30:00Z').getTime()
+    cloudRow = { ...local, updatedAt: at + 1, cells: { ...local.cells, 'Car Status': 'In Yard', 'Gate In Inspector': 'guard B', 'Gate In Time': String(at), 'Self Drive In At': String(at), 'Self Drive In Km': '30', Mileage: '30' } }
+    vi.setSystemTime(new Date('2026-12-09T03:35:00Z'))
+    const unitBefore = useYard.getState().units[V]
+    const res = await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '74') })
+    expect(res).toMatchObject({ ok: true, gateFirst: true })
+    const r = useTracking.getState().rows[V]
+    expect(r.cells['Gate In Inspector']).toBe('guard B')
+    expect(r.cells['Gate In Time']).toBe(String(at))
+    expect(r.cells['Self Drive In Km']).toBe('30')
+    expect(r.cells.Mileage).toBe('30')
+    expect(useYard.getState().units[V]).toBe(unitBefore) // the destination's record of the car is not touched
+  })
+
+  it('no answer from the cloud = no arrival written', async () => {
+    const { useTracking, move } = await setup({ rows: () => { throw new Error('offline') } })
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    const res = await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '74') })
+    expect(res.ok).toBe(false)
+    expect(useTracking.getState().rows[V].cells['Car Status']).toBe('Pre Gate-in')
+  })
+
+  it('a drive the admin cancelled does not block a new start, and is not an arrival', async () => {
+    const { useTracking, move } = await setup()
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    // the admin moves the car back to Rayong 1, In Yard (the Self drive cells stay on the row)
+    const r = useTracking.getState().rows[V]
+    useTracking.setState({ rows: { [V]: { ...r, site: 'R1', cells: { ...r.cells, 'Car Status': 'In Yard', 'Location yard': 'Rayong 1', 'Gate Out time stamp': '', 'Gate Out Time': '' } } } })
+    expect(await move.selfDriveStartCheck(V, 'R1')).toEqual({ ok: true })
+    const res = await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '74') })
+    expect(res.ok).toBe(false)
+    expect(useTracking.getState().rows[V].cells['Car Status']).toBe('In Yard')
+    expect(useTracking.getState().rows[V].site).toBe('R1')
   })
 })
 

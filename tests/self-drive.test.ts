@@ -9,7 +9,8 @@ const OUT = Date.UTC(2026, 11, 9, 1, 10), IN = Date.UTC(2026, 11, 9, 2, 5)
 
 describe('selfDrive', () => {
   it('ออกจากยาร์ดต้นทาง → รอรับ · ถึงปลายทาง → วิ่งกี่ km แบตใช้กี่ %', () => {
-    let cells: Record<string, string> = { Vin: 'V', Mileage: '9' }
+    // on the road = waiting at the destination's gate, moved there by this drive's own transfer (same time)
+    let cells: Record<string, string> = { Vin: 'V', Mileage: '9', 'Car Status': 'Pre Gate-in', 'Gate Out From At': String(OUT) }
     Object.assign(cells, departCells({ from: 'Rayong 1', to: 'RAYONG #2(72Rai)', driver: 'สมชาย', km: '12', soc: '80', photo: 'https://p/out.jpg', at: OUT }))
     expect(awaitingArrival(cells)).toBe(true)
     expect(cells.Mileage).toBe('12')
@@ -31,7 +32,7 @@ describe('selfDrive', () => {
   })
 
   it('ขับรอบใหม่ล้างค่าตอนถึงของรอบก่อน · รูปที่ยังไม่อัปโหลด (data:) ไม่ลงช่อง', () => {
-    const cells: Record<string, string> = { [SD.flag]: 'Y', [SD.inAt]: String(IN), [SD.inKm]: '31' }
+    const cells: Record<string, string> = { [SD.flag]: 'Y', [SD.inAt]: String(IN), [SD.inKm]: '31', 'Car Status': 'Pre Gate-in', 'Gate Out From At': String(OUT) }
     Object.assign(cells, departCells({ from: 'A', to: 'B', driver: 'x', km: '40', soc: '', photo: 'data:image/jpeg;base64,xx', at: OUT }))
     expect(awaitingArrival(cells)).toBe(true)
     expect(cells[SD.outPhoto]).toBeUndefined()
@@ -86,5 +87,18 @@ describe('selfDrive', () => {
     expect(all[1].inPhoto).toBeUndefined() // a phone-only photo is not copied into the list
     // logging the same arrival twice does not add it twice
     expect(allSelfDrives({ ...cells, ...logCurrentDrive(cells) }).length).toBe(3)
+  })
+
+  it('"awaiting arrival" belongs to the drive\'s own move: a cancelled drive or a later trailer move is not one', () => {
+    const base: Record<string, string> = { Vin: 'V', 'Car Status': 'Pre Gate-in', 'Gate Out From At': String(OUT) }
+    Object.assign(base, departCells({ from: 'Rayong 1', to: 'RAYONG #2', driver: 'x', km: '12', soc: '80', photo: '', at: OUT }))
+    expect(awaitingArrival(base)).toBe(true)
+    // the admin put the car back (never left): In Yard again, the departure cells still there
+    expect(awaitingArrival({ ...base, 'Car Status': 'In Yard' })).toBe(false)
+    // weeks later the same car goes by trailer: waiting at a gate again, but by ANOTHER move
+    expect(awaitingArrival({ ...base, 'Gate Out From At': String(OUT + 20 * 86_400_000) })).toBe(false)
+    // a transfer stamp is missing (old data) = not this drive's move
+    const { ['Gate Out From At']: _drop, ...noStamp } = base
+    expect(awaitingArrival(noStamp)).toBe(false)
   })
 })

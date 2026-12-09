@@ -9,6 +9,8 @@
  * Kept in cells of the car's sheet row. None of them is trip-scoped (lib/tripHistory), so they ride along
  * when the origin yard's round is closed, and the destination fills in the arrival.
  */
+import { deriveCarStatus, GATE_OUT_ORIGIN_AT_KEY } from './carStatus'
+
 export const SD = {
   flag: 'Self Drive', from: 'Self Drive From', to: 'Self Drive To', driver: 'Self Drive Driver',
   outAt: 'Self Drive Out At', outKm: 'Self Drive Out Km', outSoc: 'Self Drive Out SOC', outPhoto: 'Self Drive Out Photo',
@@ -44,10 +46,24 @@ export function selfDriveOf(cells?: Record<string, string> | null): SelfDrive | 
   return d
 }
 
-/** left on a self drive and not received yet */
+/** the departure and the yard transfer are written with the same timestamp (one write) — allow a little slack */
+const SAME_MOVE_MS = 2 * 60_000
+
+/**
+ * Left on a self drive and not received yet — of THIS move only.
+ *
+ * The Self drive cells are not cleared when a round closes (they must ride to the destination), so a blank
+ * "In At" alone would stay true forever after a drive that was cancelled by the admin, received on an old
+ * build, or settled by a file import — and the next ordinary Gate-in of that car, weeks later, would be
+ * asked for a Self drive arrival. The car is on the road only while it still waits at a gate (Pre Gate-in)
+ * AND the transfer that put it there is the drive's own (same timestamp as the transfer stamp).
+ */
 export const awaitingArrival = (cells?: Record<string, string> | null): boolean => {
   const d = selfDriveOf(cells)
-  return !!d && !!d.outAt && !d.inAt
+  if (!d || !d.outAt || d.inAt) return false
+  if (deriveCarStatus(cells!) !== 'Pre Gate-in') return false
+  const movedAt = parseInt(cells![GATE_OUT_ORIGIN_AT_KEY] || '', 10)
+  return Number.isFinite(movedAt) && Math.abs(movedAt - d.outAt) <= SAME_MOVE_MS
 }
 
 export interface DashEnd {

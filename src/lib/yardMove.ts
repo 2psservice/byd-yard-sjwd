@@ -20,6 +20,8 @@ import * as db from './db'
 import { hasLeftGate, deriveCarStatus } from './carStatus'
 import { siteIdForLocation } from './siteScope'
 import { arriveCells, awaitingArrival, departCells, logCurrentDrive, selfDriveOf, SD } from './selfDrive'
+import { matchModel, paintHex } from './sampleData'
+import type { Unit } from '../types'
 
 /** who received the car this round — a driver's Self drive arrival vs the gate's own scan */
 export const GATE_IN_VIA_KEY = 'Gate In Via'
@@ -88,31 +90,91 @@ export function keepInLog(vin: string): void {
 export interface ArriveResult {
   ok: boolean
   why?: string
-  /** the gate received the car first — only the blank arrival cells were filled */
+  /** someone else received the car first (the destination's gate) — only blank arrival cells were filled */
   gateFirst?: boolean
+  /** the car already has a parking spot at the destination — nothing to type */
+  placed?: boolean
 }
 
-/** ยืนยันถึง = Gate-in at the destination; the car then waits for the driver to type its spot. */
-export function selfDriveArrive(p: { vin: string; destId: string; driver: string; form: DriveForm; at?: number }): ArriveResult {
+const SAME_DRIVE_MS = 2 * 60_000
+
+/**
+ * The destination's own record of this car, put in this phone's store (it is an origin phone: in
+ * yard_units mode it only holds the origin's closed record, or nothing after a reload).
+ * Returns the unit, or undefined when there is nothing to build it from.
+ */
+export async function loadDestinationUnit(vin: string, destId: string): Promise<Unit | undefined> {
+  let cloud: Unit | undefined
+  try { cloud = (await db.fetchUnitsByVins([vin], destId)).find((u) => u.vin === vin && (!u.site || u.site === destId)) } catch { /* no signal — use what is here */ }
+  const ys = useYard.getState()
+  const local = ys.units[vin]
+  if (cloud) {
+    useYard.setState((st) => ({ units: { ...st.units, [vin]: { ...cloud!, site: cloud!.site ?? destId } } }))
+    return useYard.getState().units[vin]
+  }
+  if (local) return local // gateIn opens the destination's record from it (opts.siteId)
+  const row = useTracking.getState().rows[vin]
+  if (!row) return undefined
+  const m = matchModel(row.cells['Model name'] || row.cells['Model'] || '')
+  const color = row.cells['Color'] || '—'
+  const fresh: Unit = { vin, model: m.id, modelName: m.name, color, colorHex: paintHex(color), category: 'EXPORT', status: 'EXPECTED', trailer: 0, damages: [], importedAt: Date.now(), site: destId }
+  useYard.setState((st) => ({ units: { ...st.units, [vin]: fresh } }))
+  return fresh
+}
+
+/** in yard_units mode this phone must not keep another yard's car in its store after the drive is over —
+ *  it never hears that yard's later moves, and the stale copy would block a spot there next time */
+export function forgetOtherYardUnits(destId: string, exceptVin?: string): void {
+  if (db.getUnitsMode() !== 'yard_units') return
+  const { currentSite, units } = useYard.getState()
+  if (!currentSite || currentSite === destId) return
+  const drop = Object.values(units).filter((u) => u.site === destId && u.vin !== exceptVin)
+  if (!drop.length) return
+  useYard.setState((st) => { const next = { ...st.units }; for (const u of drop) delete next[u.vin]; return { units: next } })
+}
+
+/**
+ * ยืนยันถึง = Gate-in at the destination; the car then waits for the driver to type its spot.
+ * Decided on the CLOUD's copy of the row, like the start: the destination's gate may have received the car
+ * a minute ago and this phone (on the road, off Wi-Fi) not heard of it. No answer = nothing written.
+ * `outAt` = the departure this phone started; an arrival is only written for that same drive.
+ */
+export async function selfDriveArrive(p: { vin: string; destId: string; driver: string; form: DriveForm; outAt?: number; at?: number }): Promise<ArriveResult> {
   const tr = useTracking.getState()
-  const row = tr.rows[p.vin]
+  try {
+    const fresh = (await db.fetchTrackingRowsByVins([p.vin])).find((r) => r.vin === p.vin && !r.deletedAt)
+    if (fresh) tr.adoptCloudRows([fresh]) // kept only when newer than this phone's copy
+  } catch { return { ok: false, why: 'อ่านข้อมูลรถจากระบบไม่ได้ (สัญญาณไม่ดี) — ลองอีกครั้ง หรือให้ยามที่ปลายทางยิงรับ' } }
+  const row = useTracking.getState().rows[p.vin]
   if (!row) return { ok: false, why: 'ไม่พบข้อมูลรถคันนี้' }
   const at = p.at ?? Date.now()
   const sd = selfDriveOf(row.cells)
+  if (!sd?.outAt) return { ok: false, why: 'ไม่พบการเริ่มขับของรถคันนี้' }
+  if (p.outAt && Math.abs(sd.outAt - p.outAt) > SAME_DRIVE_MS) return { ok: false, why: 'รถคันนี้ถูกเริ่มขับรอบใหม่ไปแล้ว — ปิดหน้านี้ได้' }
   const inCells = arriveCells({ km: p.form.km, soc: p.form.soc, photo: p.form.photo, tire: p.form.tire, at })
-  // human wins: the destination's gate already scanned this car in after it left — keep the gate's record
-  // (inspector, time, spot) and only add what the drive itself knows
-  const gateAt = Number(row.cells['Gate In Time'] || 0)
-  if (sd?.outAt && gateAt > sd.outAt && row.site === p.destId) {
+
+  if (!awaitingArrival(row.cells)) {
+    // this drive is no longer waiting at the gate
+    if (sd.inAt) {
+      // its arrival is already recorded: by this driver (the app was reopened on this sheet) or by the gate
+      const mine = (row.cells[GATE_IN_VIA_KEY] ?? '') === 'Self drive'
+      if (!mine) return { ok: true, gateFirst: true }
+      const u = await loadDestinationUnit(p.vin, p.destId)
+      return { ok: true, placed: !!u?.block && u.site === p.destId }
+    }
+    if (row.site !== p.destId) return { ok: false, why: 'การขับนี้ถูกยกเลิกแล้ว (รถถูกย้ายกลับ) — ปิดหน้านี้ได้' }
+    // received at the destination without the drive's arrival (an older app version, an admin edit, a file):
+    // human data wins — keep that record, only add what the drive itself knows
     const blanks = Object.fromEntries(Object.entries(inCells).filter(([k]) => !(row.cells[k] ?? '').trim()))
-    if (Object.keys(blanks).length) tr.updateCells(p.vin, blanks)
+    if (Object.keys(blanks).length) useTracking.getState().updateCells(p.vin, blanks, undefined, p.destId)
+    if (p.form.photo.startsWith('data:')) useTracking.getState().setCellNoHistory(p.vin, SD.inPhoto, p.form.photo)
     keepInLog(p.vin)
     return { ok: true, gateFirst: true }
   }
-  // the start push may still be on its way on a weak signal — the row must be the destination's first
-  if (row.site !== p.destId) tr.transferToYard(p.vin, p.destId, { queue: false })
+
   // written as the destination yard: this phone is an origin phone, and the origin may not put a car it
   // has let go back In Yard (withHistoryEntry) — here the car really is in at the destination
+  if (row.site !== p.destId) useTracking.getState().transferToYard(p.vin, p.destId, { queue: false })
   useTracking.getState().updateCells(p.vin, {
     'Car Status': 'In Yard',
     'Gate In (Rayong yard)': dayText(new Date(at)),
@@ -121,10 +183,13 @@ export function selfDriveArrive(p: { vin: string; destId: string; driver: string
     [GATE_IN_VIA_KEY]: 'Self drive',
     ...inCells,
   }, undefined, p.destId)
-  if (p.form.photo.startsWith('data:')) tr.setCellNoHistory(p.vin, SD.inPhoto, p.form.photo)
+  if (p.form.photo.startsWith('data:')) useTracking.getState().setCellNoHistory(p.vin, SD.inPhoto, p.form.photo)
   keepInLog(p.vin)
-  // received at the destination, no spot yet (no blocks given = no WCL staging): the driver types it next
-  useYard.getState().gateIn(p.vin, { siteId: p.destId, blocks: [], taken: [] })
+  // the destination's record of the car: received, no spot yet (the driver types it next). A record the
+  // destination has already received or placed is left exactly as it is.
+  const u = await loadDestinationUnit(p.vin, p.destId)
+  const waiting = !u || u.site !== p.destId || u.status === 'EXPECTED' || u.status === 'DEPARTED'
+  if (u && waiting) useYard.getState().gateIn(p.vin, { siteId: p.destId, blocks: [], taken: [] })
   // the destination's arrival lot: this car has come in
   const ops = useOps.getState()
   for (const q of ops.queues) {
@@ -132,5 +197,6 @@ export function selfDriveArrive(p: { vin: string; destId: string; driver: string
     const it = q.items.find((i) => i.vin === p.vin)
     if (it && !it.done) ops.toggleDone(q.id, p.vin, p.driver)
   }
-  return { ok: true }
+  const now = useYard.getState().units[p.vin]
+  return { ok: true, placed: !waiting && !!now?.block }
 }

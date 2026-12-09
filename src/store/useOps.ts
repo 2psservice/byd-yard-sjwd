@@ -18,7 +18,7 @@ import type { Site } from '../types'
 import { quotaSafeStorage } from '../lib/persistStorage'
 import { seqPlanKey, mergeSeqItems, withPlanDay, withPlanCounts } from '../lib/seqPlan'
 import { groupNo, destPurpose, runGroupPurpose } from '../lib/groupRuns'
-import { selfDriveOf } from '../lib/selfDrive'
+import { awaitingArrival, selfDriveOf } from '../lib/selfDrive'
 
 /** Process stage of one vehicle within a station queue (PDI / PM / Wash …).
  *  queued → (driver delivers) at-station → (staff records) checked → (driver returns) done. */
@@ -87,6 +87,9 @@ export interface QueueItem {
   printed?: { dn?: string; ir?: string }
   atWashAt?: number        // driver scan #1: car moved to Wash for sale
   atLaneAt?: number        // driver scan #2: car moved from Wash for sale to its loading lane
+  /** Self drive queue: the yard (Site.id) this car is driven to — also kept on the queue's `kind`; on the
+   *  item it survives a cloud round-trip that drops `kind`. Never `dest` (that makes a delivery run). */
+  toSite?: string
   gatedOut?: boolean       // gate-out confirmed → Car Status set to Gate-out
   /** A human UN-ticked this item — the sheet-date reconciler must not re-tick
    *  it (the manual decision outranks the Co-Inspection file's date). */
@@ -109,7 +112,7 @@ export interface WorkQueue {
 
 /** Self drive queue → the yard (Site.id) its cars are driven to */
 export const selfDriveDest = (q: WorkQueue): string | undefined =>
-  q.kind?.startsWith('selfdrive:') ? q.kind.slice('selfdrive:'.length) || undefined : undefined
+  (q.kind?.startsWith('selfdrive:') ? q.kind.slice('selfdrive:'.length) || undefined : undefined) ?? q.items?.find((i) => !!i.toSite)?.toSite
 export const isSelfDriveQueue = (q: WorkQueue): boolean => queueTypeOf(q) === 'SELFDRIVE'
 
 export const PRESET_QUEUES = ['PM', 'Wash for sale', 'PDI', 'FINAL CHECK'] as const
@@ -131,12 +134,14 @@ export const queuesToPersist = (queues: WorkQueue[], now: number): WorkQueue[] =
 /** Resolve a queue's work category — explicit `type` on new queues, else inferred
  *  from the name so legacy queues (created before `type` existed) still classify. */
 export function queueTypeOf(q: WorkQueue): QueueType {
+  // a Self drive queue is stored as type SPECIAL + kind 'selfdrive:<yard>' (see createTypedQueue), or is
+  // known by its items carrying the destination — checked before `type`
+  // (every item of such a queue carries it — the first one is enough; this runs on hot paths over big queues)
+  if (q.kind?.startsWith('selfdrive:') || q.type === 'SELFDRIVE' || !!q.items?.[0]?.toSite) return 'SELFDRIVE'
   if (q.type) return q.type
   // arrival lots are named "(yard · date · N)" by the importer
   if ((q.name ?? '').trim().startsWith('(')) return 'GATEIN'
-  if (q.kind?.startsWith('selfdrive:')) return 'SELFDRIVE'
   const n = (q.name ?? '').toLowerCase()
-  if (n.startsWith('self drive')) return 'SELFDRIVE'
   if (n.includes('pdi')) return 'PDI'
   // PM before FINAL: a legacy queue named "FINAL PM" is a PM run — classifying
   // it FINAL stamped "Final check date" instead of the next PM1..15 slot.
@@ -576,7 +581,10 @@ export const useOps = create<OpsState>()(
         let n = base
         for (let k = 2; taken.has(n.toLowerCase()); k++) n = `${base} ${k}`
         const id = `q${++qid}${Date.now()}`
-        set((s) => ({ queues: [...s.queues, { id, name: n, type, createdAt: Date.now(), createdBy: by, items: [], site: siteTag, ...(kind ? { kind } : {}) }] }))
+        // a device still on a build from before Self drive throws on a queue type it does not know (its
+        // badge table has no entry) — the type column therefore says SPECIAL, and `kind` says Self drive
+        const stored: QueueType = type === 'SELFDRIVE' ? 'SPECIAL' : type
+        set((s) => ({ queues: [...s.queues, { id, name: n, type: stored, createdAt: Date.now(), createdBy: by, items: [], site: siteTag, ...(kind ? { kind } : {}) }] }))
         pushQueue(get, id)
         return id
       },
@@ -615,12 +623,13 @@ export const useOps = create<OpsState>()(
             if (q.id !== id) return q
             const have = new Set(q.items.map((i) => i.vin))
             const items = [...q.items]
+            const toSite = selfDriveDest(q)
             for (const raw of vins) {
               const v = raw.trim().toUpperCase()
               if (!v) continue
               if (have.has(v)) { dup++; continue }
               have.add(v)
-              items.push({ vin: v, addedAt: Date.now(), done: false })
+              items.push({ vin: v, addedAt: Date.now(), done: false, ...(toSite ? { toSite } : {}) })
               added++
             }
             return { ...q, items }
@@ -2108,5 +2117,7 @@ export function selfDriveItemState(i: QueueItem, cells: Record<string, string> |
   const sd = cells ? selfDriveOf(cells) : null
   const since = (i.addedAt ?? 0) - 60_000
   if (!sd?.outAt || sd.outAt < since) return 'queued'
-  return sd.inAt && sd.inAt >= sd.outAt ? 'arrived' : 'onRoad'
+  if (sd.inAt && sd.inAt >= sd.outAt) return 'arrived'
+  // started but no longer on the road without an arrival (the admin put the car back) = not driven
+  return awaitingArrival(cells) ? 'onRoad' : 'queued'
 }

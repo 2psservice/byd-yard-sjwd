@@ -34,9 +34,15 @@ export interface DriveSession {
   sd?: SelfDriveTrip | null
   /** on the arrival sheet of a Self drive */
   sdArrive?: boolean
+  /** Self drive arrived (Gate-in done): typing where the car was parked at the destination */
+  sdPark?: { destId: string; destName: string } | null
 }
 
-export interface SelfDriveTrip { queueId: string; destId: string; destName: string; fromLabel: string; at: number }
+export interface SelfDriveTrip {
+  queueId: string; destId: string; destName: string; fromLabel: string; at: number
+  /** the departure this phone wrote (Self Drive Out At) — an arrival is only written for this same drive */
+  outAt?: number
+}
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 const store = (): Store | null => {
@@ -64,7 +70,7 @@ export function loadDriveSession(now: number, user: string, site: string | null,
   if (!s || typeof s.vin !== 'string' || !s.vin || typeof s.at !== 'number') return null
   if (s.user !== user || (s.site ?? null) !== (site ?? null)) return null
   const age = now - s.at
-  if (age < 0 || age > (s.sd ? SELF_DRIVE_RESUME_MAX_MS : DRIVE_RESUME_MAX_MS)) return null
+  if (age < 0 || age > (s.sd || s.sdPark ? SELF_DRIVE_RESUME_MAX_MS : DRIVE_RESUME_MAX_MS)) return null
   return s
 }
 
@@ -76,6 +82,6 @@ export function driveInProgress(now: number = Date.now(), st: Store | null = sto
     if (!raw) return false
     const s = JSON.parse(raw) as DriveSession
     const age = now - s.at
-    return typeof s.at === 'number' && age >= 0 && age <= (s.sd ? SELF_DRIVE_RESUME_MAX_MS : DRIVE_RESUME_MAX_MS)
+    return typeof s.at === 'number' && age >= 0 && age <= (s.sd || s.sdPark ? SELF_DRIVE_RESUME_MAX_MS : DRIVE_RESUME_MAX_MS)
   } catch { return false }
 }

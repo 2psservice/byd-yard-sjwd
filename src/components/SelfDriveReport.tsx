@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Car, FileSpreadsheet } from 'lucide-react'
 import { useYard } from '../store/useYard'
 import { useTrackingRows } from '../store/useTracking'
-import { selfDriveOf, type SelfDrive } from '../lib/selfDrive'
+import { allSelfDrives, awaitingArrival, type SelfDrive } from '../lib/selfDrive'
 import { downloadBlob } from '../lib/defectReport'
 import { rowInSite } from '../lib/siteScope'
 import { useCarDetail } from './CarDetailLink'
@@ -29,16 +29,22 @@ export function SelfDriveReport() {
     const names = new Set([here?.name, here?.code].filter(Boolean).map((x) => norm(x)))
     const out: Line[] = []
     for (const row of rows) {
-      const d = selfDriveOf(row.cells)
-      if (!d) continue
-      // a car this yard holds now (it arrived here), or one that left from / is heading to this yard
-      if (currentSite && !rowInSite(row, currentSite, sites) && !names.has(norm(d.from)) && !names.has(norm(d.to))) continue
-      out.push({ row, d })
+      // every drive of the car (its log + the current one), not only the latest — each judged by its own
+      // from / to: a drive belongs to this yard's report when it left from here or came here
+      const all = allSelfDrives(row.cells)
+      if (!all.length) continue
+      const mineNow = !!currentSite && rowInSite(row, currentSite, sites)
+      all.forEach((d, i) => {
+        if (currentSite && !names.has(norm(d.from)) && !names.has(norm(d.to)) && !(i === 0 && mineNow)) return
+        out.push({ row, d })
+      })
     }
     return out.sort((a, b) => (b.d.inAt ?? b.d.outAt ?? 0) - (a.d.inAt ?? a.d.outAt ?? 0))
   }, [rows, sites, currentSite, here])
 
-  const onRoad = lines.filter((l) => !l.d.inAt).length
+  /** arrived · still on the road · or started and never recorded as arrived (cancelled / received another way) */
+  const stateOf = (l: Line) => (l.d.inAt ? 'ถึงแล้ว' : awaitingArrival(l.row.cells) ? 'กำลังเดินทาง' : 'ไม่ได้บันทึกถึง')
+  const onRoad = lines.filter((l) => stateOf(l) === 'กำลังเดินทาง').length
 
   const doExport = async () => {
     const XJS: any = await import('exceljs')
@@ -48,11 +54,11 @@ export function SelfDriveReport() {
     const H = ['No', 'Vin', 'Model', 'Color', 'จาก', 'ไป', 'คนขับ', 'ออก', 'ถึง', 'ไมล์ออก', 'ไมล์ถึง', 'วิ่ง (km)', 'SOC ออก', 'SOC ถึง', 'แบตใช้ (%)', 'สถานะ']
     ws.columns = H.map((h) => ({ header: h, width: h === 'Vin' ? 21 : h === 'Model' ? 24 : 13 }))
     ws.getRow(1).font = { bold: true }
-    lines.forEach(({ row, d }, i) => ws.addRow([
+    lines.forEach((l, i) => { const { row, d } = l; ws.addRow([
       i + 1, row.vin, row.cells['Model name'] || row.cells['Model'] || '', row.cells['Color'] || '', d.from, d.to, d.driver,
       fmt(d.outAt), fmt(d.inAt), d.outKm ?? '', d.inKm ?? '', d.driven ?? '', d.outSoc ?? '', d.inSoc ?? '', d.socUsed ?? '',
-      d.inAt ? 'ถึงแล้ว' : 'กำลังเดินทาง',
-    ]))
+      stateOf(l),
+    ]) })
     const buf = await wb.xlsx.writeBuffer()
     downloadBlob(buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', `Self drive ${(here?.code || here?.name || '').replace(/[^\w .#()-]+/g, '')} ${new Date().toLocaleDateString('en-GB').replace(/\//g, '.')}.xlsx`)
   }
@@ -80,8 +86,8 @@ export function SelfDriveReport() {
           </thead>
           <tbody className="divide-y">
             {lines.length === 0 && <tr><td colSpan={9} className="text-center py-10" style={{ color: 'var(--faint)' }}>ยังไม่มีรถ Self drive</td></tr>}
-            {lines.map(({ row, d }) => (
-              <tr key={row.vin} className="hover:bg-chip" {...car.rowProps(row.vin)}>
+            {lines.map((l) => { const { row, d } = l; const st = stateOf(l); return (
+              <tr key={`${row.vin}|${d.outAt ?? ''}|${d.inAt ?? ''}`} className="hover:bg-chip" {...car.rowProps(row.vin)}>
                 <td className={td}>
                   <div className="vin font-bold text-[12px]" style={{ color: 'var(--brand)' }}>{row.vin}</div>
                   <div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>{row.cells['Model name'] || row.cells['Model'] || '—'} · {row.cells['Color'] || '—'}</div>
@@ -100,12 +106,12 @@ export function SelfDriveReport() {
                 </td>
                 <td className={td}><span className="flex gap-1.5"><Thumb src={d.outPhoto} /><Thumb src={d.inPhoto} /></span></td>
                 <td className={td}>
-                  <span className="badge font-bold" style={d.inAt ? { background: 'rgba(22,163,74,0.12)', color: '#16a34a' } : { background: 'rgba(217,119,6,0.12)', color: '#b45309' }}>
-                    {d.inAt ? 'ถึงแล้ว' : 'กำลังเดินทาง'}
+                  <span className="badge font-bold" style={st === 'ถึงแล้ว' ? { background: 'rgba(22,163,74,0.12)', color: '#16a34a' } : st === 'กำลังเดินทาง' ? { background: 'rgba(217,119,6,0.12)', color: '#b45309' } : { background: 'var(--chip)', color: 'var(--muted)' }}>
+                    {st}
                   </span>
                 </td>
               </tr>
-            ))}
+            ) })}
           </tbody>
         </table>
       </div>

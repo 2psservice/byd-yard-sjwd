@@ -2754,6 +2754,7 @@ function flushMoves() {
 
 useYard.subscribe((s, prev) => {
   if (s.units === prev.units) return
+  const yardRows = db.getUnitsMode() === 'yard_units'
   for (const vin in s.units) {
     const u = s.units[vin]
     const sig = posSig(u)
@@ -2761,6 +2762,10 @@ useYard.subscribe((s, prev) => {
     const first = prev.units[vin] === undefined
     posShared.set(vin, sig)
     if (first) continue // a car arriving from the initial load is not a move
+    // yard_units: a record of ANOTHER yard held here (a Self drive driver receiving the car at the
+    // destination with an origin phone) is not a move of this yard — announced under this yard's name,
+    // the other phones of this yard would redraw their own closed record of the car as parked here
+    if (yardRows && s.currentSite && u.site && u.site !== s.currentSite) continue
     pendingMoves.set(vin, { vin, block: u.block, row: u.row, slot: u.slot, status: u.status, at: Date.now() })
   }
   if (pendingMoves.size && !movesTimer) movesTimer = setTimeout(flushMoves, 250)

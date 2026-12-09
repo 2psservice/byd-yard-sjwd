@@ -5,7 +5,7 @@
  */
 import { useMemo, useState } from 'react'
 import { ArrowRight, Car, ChevronDown, Clock, Gauge, Route, User, X } from 'lucide-react'
-import { allSelfDrives, type SelfDrive } from '../lib/selfDrive'
+import { allSelfDrives, awaitingArrival, type SelfDrive } from '../lib/selfDrive'
 import { tripSummary } from '../lib/driverTrips'
 import { CarReadings } from './CarReadings'
 import { CarTopView } from './CarTopView'
@@ -33,7 +33,7 @@ export function SelfDriveList({ cells, carColor, trips }: { cells?: Record<strin
         <div className="text-[12.5px] font-bold" style={{ color: 'var(--muted)' }}>Self drive ทั้งหมด {drives.length} ครั้ง · ล่าสุดอยู่บน</div>
       )}
       {drives.map((d, i) => (
-        <SelfDriveCard key={`${d.outAt ?? ''}|${d.inAt ?? ''}|${i}`} drive={d} carColor={carColor} trips={trips}
+        <SelfDriveCard key={`${d.outAt ?? ''}|${d.inAt ?? ''}|${i}`} drive={d} carColor={carColor} trips={trips} live={awaitingArrival(cells)}
           no={drives.length > 1 ? drives.length - i : undefined}
           open={open[i] ?? i === 0} onToggle={drives.length > 1 ? () => setOpen((o) => ({ ...o, [i]: !(o[i] ?? i === 0) })) : undefined} />
       ))}
@@ -41,8 +41,10 @@ export function SelfDriveList({ cells, carColor, trips }: { cells?: Record<strin
   )
 }
 
-export function SelfDriveCard({ drive: d, carColor, trips, no, open = true, onToggle }: {
+export function SelfDriveCard({ drive: d, carColor, trips, no, open = true, onToggle, live = true }: {
   drive: SelfDrive | null; carColor?: string; trips?: Trip[]
+  /** the car is on the road right now (a drive with no arrival that is NOT live was cancelled / received another way) */
+  live?: boolean
   /** "ครั้งที่ N" when the car has more than one */
   no?: number
   open?: boolean
@@ -59,7 +61,8 @@ export function SelfDriveCard({ drive: d, carColor, trips, no, open = true, onTo
   if (!d) return null
   const gps = trip ? tripSummary(trip) : null
   const first = trip?.path[0], last = trip?.path[trip.path.length - 1]
-  const onRoad = !!d.outAt && !d.inAt
+  const onRoad = !!d.outAt && !d.inAt && live
+  const closed = !!d.outAt && !d.inAt && !live
   const End = ({ title, at, km, soc, tire, photo, tag }: { title: string; at?: number; km?: number; soc?: number; tire?: string; photo?: string; tag: string }) => (
     <div className="rounded-2xl overflow-hidden flex flex-col" style={{ background: 'linear-gradient(135deg,#0d1726,#1b2c45)' }} data-sd-end={tag}>
       <div className="px-3 pt-2.5 flex items-center justify-between">
@@ -85,7 +88,7 @@ export function SelfDriveCard({ drive: d, carColor, trips, no, open = true, onTo
         </div>
       ) : (
         <div className="flex-1 flex items-center justify-center text-[12.5px] py-16" style={{ color: 'rgba(255,255,255,0.5)' }}>
-          {tag === 'in' ? 'ยังไม่ถึง · กำลังเดินทาง' : 'ไม่ได้บันทึกตอนออก (รถมาจากที่ที่ไม่ใช้แอป)'}
+          {tag === 'in' ? (closed ? 'ไม่ได้บันทึกการถึงของการขับนี้' : 'ยังไม่ถึง · กำลังเดินทาง') : 'ไม่ได้บันทึกตอนออก (รถมาจากที่ที่ไม่ใช้แอป)'}
         </div>
       )}
     </div>
@@ -103,8 +106,8 @@ export function SelfDriveCard({ drive: d, carColor, trips, no, open = true, onTo
           · วิ่ง <b style={{ color: '#7c3aed' }}>{d.driven != null ? `${d.driven} km` : '—'}</b> · แบตลด <b style={{ color: 'var(--text)' }}>{d.socUsed != null ? `${d.socUsed}%` : '—'}</b> · {span(d.outAt, d.inAt) ?? '—'}
         </span>
       )}
-      <span className="ml-auto badge" style={onRoad ? { background: 'rgba(124,58,237,0.12)', color: '#7c3aed' } : { background: 'rgba(22,163,74,0.12)', color: '#16a34a' }}>
-        {onRoad ? 'กำลังเดินทาง' : 'ถึงแล้ว'}
+      <span className="ml-auto badge" style={onRoad ? { background: 'rgba(124,58,237,0.12)', color: '#7c3aed' } : closed ? { background: 'var(--chip)', color: 'var(--muted)' } : { background: 'rgba(22,163,74,0.12)', color: '#16a34a' }}>
+        {onRoad ? 'กำลังเดินทาง' : closed ? 'ไม่ได้บันทึกถึง' : 'ถึงแล้ว'}
       </span>
       {onToggle && <ChevronDown size={18} style={{ color: 'var(--muted)', transform: open ? 'rotate(180deg)' : undefined, transition: 'transform .15s' }} />}
     </div>
