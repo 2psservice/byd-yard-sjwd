@@ -9,6 +9,8 @@ import { BatteryCharging, Download, Pencil, QrCode, Search } from 'lucide-react'
 import { EvQrStickers } from '../components/EvQrStickers'
 import { useYard } from '../store/useYard'
 import { useEvCharging } from '../store/useEvCharging'
+import { useEvChargers } from '../store/useEvChargers'
+import { chargerLimitOf, onCharger, parseChargers, EV_CHARGERS_MAX } from '../lib/evChargers'
 import { useTracking, useTrackingRows } from '../store/useTracking'
 import * as db from '../lib/db'
 import { chargeMs, dailySummary, editChargeTimes, evCellText, evModelOf, EV_CELL, fromLocalInput, isCharging, openPause, pausedMs, toLocalInput, fmtDayKey, fmtDuration, fmtEvDate, fmtEvTime, fmtPct, type EvCharge } from '../lib/evCharging'
@@ -234,6 +236,50 @@ function EvTimeDialog({ c, onClose }: { c: EvCharge; onClose: () => void }) {
   )
 }
 
+/**
+ * จำนวนหัวชาร์จของยาร์ดนี้ (lib/evChargers) — สถานี EV Charging เริ่มชาร์จได้พร้อมกันไม่เกินจำนวนนี้
+ * แอดมินแก้ได้ (Enter / ออกจากช่อง = บันทึก) · คนอื่นเห็นอย่างเดียว
+ */
+function EvChargerSetting({ site, isAdmin, onCharger: used }: { site: string | null; isAdmin: boolean; onCharger: number }) {
+  const toast = useYard((s) => s.toast)
+  const map = useEvChargers((s) => s.map)
+  const limit = chargerLimitOf(map, site)
+  const [text, setText] = useState(String(limit))
+  const [saving, setSaving] = useState(false)
+  useEffect(() => { void useEvChargers.getState().load() }, [])
+  // the number changed elsewhere (another admin, or the cloud answered) — show it, unless this field is being saved
+  useEffect(() => { if (!saving) setText(String(limit)) }, [limit, site]) // eslint-disable-line react-hooks/exhaustive-deps
+  const commit = async () => {
+    const n = parseChargers(text)
+    if (n == null) { toast('err', `จำนวนหัวชาร์จต้องเป็นตัวเลข 1–${EV_CHARGERS_MAX}`); setText(String(limit)); return }
+    if (n === limit || saving) return
+    setSaving(true)
+    try {
+      await useEvChargers.getState().save(site, n)
+      toast('ok', `ตั้งหัวชาร์จ ${n} หัว — สถานี EV Charging ชาร์จพร้อมกันได้ไม่เกิน ${n} คัน`)
+    } catch {
+      toast('err', 'บันทึกจำนวนหัวชาร์จไม่สำเร็จ — ลองอีกครั้ง')
+      setText(String(limit))
+    } finally { setSaving(false) }
+  }
+  return (
+    <label className="flex items-center gap-2 px-3 py-2 rounded-xl" style={{ background: 'var(--chip)' }} data-ev-chargers-setting
+      title={isAdmin ? 'จำนวนหัวชาร์จของยาร์ดนี้ — สถานีเริ่มชาร์จคันใหม่ไม่ได้เมื่อรถอยู่บนหัวชาร์จครบจำนวน' : 'แอดมินเป็นผู้ตั้งจำนวนหัวชาร์จ'}>
+      <BatteryCharging size={14} style={{ color: ACCENT }} />
+      <span className="text-[12.5px] font-semibold" style={{ color: 'var(--muted)' }}>หัวชาร์จ</span>
+      {isAdmin ? (
+        <input value={text} inputMode="numeric" pattern="[0-9]*" disabled={saving} aria-label="จำนวนหัวชาร์จ" data-ev-chargers-input
+          onChange={(e) => setText(e.target.value.replace(/[^0-9]/g, '').slice(0, 2))}
+          onBlur={() => void commit()} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+          className="w-10 text-center rounded-lg text-[13px] font-bold tabular outline-none"
+          style={{ background: 'var(--panel)', border: '1px solid var(--line-strong)', color: 'var(--brand)', padding: '2px 0' }} />
+      ) : <b className="text-[13px] tabular" style={{ color: 'var(--brand)' }} data-ev-chargers-value>{limit}</b>}
+      <span className="text-[12.5px] font-semibold" style={{ color: 'var(--muted)' }}>หัว</span>
+      <span className="text-[12px] tabular font-semibold" style={{ color: used >= limit ? 'var(--st-damage)' : 'var(--muted)' }} data-ev-chargers-used>· ใช้อยู่ {used}/{limit}</span>
+    </label>
+  )
+}
+
 export function EvCharging() {
   const site = useYard((s) => s.currentSite)
   const isAdmin = useYard((s) => s.appUsers.find((u) => u.id === s.loggedInUserId)?.role === 'admin')
@@ -294,6 +340,7 @@ export function EvCharging() {
           <input type="date" value={to} min={from} onChange={(e) => e.target.value && setTo(e.target.value)} aria-label="ถึงวันที่"
             className="bg-transparent outline-none text-[13px] font-bold tabular" style={{ color: 'var(--brand)' }} />
         </label>
+        <EvChargerSetting site={site ?? null} isAdmin={!!isAdmin} onCharger={ranged.filter(onCharger).length} />
         {/* QR stickers for the chargers: finish a charge by scanning, no login (07/12) */}
         <button className="btn px-3 py-2 text-[12.5px]" onClick={() => setQrOpen(true)} data-evqr-open>
           <QrCode size={14} /> QR หัวชาร์จ

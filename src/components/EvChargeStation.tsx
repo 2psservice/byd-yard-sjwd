@@ -8,10 +8,12 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { BatteryCharging, Camera, Images, X, CheckCircle2, Clock, ChevronDown, ChevronRight, Pause, Play, RefreshCw } from 'lucide-react'
+import { BatteryCharging, Camera, Images, X, CheckCircle2, Clock, ChevronDown, ChevronRight, Pause, Play, RefreshCw, Ban } from 'lucide-react'
 import { useYard } from '../store/useYard'
 import { useTracking } from '../store/useTracking'
 import { useEvCharging } from '../store/useEvCharging'
+import { useEvChargers } from '../store/useEvChargers'
+import { chargerLimitOf, chargerUse, chargersFullText, type ChargerUse } from '../lib/evChargers'
 import { compressToDataUrl } from '../lib/photo'
 import { storePhoto } from '../lib/photoStore'
 import {
@@ -34,6 +36,32 @@ function useSiteCharges(): EvCharge[] {
     .sort((a, b) => b.beforeAt - a.beforeAt), [charges, site])
 }
 
+/** รอบชาร์จของยาร์ดนี้ตามที่ store มีอยู่ตอนนี้ (นอก React — ตอนกดบันทึก) */
+function siteChargesNow(): EvCharge[] {
+  const site = useYard.getState().currentSite
+  return Object.values(useEvCharging.getState().charges).filter((c) => !site || !c.site || c.site === site)
+}
+/** จำนวนหัวชาร์จของยาร์ดนี้ (แอดมินตั้งในเมนู EV Charging) */
+function useChargerLimit(): number {
+  const site = useYard((s) => s.currentSite)
+  const map = useEvChargers((s) => s.map)
+  return chargerLimitOf(map, site)
+}
+const chargerUseNow = (): ChargerUse =>
+  chargerUse(siteChargesNow(), chargerLimitOf(useEvChargers.getState().map, useYard.getState().currentSite))
+
+/** ก่อนเริ่มชาร์จ / ชาร์จต่อ: ดึงรอบชาร์จล่าสุดจากคลาวด์ (เครื่องอื่นอาจเพิ่งเริ่มคันอื่น) แล้วนับหัวใหม่ —
+ *  รอได้ไม่เกิน `waitMs` เน็ตช้า / ออฟไลน์ = ตัดสินจากที่เครื่องนี้รู้ */
+export async function freshChargerUse(waitMs = 4000): Promise<ChargerUse> {
+  const site = useYard.getState().currentSite ?? null
+  const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 1)
+  await Promise.race([
+    Promise.all([useEvCharging.getState().load(site, d.getTime()), useEvChargers.getState().load(60_000)]).catch(() => {}),
+    new Promise<void>((r) => setTimeout(r, waitMs)),
+  ])
+  return chargerUseNow()
+}
+
 /** ดึงใหม่ทุกกี่นาทีระหว่างที่จอเปิดอยู่ — กันรายการค้างเมื่อพลาดสัญญาณ 'ev' จากเครื่องอื่น */
 export const EV_REFRESH_MS = 2 * 60_000
 let lastEvPull: { site: string | null; at: number } | null = null
@@ -52,6 +80,8 @@ export function useEvStationLoad(): void {
       lastEvPull = { site, at: now }
       const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 1)
       useEvCharging.getState().load(site ?? null, d.getTime()).catch(() => {})
+      // จำนวนหัวชาร์จที่แอดมินตั้ง — แทบไม่เปลี่ยน และการเปลี่ยนมาถึงด้วยสัญญาณของมันเอง: ถามซ้ำนาน ๆ ครั้งพอ
+      void useEvChargers.getState().load(15 * 60_000)
     }
     pull()
     const onVis = () => { if (document.visibilityState === 'visible') pull() }
@@ -310,6 +340,7 @@ export function EvStationHome({ onPick }: { onPick: (vin: string) => void }) {
   const pendingN = useEvCharging((s) => Object.keys(s.pending).length)
   const now = useMinuteTick()
   const charging = list.filter(isCharging)
+  const use = chargerUse(list, useChargerLimit())
   const today = dailySummary(list).find((d) => d.day === dateKey(new Date()))
   const doneToday = list.filter((c) => c.afterAt && dateKey(new Date(c.afterAt)) === dateKey(new Date()))
   const [ym, setYm] = useState(monthKey)
@@ -336,11 +367,12 @@ export function EvStationHome({ onPick }: { onPick: (vin: string) => void }) {
         {[
           ['เสร็จวันนี้', `${today?.finished ?? 0}`, 'คัน'],
           ['เฉลี่ย/คัน', today?.finished ? fmtDuration(today.avgMs).replace(' ชม.', '') : '—', 'ชม.'],
-          ['กำลังชาร์จ', `${charging.length}`, charging.some(isPaused) ? `พัก ${charging.filter(isPaused).length}` : 'คัน'],
+          // cars on a charger / chargers the yard has — a paused car has left its charger
+          ['กำลังชาร์จ', `${use.used}/${use.limit}`, charging.some(isPaused) ? `หัว · พัก ${charging.filter(isPaused).length}` : 'หัวชาร์จ'],
         ].map(([label, v, unit]) => (
-          <div key={label} className="panel px-1 py-3 text-center">
+          <div key={label} className="panel px-1 py-3 text-center" {...(label === 'กำลังชาร์จ' ? { 'data-ev-chargers': `${use.used}/${use.limit}` } : {})}>
             <div className="text-[10.5px] font-bold whitespace-nowrap" style={{ color: 'var(--muted)' }}>{label}</div>
-            <div className="text-[22px] font-bold tabular leading-tight" style={{ color: EV_ACCENT }}>{v}</div>
+            <div className="text-[22px] font-bold tabular leading-tight" style={{ color: label === 'กำลังชาร์จ' && use.full ? 'var(--st-damage)' : EV_ACCENT }}>{v}</div>
             <div className="text-[10.5px]" style={{ color: 'var(--muted)' }}>{unit}</div>
           </div>
         ))}
@@ -354,6 +386,13 @@ export function EvStationHome({ onPick }: { onPick: (vin: string) => void }) {
         </button>
       </div>
       {picking && <EvMonthSheet months={months} value={ym} onPick={(v) => { setYm(v); setPicking(false) }} onClose={() => setPicking(false)} />}
+
+      {use.full && (
+        <div className="panel p-3 flex items-start gap-2 text-[12.5px] font-semibold" style={{ color: 'var(--st-damage)', borderColor: '#fca5a5' }} data-ev-full>
+          <Ban size={16} className="shrink-0 mt-[1px]" />
+          <span>{chargersFullText(use)}</span>
+        </div>
+      )}
 
       <div className="panel p-3">
         <div className="text-[11px] font-bold uppercase tracking-wider mb-2" style={{ color: 'var(--muted)' }}>
@@ -521,12 +560,15 @@ const REMARK_CHIPS = ['แบตต่ำ', 'Jump start', 'รถขาย']
 
 // ── รถ 1 คัน: ก่อนชาร์จ / หลังชาร์จ ─────────────────────────────────────────
 
-export function EvChargePanel({ vin, cells, unitModel, unitColor, onClose }: {
+export function EvChargePanel({ vin, cells, unitModel, unitColor, onClose, onOpen }: {
   vin: string; cells: Record<string, string>; unitModel?: string; unitColor?: string; onClose: () => void
+  /** เปิดรถอีกคัน (จากรายการรถที่อยู่บนหัวชาร์จ ตอนหัวเต็ม) */
+  onOpen?: (vin: string) => void
 }) {
   const toast = useYard((s) => s.toast)
   const list = useSiteCharges()
   const open = openChargeOf(list, vin)
+  const use = chargerUse(list, useChargerLimit())
   const now = useMinuteTick()
   const vinShot = usePhoto()
   const shot = useBatteryShot()
@@ -555,6 +597,28 @@ export function EvChargePanel({ vin, cells, unitModel, unitColor, onClose }: {
   }
 
   const paused = open ? openPause(open) : undefined
+  // this panel was on the car's open round and that round has just been finished elsewhere (another phone,
+  // the charger's QR): say so and leave — it must not quietly turn into the "before charge" form with the
+  // after-charge % and photo sitting in the start fields
+  const hadOpen = useRef(!!open)
+  const selfDone = useRef(false)
+  useEffect(() => {
+    if (open) { hadOpen.current = true; return }
+    if (!hadOpen.current || selfDone.current) return
+    hadOpen.current = false
+    const fin = useEvCharging.getState().charges
+    const last = Object.values(fin).filter((c) => c.vin === vin && !isCharging(c)).sort((a, b) => b.afterAt - a.afterAt)[0]
+    toast('info', `${vin.slice(-6)} บันทึกหลังชาร์จไปแล้ว${last ? ` (${fmtEvTime(last.afterAt)} โดย ${last.afterBy || '—'})` : ''}`)
+    onClose()
+  }, [open?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  // a NEW car while every charger is taken: no form — the cars on the chargers are listed to be finished first
+  const blocked = !open && use.full && !saving
+  // that is decided from this phone's list, and a finish made with the charger's QR sticker sends no signal —
+  // so ask the cloud before telling the worker the chargers are full (the card goes by itself if one is free)
+  const cachedFull = !open && use.full
+  const [checking, setChecking] = useState(false)
+  const recheck = async () => { setChecking(true); try { await freshChargerUse() } finally { setChecking(false) } }
+  useEffect(() => { if (cachedFull) void recheck() }, [cachedFull, vin]) // eslint-disable-line react-hooks/exhaustive-deps
   /** หยุดพัก / เริ่มชาร์จต่อ — บันทึกทันที (ไม่ต้องถ่ายรูป) แล้วกลับหน้าสแกน */
   const togglePause = () => {
     if (!open || saving) return
@@ -567,8 +631,16 @@ export function EvChargePanel({ vin, cells, unitModel, unitColor, onClose }: {
     // the list may have refreshed while the question was up — act on the newest copy of the round
     const base = useEvCharging.getState().charges[open.id] ?? open
     if ((want === 'pause') === !!openPause(base)) { toast('info', want === 'pause' ? `${vin.slice(-6)} หยุดพักอยู่แล้ว` : `${vin.slice(-6)} กำลังชาร์จอยู่แล้ว`); onClose(); return }
+    if (want === 'resume') {
+      // ชาร์จต่อ = เสียบกลับเข้าหัวชาร์จ — ต้องมีหัวว่าง (นับจากข้อมูลล่าสุดของคลาวด์)
+      setSaving(true)
+      const u = await freshChargerUse()
+      const cur = useEvCharging.getState().charges[open.id] ?? base
+      if (!isCharging(cur) || !openPause(cur)) { setSaving(false); toast('info', `${vin.slice(-6)} ${isCharging(cur) ? 'กำลังชาร์จอยู่แล้ว' : 'บันทึกหลังชาร์จไปแล้ว'}`); onClose(); return }
+      if (u.full) { setSaving(false); toast('err', chargersFullText(u)); return }
+    }
     const by = useYard.getState().currentUser
-    const c = want === 'resume' ? resumeCharge(base, by) : pauseCharge(base, by)
+    const c = want === 'resume' ? resumeCharge(useEvCharging.getState().charges[open.id] ?? base, by) : pauseCharge(base, by)
     setSaving(true)
     const landed = useEvCharging.getState().save(c)
     writeCell(c)
@@ -590,6 +662,19 @@ export function EvChargePanel({ vin, cells, unitModel, unitColor, onClose }: {
   }
   const commit = async () => {
     if (shot.value == null) return
+    if (!open) {
+      // เริ่มคันใหม่ = ใช้หัวชาร์จ 1 หัว — นับจากข้อมูลล่าสุดของคลาวด์ (อีกเครื่องอาจเพิ่งเริ่มคันอื่น)
+      setSaving(true)
+      const u = await freshChargerUse()
+      // another phone started this very car meanwhile — the panel now shows its "after charge" step
+      if (openChargeOf(siteChargesNow(), vin)) { setSaving(false); toast('info', `${vin.slice(-6)} เริ่มชาร์จไปแล้ว (อีกเครื่อง)`); return }
+      if (u.full) { setSaving(false); toast('err', chargersFullText(u)); return }
+    }
+    if (open) {
+      // recorded on another phone / by the charger's QR while this panel was open — that record stands
+      const cur = useEvCharging.getState().charges[open.id]
+      if (cur && !isCharging(cur)) { toast('info', `${vin.slice(-6)} บันทึกหลังชาร์จไปแล้ว (${fmtEvTime(cur.afterAt)} โดย ${cur.afterBy || '—'})`); onClose(); return }
+    }
     const by = useYard.getState().currentUser
     const at = Date.now()
     let c: EvCharge
@@ -606,6 +691,7 @@ export function EvChargePanel({ vin, cells, unitModel, unitColor, onClose }: {
     // the round lands on this device at once (store + sheet cell) and the panel closes — the cloud write
     // carries on behind it, so a slow yard network never holds the operator on this screen
     setSaving(true)
+    selfDone.current = true
     const landed = useEvCharging.getState().save(c)
     writeCell(c)
     toast('ok', open ? `ชาร์จเสร็จ ${vin.slice(-6)} · ${fmtPct(c.beforePct)} → ${fmtPct(c.afterPct)} · ${fmtDuration(chargeMs(c))}` : `เริ่มชาร์จ ${vin.slice(-6)} · ${fmtPct(c.beforePct)}`)
@@ -669,9 +755,48 @@ export function EvChargePanel({ vin, cells, unitModel, unitColor, onClose }: {
               : { background: EV_PAUSE + '14', color: EV_PAUSE, border: `2px solid ${EV_PAUSE}`, touchAction: 'manipulation' }}>
             {paused ? <><Play size={17} fill="currentColor" /> เริ่มชาร์จต่อ</> : <><Pause size={17} fill="currentColor" /> หยุดพัก</>}
           </button>
+          {paused && use.full && (
+            <div className="text-[11.5px] font-semibold text-center" style={{ color: 'var(--st-damage)' }} data-ev-resume-full>
+              หัวชาร์จเต็ม {use.used}/{use.limit} หัว — ชาร์จต่อได้เมื่อบันทึกหลังชาร์จ (หรือหยุดพัก) คันอื่นก่อน
+            </div>
+          )}
         </div>
       )}
 
+      {blocked ? (
+        <div className="panel p-4 space-y-3" style={{ borderColor: '#fca5a5' }} data-ev-blocked>
+          <div className="flex items-start gap-2.5">
+            <Ban size={22} className="shrink-0" style={{ color: 'var(--st-damage)' }} />
+            <div>
+              <div className="text-[15px] font-bold" style={{ color: 'var(--st-damage)' }}>ชาร์จคันต่อไปไม่ได้ · หัวชาร์จเต็ม {use.used}/{use.limit} หัว</div>
+              <div className="text-[12.5px] mt-0.5" style={{ color: 'var(--muted)' }}>กรุณาบันทึกหลังชาร์จคันก่อนหน้า (หรือกดหยุดพักคันที่ถอดสายแล้ว) แล้วสแกนคันนี้ใหม่</div>
+              <div className="text-[11.5px] mt-1" style={{ color: 'var(--faint)' }}>จำนวนหัวชาร์จไม่ตรงกับหน้างาน? แจ้งแอดมินให้ตั้งที่เมนู EV Charging</div>
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            {use.cars.map((c) => (
+              <button key={c.id} onClick={() => onOpen?.(c.vin)} data-ev-blocked-car={c.vin}
+                className="w-full flex items-center gap-2 p-2.5 rounded-xl text-left transition active:scale-[.99]"
+                style={{ border: '1px solid var(--line-strong)', touchAction: 'manipulation' }}>
+                <BatteryCharging size={16} className="shrink-0" style={{ color: EV_ACCENT }} />
+                <div className="min-w-0 flex-1">
+                  <div className="mono text-[13px] font-bold truncate">{c.vin}</div>
+                  <div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>{c.model || '—'} · เริ่ม {fmtEvDate(c.beforeAt) === fmtEvDate(now) ? '' : fmtEvDate(c.beforeAt) + ' '}{fmtEvTime(c.beforeAt)} · {fmtPct(c.beforePct)}</div>
+                </div>
+                <span className="tabular text-[12px] font-semibold shrink-0">{fmtDuration(chargeMs(c, now))}</span>
+                <span className="text-[11.5px] font-bold shrink-0" style={{ color: EV_ACCENT }}>บันทึกหลังชาร์จ</span>
+                <ChevronRight size={15} className="shrink-0" style={{ color: 'var(--faint)' }} />
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={() => void recheck()} disabled={checking} data-ev-recheck className="py-3 rounded-xl text-[14px] font-bold btn justify-center disabled:opacity-50">
+              <RefreshCw size={15} className={checking ? 'animate-spin' : ''} /> {checking ? 'กำลังตรวจ…' : 'ตรวจสอบอีกครั้ง'}
+            </button>
+            <button onClick={onClose} className="py-3 rounded-xl text-[14px] font-bold btn justify-center">กลับ</button>
+          </div>
+        </div>
+      ) : (<>
       <div className="panel p-3 space-y-4">
         <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: EV_ACCENT }}>
           {open ? 'ขั้นที่ 2 · หลังชาร์จ' : 'ขั้นที่ 1 · ก่อนชาร์จ'}
@@ -710,6 +835,7 @@ export function EvChargePanel({ vin, cells, unitModel, unitColor, onClose }: {
           {uploading ? 'รอรูปอัปโหลดเสร็จ' : `ยังขาด: ${missing.join(' · ')}`}
         </div>
       )}
+      </>)}
       {viewPhotos && viewPhotos.length > 0 && <PhotoLightbox photos={viewPhotos} index={0} onClose={() => setViewPhotos(null)} />}
       {ask && <EvConfirm ask={ask} onClose={() => setAsk(null)} />}
     </div>
