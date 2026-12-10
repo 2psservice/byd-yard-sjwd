@@ -193,6 +193,39 @@ describe('แก้ไขระบบให้ตรงไฟล์ (08/12)', ()
       expect(dm.map((d) => d.statusRepair)).toEqual(['Repaired', 'Repaired', 'Repaired'])
     })
 
+    it('แถวในไฟล์ที่ Import ถือว่าเป็นแผลเดียวกับที่บันทึกในแอป ไม่ถูกเพิ่ม และไม่ขึ้นเป็น "ไม่มีในระบบ"', async () => {
+      const { useYard, written } = await setup()
+      const V = 'LC0CE4CB1T4000066'
+      // a Gate-in record: the real defect in item, the old 'scratch' in type
+      const car = unit(V, [dmg({ id: 'gi', area: 'Front Bumper', type: 'scratch', item: 'Dent', source: 'walkaround', station: 'Gate-in' })])
+      useYard.setState({ units: { ...useYard.getState().units, [V]: car } } as any)
+      for (const order of [['Scratch', 'Dent'], ['Dent', 'Scratch']]) {
+        const rows = order.map((defect) => row(V, { date: '6 Dec 26', position: 'Front Bumper', defect, statusRepair: 'Waiting Repair' }))
+        const w = onlyFile([car], rows)
+        expect(w).toEqual([]) // both are namings of the wound the car has
+        // even if handed over: not added
+        const all = compareCoFile({ units: [unit(V, [])], fileDefects: rows, fileGoneVins: new Set(), trackRows: {}, includeGone: false }).onlyFile
+        expect(await useYard.getState().addFileWounds(all.map((x) => ({ vin: V, records: x.records })))).toBe(0)
+      }
+      expect(written).toEqual([])
+      expect(useYard.getState().units[V].damages.map((d) => d.id)).toEqual(['gi'])
+    })
+
+    it('กดซ้ำหลังเขียนไม่ครบ: แถวเก่าของแผลที่แถวล่าสุดปิดแล้วยังปิดตาม', async () => {
+      const { useYard, written } = await setup()
+      const V = 'LC0CE4CB1T4000077'
+      const rows = [
+        row(V, { date: '8 Sep 26', position: 'Tailgate', defect: 'Dent', statusRepair: 'Waiting Repair' }),
+        row(V, { date: '20 Oct 26', position: 'Tailgate', defect: 'Dent', statusRepair: 'Repaired', repairDate: '21 Oct 26' }),
+      ]
+      const w = onlyFile([unit(V, [])], rows)
+      const latest = w[0].records.find((r) => r.statusRepair === 'Repaired')!
+      // the latest row landed in the first attempt, the older one did not
+      useYard.setState({ units: { ...useYard.getState().units, [V]: unit(V, [{ ...latest }]) } } as any)
+      expect(await useYard.getState().addFileWounds([{ vin: V, records: w[0].records }])).toBe(1)
+      expect(written.map((x) => x.d.statusRepair)).toEqual(['Repaired'])
+    })
+
     it('ขึ้นคลาวด์ไม่ได้ = ไม่เพิ่มอะไรในเครื่องด้วย', async () => {
       const { useYard } = await setup(true)
       const w = onlyFile([units[1]])

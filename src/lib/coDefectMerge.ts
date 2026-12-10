@@ -130,6 +130,20 @@ export function closeByLatestRow(rows: Damage[], now: number): Set<string> {
   return closed
 }
 
+/** The import's rule for "the same wound as one recorded in the app": position (EN / TH) × defect (type / EN /
+ *  TH), spaces and case ignored. A file row sharing any of these keys with an in-app record is that record's
+ *  copy — the import skips it (and removes an earlier-imported copy). */
+const twinTxt = (s?: string) => (s ?? '').toLowerCase().replace(/\s+/g, '')
+export function twinKeys(d: Pick<Damage, 'area' | 'areaTh' | 'type' | 'item' | 'itemTh'>): string[] {
+  const out: string[] = []
+  for (const a of [d.area, d.areaTh]) for (const t of [d.type, d.item, d.itemTh]) {
+    const na = twinTxt(a), nt = twinTxt(t)
+    if (na && nt && na !== '—' && nt !== '—') out.push(`${na}|${nt}`)
+  }
+  return out
+}
+export const FILE_DEFECT_SOURCES = new Set(['yardDefect', 'factoryDefect', 'whaleDefect'])
+
 /** one wound of one car as the file names it: same sheet, position, defect and day found */
 export const fileWoundKey = (d: Pick<Damage, 'source' | 'area' | 'item' | 'type' | 'at'>): string =>
   `${d.source}|${d.area.toLowerCase().replace(/\s+/g, '')}|${(d.item || d.type).toLowerCase().replace(/\s+/g, '')}|${dayStart(d.at)}`

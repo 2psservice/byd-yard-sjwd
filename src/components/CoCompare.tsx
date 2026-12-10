@@ -7,6 +7,7 @@ import { coFileFrom, useCoFile } from '../store/useCoFile'
 import { coDay, compareCoFile, diffKind, fileHasStaleOpenRow, fixesFromFile, fixForDiff, isRefound, statusClass, statusText, systemOrigin, type StatusClass, type StatusDiff, type Wound } from '../lib/coCompare'
 import { exportCoCompareExcel } from '../lib/coCompareExcel'
 import { useCarDetail } from './CarDetailLink'
+import { hasLeftGate } from '../lib/carStatus'
 import type { Unit } from '../types'
 
 /**
@@ -103,6 +104,8 @@ export function CoCompare({ units }: { units: Unit[] }) {
     return qq ? all.filter((x) => x.vin.includes(qq)) : all
   }, [result, tab, q])
   const pages = Math.max(1, Math.ceil(list.length / PAGE))
+  // the list may shrink under the current page (a row added / fixed)
+  if (page > pages) setPage(pages)
   const rows = list.slice((page - 1) * PAGE, page * PAGE)
 
   const applyFileStatus = useYard((s) => s.applyFileStatus)
@@ -153,6 +156,13 @@ export function CoCompare({ units }: { units: Unit[] }) {
   // "มีในไฟล์ ไม่มีในระบบ" → เพิ่มเข้าระบบ: the file's rows of the wound, as the import adds them
   const addFileWounds = useYard((s) => s.addFileWounds)
   const [adding, setAdding] = useState(false)
+  // cars that have left (listed when "รวมรถที่ Gate out แล้ว" is on): the import never writes to them, so neither does this
+  const goneVins = useMemo(() => {
+    const out = new Set<string>(file?.goneVins ?? [])
+    for (const u of snap.units) if (u.status === 'DEPARTED' || (snap.trackRows[u.vin] && hasLeftGate(snap.trackRows[u.vin].cells))) out.add(u.vin)
+    return out
+  }, [file, snap])
+  const addable = useMemo(() => (tab === 'onlyFile' ? (list as Wound[]).filter((w) => !goneVins.has(w.vin)) : []), [tab, list, goneVins])
   const addWounds = async (ws: Wound[], one?: Wound) => {
     if (!ws.length || adding) return
     const rows = ws.reduce((n, w) => n + w.records.length, 0)
@@ -169,7 +179,8 @@ export function CoCompare({ units }: { units: Unit[] }) {
       toast('ok', one ? `เพิ่ม ${one.vin} ${one.position} เข้าระบบแล้ว` : `เพิ่มเข้าระบบแล้ว ${ws.length.toLocaleString()} แผล (${n.toLocaleString()} แถว)`)
       setRefresh(true); if (!one) setPage(1)
     } catch (e: any) {
-      toast('err', `เพิ่มเข้าระบบไม่สำเร็จ (${rows.toLocaleString()} แถว) — ${e?.message || 'สัญญาณไม่ดี'} · ยังไม่ได้เพิ่มอะไร ลองอีกครั้ง`)
+      toast('err', `เพิ่มเข้าระบบไม่ครบ (${rows.toLocaleString()} แถว) — ${e?.message || 'สัญญาณไม่ดี'} · บางส่วนอาจเข้าแล้ว กดอีกครั้งได้ ไม่ซ้ำ`)
+      setRefresh(true)
     } finally { setAdding(false) }
   }
 
@@ -249,13 +260,13 @@ export function CoCompare({ units }: { units: Unit[] }) {
                 <CheckCheck size={15} /> {applying ? 'กำลังแก้…' : `แก้ไขระบบให้ตรงไฟล์ (${fixable.fixes.length.toLocaleString()})`}
               </button>
             )}
-            {tab === 'onlyFile' && list.length > 0 && (
-              <button className="btn btn-primary ml-auto self-center" disabled={adding} onClick={() => void addWounds(list as Wound[])} data-add-file-all
-                title="เพิ่มแผลที่มีในไฟล์ Co แต่ยังไม่มีในระบบ ทุกแผลในรายการนี้ (ตามที่ค้นหา)">
-                <Plus size={15} /> {adding ? 'กำลังเพิ่ม…' : `เพิ่มเข้าระบบ${q.trim() ? '' : 'ทั้งหมด'} (${list.length.toLocaleString()})`}
+            {tab === 'onlyFile' && addable.length > 0 && (
+              <button className="btn btn-primary ml-auto self-center" disabled={adding} onClick={() => void addWounds(addable)} data-add-file-all
+                title="เพิ่มแผลที่มีในไฟล์ Co แต่ยังไม่มีในระบบ ทุกแผลในรายการนี้ (ตามที่ค้นหา) · ไม่รวมรถที่ Gate out แล้ว">
+                <Plus size={15} /> {adding ? 'กำลังเพิ่ม…' : `เพิ่มเข้าระบบ${q.trim() ? '' : 'ทั้งหมด'} (${addable.length.toLocaleString()})`}
               </button>
             )}
-            <div className={`relative ${(tab === 'statusDiff' && fixable.fixes.length > 0) || (tab === 'onlyFile' && list.length > 0) ? 'ml-2' : 'ml-auto'} self-center w-56`}>
+            <div className={`relative ${(tab === 'statusDiff' && fixable.fixes.length > 0) || (tab === 'onlyFile' && addable.length > 0) ? 'ml-2' : 'ml-auto'} self-center w-56`}>
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--muted)' }} />
               <input className="input w-full text-[13px]" style={{ paddingLeft: 32 }} placeholder="ค้นหา VIN" value={q} onChange={(e) => { setQ(e.target.value); setPage(1) }} />
             </div>
@@ -296,10 +307,12 @@ export function CoCompare({ units }: { units: Unit[] }) {
                       <td className="px-4 py-3 whitespace-nowrap tabular" style={{ color: 'var(--muted)' }}>{day(w.current.repairDate)}</td>
                       <td className="px-4 py-3 whitespace-nowrap text-[12px]">{w.current.by}</td>
                       <td className="px-4 py-3 text-right">
-                        <button className="btn text-[12px] px-2.5 py-1 whitespace-nowrap" disabled={adding} data-add-file-one
-                          onClick={(e) => { e.stopPropagation(); void addWounds([w], w) }} title="เพิ่มแผลนี้เข้าระบบตามไฟล์ Co">
-                          <Plus size={13} /> เพิ่มเข้าระบบ
-                        </button>
+                        {goneVins.has(w.vin)
+                          ? <span className="text-[11.5px] whitespace-nowrap" style={{ color: 'var(--faint)' }}>รถออกแล้ว</span>
+                          : <button className="btn text-[12px] px-2.5 py-1 whitespace-nowrap" disabled={adding} data-add-file-one
+                              onClick={(e) => { e.stopPropagation(); void addWounds([w], w) }} title="เพิ่มแผลนี้เข้าระบบตามไฟล์ Co">
+                              <Plus size={13} /> เพิ่มเข้าระบบ
+                            </button>}
                       </td>
                     </tr>
                   ))}

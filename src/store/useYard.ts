@@ -25,7 +25,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js'
 import { setPhotoSessionToken } from '../lib/photoStore'
 import { setDashSessionToken } from '../lib/dashRead'
 import { setTtsSessionToken } from '../lib/tts'
-import { adoptFromFile, carryOver, closeByLatestRow, defectToDamage, fileWoundKey, isOpenStatus, parseDefDate, touchedByPerson } from '../lib/coDefectMerge'
+import { adoptFromFile, carryOver, closeByLatestRow, defectToDamage, FILE_DEFECT_SOURCES, fileWoundKey, isOpenStatus, parseDefDate, touchedByPerson, twinKeys } from '../lib/coDefectMerge'
 
 export interface Toast { id: number; kind: 'ok' | 'err' | 'info'; msg: string }
 let tid = 0
@@ -1406,21 +1406,25 @@ export const useYard = create<YardState>()(
           const u = get().units[vin]
           if (!u) continue
           const have = new Set(u.damages.map((d) => d.id))
+          // a row the import would take for a copy of a wound recorded in the app is not added: the import
+          // skips such a row and deletes an earlier copy of it — adding it showed the wound twice, then lost it
+          const inAppKeys = new Set(u.damages.filter((d) => !d.source || !FILE_DEFECT_SOURCES.has(d.source)).flatMap(twinKeys))
           // byte-identical file rows share an id: suffixed by order, the way the import does it
           const seen = new Map<string, number>()
-          const rows: Damage[] = []
+          const all: Damage[] = []
           for (const r of recs) {
+            if (twinKeys(r).some((k) => inAppKeys.has(k))) continue
             const k = seen.get(r.id) ?? 0
             seen.set(r.id, k + 1)
-            const d: Damage = { ...r, id: k ? `${r.id}~${k}` : r.id }
-            if (!have.has(d.id)) rows.push(d)
+            all.push({ ...r, id: k ? `${r.id}~${k}` : r.id })
           }
-          // one wound on several rows, only the latest closed → the older rows close too (as the import does)
-          closeByLatestRow(rows, now)
-          for (const d of rows) items.push({ vin, d })
+          // one wound on several rows, only the latest closed → the older rows close too (as the import does) —
+          // judged over every row of the wound, also the ones the car already has (a retry after a partial write)
+          closeByLatestRow(all, now)
+          for (const d of all) if (!have.has(d.id)) items.push({ vin, d })
         }
         if (!items.length) return 0
-        await db.upsertDamagesStrict(items) // throws → nothing added here either
+        await db.upsertDamagesStrict(items) // throws → nothing added here (rows of chunks that landed arrive by sync)
         const units = { ...get().units }
         for (const [vin] of byVin) {
           const u = units[vin]

@@ -1220,22 +1220,24 @@ export async function upsertDamages(items: { vin: string; d: Damage }[], onProgr
   if (vins.length && vins.length <= 50) sendSync('dmg', { vins })
 }
 
-/** Same write as upsertDamages, for a person's action whose screen must KNOW it landed (Damages → เทียบไฟล์ Co
- *  → เพิ่มเข้าระบบ). Throws on failure. Photo-less rows only (a file row has no photo), so the photo columns
- *  are left out — a photo already on that id in the cloud is never overwritten. */
+/** Adds defect rows that are not in the cloud yet, for a person's action whose screen must KNOW it landed
+ *  (Damages → เทียบไฟล์ Co → เพิ่มเข้าระบบ). Throws on failure. A row whose id the cloud already has is left
+ *  exactly as it is (ON CONFLICT DO NOTHING): this device may not have heard that another device imported the
+ *  same file and a person has since worked on that row. */
 export async function upsertDamagesStrict(items: { vin: string; d: Damage }[]): Promise<void> {
   if (!isConfigured() || !items.length) return
   const rows = items.map(({ vin, d }) => stripPhotoCols({ remark: null, area_th: null, item_th: null, ...damageToRow(vin, d) }))
   for (let i = 0; i < rows.length; i += 200) {
     const chunk = rows.slice(i, i + 200)
-    const { error } = await supabase.from('damages').upsert(chunk, { onConflict: 'id' })
+    const opts = { onConflict: 'id', ignoreDuplicates: true }
+    const { error } = await supabase.from('damages').upsert(chunk, opts)
     if (!error) continue
     // optional columns not migrated yet → the same rows without them
     if (isMissingColumn(error)) {
-      await withRetry(() => supabase.from('damages').upsert(chunk.map(stripOptionalDamageCols), { onConflict: 'id' }))
+      await withRetry(() => supabase.from('damages').upsert(chunk.map(stripOptionalDamageCols), opts))
       continue
     }
-    await withRetry(() => supabase.from('damages').upsert(chunk, { onConflict: 'id' }))
+    await withRetry(() => supabase.from('damages').upsert(chunk, opts))
   }
 }
 
