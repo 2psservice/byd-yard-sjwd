@@ -32,11 +32,26 @@ export function BootScreen({ pct, cap = 30, label, showPct, leaving, testId }: {
   }, [pct, cap])
   return (
     <div className={leaving ? 'boot-screen boot-leaving' : 'boot-screen'} data-testid={testId} role="status" aria-live="polite" data-boot-progress={Math.round(shown)}>
+      {/* the yard at sunset behind the card (the same photo as the sign-in form) — fades in once it has loaded */}
+      <BootPhoto />
+      <div className="boot-card">
       {/* วงหมุนสีน้ำเงิน หางจางลง อยู่เหนือโลโก้ (18/11 แทนแถบเส้นตรง) — ความคืบหน้าบอกเป็นตัวเลขใต้โลโก้ */}
       <div className="boot-ring" aria-hidden="true" />
       <BootLogo />
       {label && <div className="boot-label">{showPct ? `${label} ${Math.round(shown)}%` : label}</div>}
+      </div>
     </div>
+  )
+}
+
+const BOOT_PHOTO = '/login-panel.webp'
+let bootPhotoReady = false
+/** the photo fades in when it has arrived (no half-drawn image on a slow line); once loaded it shows at once */
+function BootPhoto() {
+  const [ready, setReady] = useState(bootPhotoReady)
+  return (
+    <img className={ready ? 'boot-photo boot-photo-on' : 'boot-photo'} src={BOOT_PHOTO} alt="" aria-hidden="true" draggable={false}
+      onLoad={() => { bootPhotoReady = true; setReady(true) }} />
   )
 }
 
