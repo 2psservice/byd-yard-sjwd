@@ -207,13 +207,17 @@ export async function placeAtDestination(p: {
   depth?: number
   /** wait before the same-spot check, so the other phone's write has landed too */
   settleMs?: number
+  /** the longest the same-spot check may wait for the lane to be read */
+  settleWaitMs?: number
 }): Promise<PlaceResult> {
   let cloud: Unit | undefined
   try { cloud = await readDestUnit(p.vin, p.destId) }
   catch { return { ok: false, why: 'อ่านข้อมูลรถของยาร์ดปลายทางไม่ได้ (สัญญาณไม่ดี) — กดบันทึกอีกครั้ง' } }
   if (!cloud || notReceived(cloud)) return { ok: false, why: 'รถยังไม่ถูกรับเข้าลานปลายทางในระบบ — กลับไปกดยืนยันถึงอีกครั้ง หรือให้ยามยิงรับ' }
   const has = spotOf(cloud)
-  if (has) return { ok: true, spot: has, kept: true }
+  // already on a spot: the destination's doing (kept) — or this driver's own save a moment ago, whose
+  // answer was lost or whose screen was closed before it finished: then it is simply the spot saved
+  if (has) return { ok: true, spot: has, kept: cloud.driver === p.driver && cloud.status === 'PARKED' ? undefined : true }
   if (cloud.status !== 'GATE_IN') return { ok: false, why: 'รถคันนี้ถูกดำเนินการต่อที่ปลายทางแล้ว — ไม่ต้องใส่ตำแหน่ง' }
   let laneUnits: Unit[]
   try { laneUnits = (await db.fetchUnitsInLane(p.destId, p.lane.slot)).filter((u) => u.vin !== p.vin) }
@@ -234,16 +238,22 @@ export async function placeAtDestination(p: {
   }
   mirrorLocally(next)
 
-  // same spot taken by another car at the same moment?
+  // same spot taken by another car at the same moment? The spot is saved either way — this check must not
+  // hold the driver for long on a weak signal
   await sleep(p.settleMs ?? 1500)
   try {
-    const lane = await db.fetchUnitsInLane(p.destId, picked.spot.slot)
+    const lane = await Promise.race([
+      db.fetchUnitsInLane(p.destId, picked.spot.slot),
+      sleep(p.settleWaitMs ?? 6000).then(() => { throw new Error('lane read timed out') }),
+    ])
     const move = laterCarMove(lane, next, p.depth ?? 8)
     if (move === 'full') return { ok: true, spot: picked.spot, full: true }
     if (typeof move === 'number') {
       const moved: Unit = { ...next, row: move }
       const r = await db.updatePlacementIfUnchanged({ vin: p.vin, from: picked.spot }, moved)
       if (r.applied && !r.transportError) { mirrorLocally(moved); return { ok: true, spot: { ...picked.spot, row: move } } }
+      // someone moved the car during the wait — report where the cloud has it now
+      if (!r.applied && r.current.block && r.current.slot && r.current.row) return { ok: true, spot: { block: r.current.block, slot: r.current.slot, row: r.current.row }, kept: true }
     }
   } catch { /* the lane could not be read again: the spot just written stands */ }
   return { ok: true, spot: picked.spot }

@@ -396,6 +396,26 @@ describe('Self drive: two people, one moment', () => {
     expect(cloud.OTHER).toMatchObject({ row: 1 }) // no other car is ever touched
   })
 
+  it('the driver\'s own save a moment ago (screen closed before it finished) is his spot, not "the destination placed it"', async () => {
+    const upserts: unknown[] = []
+    const { move } = await setup({ upserts, units: () => [dest({ status: 'PARKED', block: 'A', slot: 5, row: 2, driver: 'driver A', parkedAt: Date.now() })] })
+    const res = await move.placeAtDestination({ vin: V, destId: 'R2', driver: 'driver A', lane: { block: 'A', slot: 5 }, settleMs: 0, pick: () => ({ ok: true as const, spot: { block: 'A', slot: 5, row: 3 } }) })
+    expect(res).toMatchObject({ ok: true, spot: { block: 'A', slot: 5, row: 2 } })
+    expect((res as { kept?: boolean }).kept).toBeFalsy()
+    expect(upserts).toEqual([])
+  })
+
+  it('same-spot check: the car was moved by someone during the wait → the spot reported is where the cloud has it', async () => {
+    let n = 0
+    const { move } = await setup({
+      units: () => [dest({ status: 'GATE_IN' })],
+      taken: () => [dest({ vin: 'OTHER', status: 'PARKED', block: 'A', slot: 5, row: 1, parkedAt: 5 }), dest({ status: 'PARKED', block: 'A', slot: 5, row: 1, parkedAt: Date.now() })],
+      cas: () => (++n === 1 ? { applied: true } : { applied: false, current: { block: 'C', slot: 1, row: 1 } }),
+    })
+    const res = await move.placeAtDestination({ vin: V, destId: 'R2', driver: 'driver A', lane: { block: 'A', slot: 5 }, settleMs: 0, pick: () => ({ ok: true as const, spot: { block: 'A', slot: 5, row: 1 } }) })
+    expect(res).toMatchObject({ ok: true, kept: true, spot: { block: 'C', slot: 1, row: 1 } })
+  })
+
   it('the spot the destination gave between the read and the write is kept', async () => {
     const { move } = await setup({ units: () => [dest({ status: 'GATE_IN' })], cas: () => ({ applied: false, current: { block: 'B', slot: 2, row: 4 } }) })
     const res = await move.placeAtDestination({ vin: V, destId: 'R2', driver: 'driver A', lane: { block: 'A', slot: 5 }, settleMs: 0, pick: () => ({ ok: true as const, spot: { block: 'A', slot: 5, row: 1 } }) })
@@ -454,6 +474,70 @@ describe('Self drive queue: which drive is this queue\'s', () => {
     vi.setSystemTime(new Date('2026-12-09T03:30:00Z'))
     expect(move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })).toBe(true)
     expect(state(ops, useTracking, q())).toBe('onRoad')
+  })
+
+  it('the cells no longer hold this queue\'s drive: a car the destination received another way is still not offered again', async () => {
+    const { useTracking, useYard, ops, move } = await setup()
+    useYard.setState({ sites: [R1, R2, R3] })
+    const a = newQueue(ops, 'R1', 'R2')
+    const ticked = () => ({ ...a().items[0], done: true, gatedOut: true })
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    // Rayong 2 receives it the ordinary way — nothing enters the car's list of finished drives
+    vi.setSystemTime(new Date('2026-12-09T03:40:00Z'))
+    useTracking.getState().updateCells(V, { 'Car Status': 'In Yard', 'Gate In (Rayong yard)': '09/12/2026', 'Gate In Time': String(Date.now()) }, undefined, 'R2')
+    // …and it is self-driven BACK by a return queue, arrival recorded: the cells now hold the return drive
+    vi.setSystemTime(new Date('2026-12-10T03:00:00Z'))
+    newQueue(ops, 'R2', 'R1')
+    expect(move.selfDriveGateOut({ vin: V, originId: 'R2', destId: 'R1', driver: 'driver B', form: form('31', '74') })).toBe(true)
+    expect(state(ops, useTracking, a())).toBe('arrived') // while it is on the road back
+    vi.setSystemTime(new Date('2026-12-10T03:40:00Z'))
+    expect((await move.selfDriveArrive({ vin: V, destId: 'R1', driver: 'driver B', form: form('50', '70') })).ok).toBe(true)
+    expect(useTracking.getState().rows[V].cells['Self Drive To']).toBe(R1.name)
+    expect(state(ops, useTracking, a())).toBe('arrived')
+    expect(ops.selfDriveToDrive(a(), ticked(), useTracking.getState().rows[V])).toBe(false)
+    // a later drive to a third yard changes nothing for the old queue either
+    vi.setSystemTime(new Date('2026-12-11T03:00:00Z'))
+    newQueue(ops, 'R1', 'R3')
+    expect(move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R3', driver: 'driver A', form: form('50', '70') })).toBe(true)
+    expect(state(ops, useTracking, a())).toBe('arrived')
+    vi.setSystemTime(new Date('2026-12-11T03:10:00Z'))
+    useTracking.getState().transferToYard(V, 'R1', { queue: false }) // that one is cancelled
+    useTracking.getState().updateCells(V, { 'Car Status': 'In Yard', 'Gate In (Rayong yard)': '11/12/2026' }, undefined, 'R1')
+    expect(state(ops, useTracking, a())).toBe('arrived')
+    expect(ops.selfDriveToDrive(a(), ticked(), useTracking.getState().rows[V])).toBe(false)
+  })
+
+  it('a ticked car that left some other way is never brought back by the queue', async () => {
+    const { useTracking, ops } = await setup()
+    const a = newQueue(ops, 'R1', 'R2')
+    const ticked = () => ({ ...a().items[0], done: true, gatedOut: true })
+    // an ordinary yard transfer by the gate (no Self drive), received at Rayong 2, later back at Rayong 1
+    vi.setSystemTime(new Date('2026-12-09T03:10:00Z'))
+    useTracking.getState().transferToYard(V, 'R2', { queue: false, gateOut: { stampText: '09/12/2026 10:10', at: Date.now() } })
+    expect(ops.selfDriveToDrive(a(), ticked(), useTracking.getState().rows[V])).toBe(false)
+    useTracking.getState().updateCells(V, { 'Car Status': 'In Yard', 'Gate In (Rayong yard)': '09/12/2026' }, undefined, 'R2')
+    expect(state(ops, useTracking, a())).toBe('arrived') // it did reach the queue's destination
+    vi.setSystemTime(new Date('2026-12-12T03:00:00Z'))
+    useTracking.getState().transferToYard(V, 'R1', { queue: false, gateOut: { stampText: '12/12/2026 10:00', at: Date.now() } })
+    useTracking.getState().updateCells(V, { 'Car Status': 'In Yard', 'Gate In (Rayong yard)': '12/12/2026' }, undefined, 'R1')
+    expect(state(ops, useTracking, a())).toBe('arrived')
+    expect(ops.selfDriveToDrive(a(), ticked(), useTracking.getState().rows[V])).toBe(false)
+    // even with no trace of having been received anywhere, a ticked car is not offered without a cancelled drive of this queue
+    const bare = { cells: { Vin: V, 'Car Status': 'In Yard', 'Location yard': R1.name }, site: 'R1' }
+    expect(ops.selfDriveItemState(ticked(), bare.cells, 'R1', 'R1', R2.name)).toBe('queued')
+    expect(ops.selfDriveToDrive(a(), ticked(), bare)).toBe(false)
+    expect(ops.selfDriveToDrive(a(), a().items[0], bare)).toBe(true) // not ticked = simply not driven yet
+  })
+
+  it('renaming the destination yard does not turn finished drives back into "to drive"', async () => {
+    const { useTracking, useYard, ops, move } = await setup()
+    const a = newQueue(ops, 'R1', 'R2')
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    vi.setSystemTime(new Date('2026-12-09T03:40:00Z'))
+    await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '74') })
+    expect(state(ops, useTracking, a())).toBe('arrived')
+    useYard.setState({ sites: [R1, { ...R2, name: 'Rayong 2 (72 Rai)' }] })
+    expect(state(ops, useTracking, a())).toBe('arrived')
   })
 
   it('another queue\'s drive is not this queue\'s: a finished drive stays finished, a return queue is not "arrived" by the outbound drive', async () => {

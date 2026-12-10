@@ -2287,6 +2287,10 @@ function WalkView() {
    * แยกงาน": รถมาถึงประตูนี้ = ออกจากยาร์ดเดิมแล้ว ยิงรับที่นี่ต้องปิดรอบที่นั่น
    * (อ่านเป็น Gate-out) และเริ่มรอบใหม่ที่นี่ (ดู doTrackingGateIn / transferToYard)
    */
+  /** a Self drive arriving at THIS gate: the row is already this yard's (awaitingArrival = it waits at the
+   *  drive's destination). A car on a Self drive that turns up at another gate — its origin's, when the
+   *  drive is called off — is received the ordinary way: no arrival is written for a trip not made. */
+  const sdArrivingHere = (r: TrackRow) => awaitingArrival(r.cells) && (!currentSite || siteWorksWith(r, currentSite, sites))
   const foreignRowOf = (v: string): TrackRow | undefined => {
     if (!currentSite) return undefined
     let r = allTrackingRows.find(x => x.vin === v)
@@ -2365,7 +2369,7 @@ function WalkView() {
   const doTrackingGateIn = (damages?: DamageInput[]) => {
     if (!trackRow) return
     // self drive: the arrival — must be complete before the car is received
-    const sdArriving = awaitingArrival(trackRow.cells)
+    const sdArriving = sdArrivingHere(trackRow)
     const sdMode = sdArriving ? 'in' : sdOn ? 'start' : null
     if (sdMode && !selfDriveReady(sdForm, sdMode)) { setSdMissing(true); toast('err', 'Self drive: ถ่ายรูปหน้าปัดตอนถึงและใส่เลขไมล์ก่อน'); return }
     // ก่อนย้ายแถว — หลังย้ายรถเป็นของยาร์ดนี้แล้ว จะไม่นับเป็นรถที่กำลังย้ายมาอีก
@@ -2802,7 +2806,7 @@ function WalkView() {
                     </label>
                   )}
                   {/* self drive: arriving from another yard (recorded there), or came by itself (factory) */}
-                  {awaitingArrival(trackRow.cells) ? (
+                  {sdArrivingHere(trackRow) ? (
                     <SelfDrivePanel mode="in" form={sdForm} onChange={setSdForm} drive={selfDriveOf(trackRow.cells)} showMissing={sdMissing} />
                   ) : (
                     <>
@@ -3090,6 +3094,7 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
   onExport?: (q: WorkQueue) => void
 }) {
   const [openId, setOpenId] = useState<string | null>(null)
+  const rowByVin = useMemo(() => new Map(trackingRows.map(r => [r.vin, r])), [trackingRows])
   if (!queues.length) return null
   return (
     <div className="space-y-2.5 fade-up">
@@ -3097,9 +3102,9 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
       {queues.map(q => {
         const sdq = isSelfDriveQueue(q)
         const isOpen = q.id === openId
-        const cars = q.items.filter(i => sdq ? selfDriveToDrive(q, i, trackingRows.find(r => r.vin === i.vin)) : itemPendingIn(q, i)).map(i => {
+        const cars = q.items.filter(i => sdq ? (!i.done || selfDriveToDrive(q, i, rowByVin.get(i.vin))) : itemPendingIn(q, i)).map(i => {
           const u = units.find(x => x.vin === i.vin)
-          const row = trackingRows.find(r => r.vin === i.vin)
+          const row = rowByVin.get(i.vin)
           return {
             vin: i.vin,
             model: u?.modelName ?? row?.cells['Model name'] ?? row?.cells['Model'] ?? '—',
@@ -3320,9 +3325,14 @@ function DriverView() {
     // browser too — a "เหลือ 0" queue only blocked the screen
     // a Self drive queue stays while a car is still to be driven — also one whose drive was cancelled (the
     // departure reconciler has ticked it, but the car is back in this yard)
-    () => queues.filter(q => !isSequenceQueue(q) && !isPreGateInQueue(q) && !isEmptyQueue(q) && (isSelfDriveQueue(q)
-      ? q.items.some(i => selfDriveToDrive(q, i, trackingRows.find(r => r.vin === i.vin)))
-      : !isQueueComplete(q) && !isStationWorkComplete(q))),
+    () => {
+      // one vin → row index, built only when a ticked Self drive car has to be looked up (old queues pile up)
+      let byVin: Map<string, TrackRow> | null = null
+      const rowOf = (vin: string) => (byVin ??= new Map(trackingRows.map(r => [r.vin, r]))).get(vin)
+      return queues.filter(q => !isSequenceQueue(q) && !isPreGateInQueue(q) && !isEmptyQueue(q) && (isSelfDriveQueue(q)
+        ? q.items.some(i => !i.done || selfDriveToDrive(q, i, rowOf(i.vin)))
+        : !isQueueComplete(q) && !isStationWorkComplete(q)))
+    },
     [queues, trackingRows],
   )
 
@@ -3333,12 +3343,11 @@ function DriverView() {
   // this car's Self drive job, if a Self drive queue of this yard holds it and it has not left yet
   const sdHit = useMemo(() => {
     if (!unit) return null
-    // "still to drive" is read off the car's own drive record, not the item's done flag: the departure
-    // reconciler ticks the item the moment the car leaves, and a drive the admin cancelled (car put back
-    // in this yard) must be startable again
+    // an un-ticked car that has not started — or a ticked one (the departure reconciler ticks a car the
+    // moment it leaves) whose drive the admin cancelled by putting the car back in this yard
     const row = trackingRows.find(r => r.vin === unit.vin)
     const hit = activeProcess(unit.vin, queues.filter(q => isSelfDriveQueue(q) && !!selfDriveDest(q)),
-      (q, i) => selfDriveItemState(i, row?.cells, row?.site, q.site, selfDriveDestName(q)) === 'queued')
+      (q, i) => i.done ? selfDriveToDrive(q, i, row) : selfDriveItemState(i, row?.cells, row?.site, q.site, selfDriveDestName(q)) === 'queued')
     const dest = hit ? sites.find(x => x.id === selfDriveDest(hit.queue)) : undefined
     return hit && dest && dest.id !== currentSite ? { ...hit, dest } : null
   }, [unit, queues, sites, currentSite, trackingRows])
@@ -5752,7 +5761,7 @@ function ParkLocationForm({ unit, units, blocks, onSave, saving, onBack, onCance
           <CheckCircle2 size={20} /> {saving ? 'กำลังตรวจแถว…' : 'บันทึกตำแหน่ง · จอดเสร็จ'}
         </button>
         {backLabel ? (
-          <button onClick={onBack} className="w-full h-11 rounded-xl text-[13px] font-semibold btn justify-center">{backLabel}</button>
+          <button onClick={onBack} disabled={saving} className="w-full h-11 rounded-xl text-[13px] font-semibold btn justify-center" style={saving ? { opacity: 0.5 } : undefined}>{backLabel}</button>
         ) : (
         <div className="grid grid-cols-2 gap-2">
           <button onClick={onBack} className="h-11 rounded-xl text-[13px] font-semibold btn justify-center">กลับไปขับต่อ</button>

@@ -2115,37 +2115,60 @@ export function useOpsTotals() {
 const sameYardName = (a?: string, b?: string) => (a ?? '').trim().toLowerCase().replace(/\s+/g, ' ') === (b ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
 
 /**
- * Where one car of a Self drive queue is, read off the car's own Self drive record (never the item's done
- * flag — the departure reconciler ticks that at Gate-out). Only a drive that belongs to THIS queue counts:
- * it left after the car joined the queue, and it went to the queue's destination (`destName`) — the car's
- * record is shared by every Self drive it ever makes, so another queue's drive must not be read as this one's.
+ * Where one car of a Self drive queue is, read off the car's own record (never the item's done flag — the
+ * departure reconciler ticks that at Gate-out). Only a drive that belongs to THIS queue counts: it left
+ * after the car joined the queue, and it went to the queue's destination (`destName`) — the car's Self
+ * drive cells are shared by every Self drive it ever makes, and the next drive overwrites them, so what
+ * the cells no longer say is read from the car's finished drives (Self Drive Log) and its closed rounds.
  *
- *   arrived — a drive of this queue has its arrival recorded (also later, after the car has moved on), or
- *             the destination took the car in some other way
- *   onRoad  — left, the destination still waits for it
- *   queued  — not started, or started and cancelled (the car was put back in this yard without ever being
- *             received at the destination) — it is to be driven again
+ *   arrived   — a drive of this queue has its arrival recorded, or the destination took the car in some
+ *               other way (an older app version, an admin edit, a file) — also long after, when the car
+ *               has moved on or come back
+ *   onRoad    — left, the destination still waits for it
+ *   queued    — not started; or `cancelled`: this queue's drive left and the car was put back in this yard
+ *               without having been received anywhere — it is to be driven again
  */
+function readSelfDriveItem(
+  i: QueueItem, cells: Record<string, string> | undefined, rowSite?: string | null, queueSite?: string | null, destName?: string | null,
+): { state: 'queued' | 'onRoad' | 'arrived'; cancelled: boolean } {
+  const is = (state: 'queued' | 'onRoad' | 'arrived') => ({ state, cancelled: false })
+  if (!cells) return is('queued')
+  const SLACK = 60_000
+  const since = (i.addedAt ?? 0) - SLACK
+  // "to" is the yard's name at the time of the drive: a yard renamed since then matches no yard today, and
+  // such a drive is not ruled out by its name
+  const sites = useYard.getState().sites
+  const toDest = (to: string) => !destName || sameYardName(to, destName) || !sites.some((s) => sameYardName(s.name, to))
+  const mine = (d: SelfDrive | null): d is SelfDrive => !!d?.outAt && d.outAt >= since && toDest(d.to)
+  if (selfDriveLog(cells).some((d) => mine(d) && !!d.inAt)) return is('arrived')
+
+  const trips = tripsOf(cells)
+  const openedAt = (k: number) => (k > 0 ? trips[k - 1].closedAt || 0 : 0) // a round opens when the one before closes
+  const gotIn = (t: { gateIn?: string; cells?: Record<string, string> }) => !!(t.gateIn || t.cells?.['Gate In Time'] || t.cells?.['Car Status Set At'])
+  const sd = selfDriveOf(cells)
+  if (!mine(sd)) {
+    // the cells hold no drive of this queue (none yet, or a later drive has overwritten it): was the car
+    // received at the destination in a stay that began after it joined the queue?
+    if (!destName) return is('queued')
+    const before = trips.some((t, k) => openedAt(k) >= since && sameYardName(t.yard, destName) && gotIn(t))
+    const now = openedAt(trips.length) >= since && sameYardName(cells['Location yard'], destName) && deriveCarStatus(cells) !== 'Pre Gate-in'
+    return is(before || now ? 'arrived' : 'queued')
+  }
+  if (sd.inAt && sd.inAt >= sd.outAt!) return is('arrived')
+  if (awaitingArrival(cells)) return is('onRoad')
+  // left, no arrival recorded, and no longer on the road
+  if (queueSite && rowSite && rowSite !== queueSite) return is('arrived') // the destination received it another way
+  // back in this queue's yard. Any stay that began with or after this drive and was RECEIVED (whatever
+  // yard name the closed round carries — a move made by editing the yard cell labels it with the new one)
+  // means the trip was made and the car has since come back; none = the drive was cancelled
+  if (trips.some((t, k) => openedAt(k) >= sd.outAt! - SLACK && gotIn(t))) return is('arrived')
+  return { state: 'queued', cancelled: true }
+}
+
 export function selfDriveItemState(
   i: QueueItem, cells: Record<string, string> | undefined, rowSite?: string | null, queueSite?: string | null, destName?: string | null,
 ): 'queued' | 'onRoad' | 'arrived' {
-  if (!cells) return 'queued'
-  const since = (i.addedAt ?? 0) - 60_000
-  const mine = (d: SelfDrive | null): d is SelfDrive => !!d?.outAt && d.outAt >= since && (!destName || sameYardName(d.to, destName))
-  // a finished drive of this queue stays in the car's list whatever the car does afterwards
-  if (selfDriveLog(cells).some((d) => mine(d) && !!d.inAt)) return 'arrived'
-  const sd = selfDriveOf(cells)
-  if (!mine(sd)) return 'queued'
-  if (sd.inAt && sd.inAt >= sd.outAt!) return 'arrived'
-  if (awaitingArrival(cells)) return 'onRoad'
-  // left, no arrival recorded, and no longer on the road
-  if (queueSite && rowSite && rowSite !== queueSite) return 'arrived' // the destination received it another way
-  // back in this queue's yard: cancelled (drive again) only if the destination never received the car — a
-  // round there that closed after this drive left AND carries a Gate-in means the trip was made (received
-  // on an older app version / by an admin edit / by a file) and the car has since come back
-  const received = tripsOf(cells).some((t) => (t.closedAt || 0) >= sd.outAt! && sameYardName(t.yard, sd.to)
-    && !!(t.gateIn || t.cells?.['Gate In Time'] || t.cells?.['Car Status Set At']))
-  return received ? 'arrived' : 'queued'
+  return readSelfDriveItem(i, cells, rowSite, queueSite, destName).state
 }
 
 /** the name of the yard a Self drive queue drives to (what the car's drive record carries as "to") */
@@ -2155,14 +2178,16 @@ export const selfDriveDestName = (q: WorkQueue): string | undefined => {
 }
 
 /**
- * A car of a Self drive queue that is still to be driven — for the driver's list. Not ticked yet, or ticked
- * by the departure reconciler but the drive was cancelled: the car stands in the queue's yard again and its
- * record reads "queued". (isQueueComplete / itemPendingIn read the tick alone and stay as they are — the
- * other boards and the archive depend on them.)
+ * A car of a Self drive queue that is still to be driven. Not ticked yet — the reconciler ticks a car the
+ * moment it leaves this yard, by this queue's drive or any other way. A ticked car comes back ONLY on
+ * positive evidence that this queue's own drive was cancelled: its drive record is this queue's, nothing
+ * received it, and it stands In Yard in the queue's yard again. (A ticked car merely reading "queued" has
+ * left some other way — offering it would send a driver out with a car that is not this queue's to move.)
+ * isQueueComplete / itemPendingIn read the tick alone and stay as they are — other boards depend on them.
  */
 export function selfDriveToDrive(q: WorkQueue, i: QueueItem, row?: { cells: Record<string, string>; site?: string | null } | null): boolean {
   if (!i.done) return true
   if (!row || hasLeftGate(row.cells) || (!!q.site && row.site !== q.site)) return false
   if (deriveCarStatus(row.cells) === 'Pre Gate-in') return false // back, but this yard's gate has not received it yet
-  return selfDriveItemState(i, row.cells, row.site, q.site, selfDriveDestName(q)) === 'queued'
+  return readSelfDriveItem(i, row.cells, row.site, q.site, selfDriveDestName(q)).cancelled
 }
