@@ -364,12 +364,12 @@ input, textarea, select, [contenteditable='true'] {
   position: fixed; inset: 0; z-index: 9998;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   padding-bottom: 6vh; overflow: hidden;
-  /* before the photo arrives: a pale wash of its tones */
-  background: linear-gradient(180deg, #f3ece0 0%, #eceef1 55%, #e6e8ec 100%);
+  /* before the photo arrives: its dusk tones */
+  background: linear-gradient(180deg, #8a6a32 0%, #4a4d55 55%, #2e333b 100%);
   font-family: 'Montserrat', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'IBM Plex Sans Thai', system-ui, sans-serif;
   animation: bootIn 0.35s ease both;
 }
-/* the yard photo behind the loading card: cover, the car row kept in view, faded under a white wash */
+/* the yard photo behind the logo: cover, the car row kept in view, at its own brightness */
 .boot-photo {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 58%;
   opacity: 0; transition: opacity 0.5s ease; user-select: none; pointer-events: none; -webkit-user-drag: none;
@@ -377,10 +377,6 @@ input, textarea, select, [contenteditable='true'] {
 /* a wide screen shows a band of the tall photo: keep the sunset horizon above the car row */
 @media (min-aspect-ratio: 1/1) { .boot-photo { object-position: 50% 36%; } }
 .boot-photo-on { opacity: 1; }
-.boot-screen::after {
-  content: ''; position: absolute; inset: 0; pointer-events: none;
-  background: rgba(255, 255, 255, 0.58);
-}
 .boot-card {
   /* the logo straight on the faded photo — no panel behind it */
   position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center;
