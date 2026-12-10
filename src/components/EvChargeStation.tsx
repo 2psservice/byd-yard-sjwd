@@ -56,7 +56,7 @@ export async function freshChargerUse(waitMs = 4000): Promise<ChargerUse> {
   const site = useYard.getState().currentSite ?? null
   const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 1)
   await Promise.race([
-    Promise.all([useEvCharging.getState().load(site, d.getTime()), useEvChargers.getState().load()]).catch(() => {}),
+    Promise.all([useEvCharging.getState().load(site, d.getTime()), useEvChargers.getState().load(60_000)]).catch(() => {}),
     new Promise<void>((r) => setTimeout(r, waitMs)),
   ])
   return chargerUseNow()
@@ -80,7 +80,8 @@ export function useEvStationLoad(): void {
       lastEvPull = { site, at: now }
       const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 1)
       useEvCharging.getState().load(site ?? null, d.getTime()).catch(() => {})
-      void useEvChargers.getState().load() // จำนวนหัวชาร์จที่แอดมินตั้ง
+      // จำนวนหัวชาร์จที่แอดมินตั้ง — แทบไม่เปลี่ยน และการเปลี่ยนมาถึงด้วยสัญญาณของมันเอง: ถามซ้ำนาน ๆ ครั้งพอ
+      void useEvChargers.getState().load(15 * 60_000)
     }
     pull()
     const onVis = () => { if (document.visibilityState === 'visible') pull() }
@@ -598,6 +599,12 @@ export function EvChargePanel({ vin, cells, unitModel, unitColor, onClose, onOpe
   const paused = open ? openPause(open) : undefined
   // a NEW car while every charger is taken: no form — the cars on the chargers are listed to be finished first
   const blocked = !open && use.full && !saving
+  // that is decided from this phone's list, and a finish made with the charger's QR sticker sends no signal —
+  // so ask the cloud before telling the worker the chargers are full (the card goes by itself if one is free)
+  const cachedFull = !open && use.full
+  const [checking, setChecking] = useState(false)
+  const recheck = async () => { setChecking(true); try { await freshChargerUse() } finally { setChecking(false) } }
+  useEffect(() => { if (cachedFull) void recheck() }, [cachedFull, vin]) // eslint-disable-line react-hooks/exhaustive-deps
   /** หยุดพัก / เริ่มชาร์จต่อ — บันทึกทันที (ไม่ต้องถ่ายรูป) แล้วกลับหน้าสแกน */
   const togglePause = () => {
     if (!open || saving) return
@@ -648,6 +655,11 @@ export function EvChargePanel({ vin, cells, unitModel, unitColor, onClose, onOpe
       // another phone started this very car meanwhile — the panel now shows its "after charge" step
       if (openChargeOf(siteChargesNow(), vin)) { setSaving(false); toast('info', `${vin.slice(-6)} เริ่มชาร์จไปแล้ว (อีกเครื่อง)`); return }
       if (u.full) { setSaving(false); toast('err', chargersFullText(u)); return }
+    }
+    if (open) {
+      // recorded on another phone / by the charger's QR while this panel was open — that record stands
+      const cur = useEvCharging.getState().charges[open.id]
+      if (cur && !isCharging(cur)) { toast('info', `${vin.slice(-6)} บันทึกหลังชาร์จไปแล้ว (${fmtEvTime(cur.afterAt)} โดย ${cur.afterBy || '—'})`); onClose(); return }
     }
     const by = useYard.getState().currentUser
     const at = Date.now()
@@ -743,6 +755,7 @@ export function EvChargePanel({ vin, cells, unitModel, unitColor, onClose, onOpe
             <div>
               <div className="text-[15px] font-bold" style={{ color: 'var(--st-damage)' }}>ชาร์จคันต่อไปไม่ได้ · หัวชาร์จเต็ม {use.used}/{use.limit} หัว</div>
               <div className="text-[12.5px] mt-0.5" style={{ color: 'var(--muted)' }}>กรุณาบันทึกหลังชาร์จคันก่อนหน้า (หรือกดหยุดพักคันที่ถอดสายแล้ว) แล้วสแกนคันนี้ใหม่</div>
+              <div className="text-[11.5px] mt-1" style={{ color: 'var(--faint)' }}>จำนวนหัวชาร์จไม่ตรงกับหน้างาน? แจ้งแอดมินให้ตั้งที่เมนู EV Charging</div>
             </div>
           </div>
           <div className="space-y-1.5">
@@ -761,7 +774,12 @@ export function EvChargePanel({ vin, cells, unitModel, unitColor, onClose, onOpe
               </button>
             ))}
           </div>
-          <button onClick={onClose} className="w-full py-3 rounded-xl text-[14px] font-bold btn justify-center">กลับ</button>
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={() => void recheck()} disabled={checking} data-ev-recheck className="py-3 rounded-xl text-[14px] font-bold btn justify-center disabled:opacity-50">
+              <RefreshCw size={15} className={checking ? 'animate-spin' : ''} /> {checking ? 'กำลังตรวจ…' : 'ตรวจสอบอีกครั้ง'}
+            </button>
+            <button onClick={onClose} className="py-3 rounded-xl text-[14px] font-bold btn justify-center">กลับ</button>
+          </div>
         </div>
       ) : (<>
       <div className="panel p-3 space-y-4">

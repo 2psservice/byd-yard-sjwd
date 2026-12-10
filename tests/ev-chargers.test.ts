@@ -68,17 +68,18 @@ describe('จำนวนหัวชาร์จ', () => {
 
 describe('ค่าที่แอดมินตั้ง (app_config) — ทุกเครื่องเห็นตรงกัน', () => {
   let cloud: Record<string, unknown> | null
-  let failSave = false
+  let failSave = false, failRead = false
   const sent: string[] = []
   beforeEach(() => {
-    cloud = null; failSave = false; sent.length = 0
+    cloud = null; failSave = false; failRead = false; sent.length = 0
     localStorage.clear()
     vi.resetModules()
     vi.doMock('../src/lib/db', () => ({
-      fetchAppConfig: async () => cloud,
+      fetchAppConfig: async () => (failRead ? null : cloud),
+      readAppConfig: async () => (failRead ? { ok: false } : { ok: true, value: cloud }),
       saveAppConfig: async (_id: string, v: Record<string, unknown>) => { if (failSave) throw new Error('offline'); cloud = v },
     }))
-    vi.doMock('../src/lib/syncBus', () => ({ onSync: () => {}, sendSync: (e: string) => { sent.push(e) } }))
+    vi.doMock('../src/lib/syncBus', () => ({ onSync: () => {}, sendSync: (e: string, p?: object) => { sent.push(e + JSON.stringify(p ?? {})) } }))
   })
   afterEach(() => { vi.doUnmock('../src/lib/db'); vi.doUnmock('../src/lib/syncBus') })
 
@@ -88,7 +89,7 @@ describe('ค่าที่แอดมินตั้ง (app_config) — ท�
     await useEvChargers.getState().save('R1', 8)
     expect(cloud).toEqual({ R2: 4, R1: 8 })
     expect(useEvChargers.getState().map).toEqual({ R2: 4, R1: 8 })
-    expect(sent).toEqual(['ev'])
+    expect(sent).toEqual(['ev{"chargers":true}']) // its own signal: ordinary charge saves do not make phones re-read the number
     expect(JSON.parse(localStorage.getItem('sjwd.evChargers')!)).toEqual({ R2: 4, R1: 8 })
     // a fresh start of the app reads the cached copy before the cloud answers
     vi.resetModules()
@@ -108,5 +109,132 @@ describe('ค่าที่แอดมินตั้ง (app_config) — ท�
     cloud = null
     await useEvChargers.getState().load()
     expect(chargerLimitOf(useEvChargers.getState().map, 'R1')).toBe(3)
+  })
+
+  it('อ่านค่าปัจจุบันจากคลาวด์ไม่ได้ = ไม่บันทึก (ไม่เอาสำเนาในเครื่องไปทับจำนวนหัวของยาร์ดอื่น)', async () => {
+    const { useEvChargers } = await import('../src/store/useEvChargers')
+    cloud = { A: 6, B: 4 } // this device has never loaded it
+    failRead = true
+    await expect(useEvChargers.getState().save('C', 3)).rejects.toThrow()
+    expect(cloud).toEqual({ A: 6, B: 4 })
+    failRead = false
+    await useEvChargers.getState().save('C', 3)
+    expect(cloud).toEqual({ A: 6, B: 4, C: 3 })
+  })
+
+  it('ค่านี้แทบไม่เปลี่ยน: ดึงซ้ำภายในช่วงที่กำหนดถูกข้าม', async () => {
+    let reads = 0
+    vi.doMock('../src/lib/db', () => ({ fetchAppConfig: async () => { reads++; return { R1: 5 } }, readAppConfig: async () => ({ ok: true, value: null }), saveAppConfig: async () => {} }))
+    const { useEvChargers } = await import('../src/store/useEvChargers')
+    await useEvChargers.getState().load(15 * 60_000)
+    await useEvChargers.getState().load(15 * 60_000)
+    await useEvChargers.getState().load(60_000)
+    expect(reads).toBe(1)
+    await useEvChargers.getState().load() // asked outright (the admin changed it)
+    expect(reads).toBe(2)
+  })
+})
+
+describe('รอบชาร์จที่เครื่องนี้ยังเห็นว่าชาร์จอยู่ แต่จบไปแล้วที่เครื่องอื่น', () => {
+  const DAY = 86_400_000
+  let rows: EvCharge[]          // the cloud's ev_charges table
+  let upserts: EvCharge[]
+  let failUpsert = false, failByIds = false
+  const NOW = new Date(2026, 11, 11, 10, 0).getTime()
+  const since = NOW - DAY
+  beforeEach(() => {
+    rows = []; upserts = []; failUpsert = false; failByIds = false
+    localStorage.clear()
+    vi.resetModules()
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW)
+    vi.doMock('../src/lib/db', () => ({
+      isConfigured: () => true, evPausesReady: () => true,
+      // the real query: rounds started since `sinceMs`, plus every round still open
+      fetchEvCharges: async (site: string | null, sinceMs: number) => rows.filter((r) => (!site || r.site === site) && (r.beforeAt >= sinceMs || !r.afterAt)).map((r) => ({ ...r })),
+      fetchEvChargesByIds: async (ids: string[]) => (failByIds ? null : rows.filter((r) => ids.includes(r.id)).map((r) => ({ ...r }))),
+      upsertEvCharge: async (c: EvCharge) => { if (failUpsert) return 'fail'; upserts.push(c); rows = [...rows.filter((r) => r.id !== c.id), { ...c }]; return 'ok' },
+    }))
+    vi.doMock('../src/lib/syncBus', () => ({ onSync: () => {}, sendSync: () => {} }))
+  })
+  afterEach(() => { vi.useRealTimers(); vi.doUnmock('../src/lib/db'); vi.doUnmock('../src/lib/syncBus') })
+  const settle = () => new Promise((r) => setTimeout(r, 0))
+
+  it('รอบเก่า (เริ่มก่อนเมื่อวาน) ที่อีกเครื่อง / QR บันทึกจบแล้ว: ไม่ค้างนับเป็นใช้หัวชาร์จ', async () => {
+    const { useEvCharging } = await import('../src/store/useEvCharging')
+    const x = ev('X1', NOW - 2.5 * DAY), y = ev('Y1', NOW - 3_600_000)
+    rows = [x, y]
+    await useEvCharging.getState().load('R1', since)
+    const list = () => Object.values(useEvCharging.getState().charges)
+    expect(chargerUse(list(), 2)).toMatchObject({ used: 2, full: true })
+    // finished with the charger's QR sticker: the row leaves BOTH of the station's queries
+    vi.setSystemTime(NOW + 60_000)
+    rows = [{ ...x, afterAt: NOW + 30_000, afterPct: 85, afterBy: 'QR', updatedAt: NOW + 30_000 }, y]
+    await useEvCharging.getState().load('R1', since)
+    expect(useEvCharging.getState().charges[x.id]).toMatchObject({ afterAt: NOW + 30_000, afterPct: 85 })
+    expect(chargerUse(list(), 2)).toMatchObject({ used: 1, full: false })
+    expect(upserts).toEqual([])
+  })
+
+  it('รอบที่ถูกลบจากคลาวด์หายจากเครื่อง · ถามคลาวด์ไม่ได้ = ไม่ทิ้งอะไร · รอบที่เพิ่งเริ่มและยังไม่ขึ้นคลาวด์ยังอยู่', async () => {
+    const { useEvCharging } = await import('../src/store/useEvCharging')
+    const x = ev('X1', NOW - 2.5 * DAY)
+    rows = [x]
+    await useEvCharging.getState().load('R1', since)
+    vi.setSystemTime(NOW + 60_000)
+    rows = []
+    failByIds = true
+    await useEvCharging.getState().load('R1', since)
+    expect(useEvCharging.getState().charges[x.id]).toBeTruthy() // no answer about it: kept
+    failByIds = false
+    await useEvCharging.getState().load('R1', since)
+    expect(useEvCharging.getState().charges[x.id]).toBeUndefined()
+    // a start saved here while the cloud is unreachable stays, and goes up on the next load
+    failUpsert = true
+    const z = ev('Z1', NOW + 60_000)
+    expect(await useEvCharging.getState().save(z)).toBe(false)
+    vi.setSystemTime(NOW + 120_000)
+    failUpsert = false
+    await useEvCharging.getState().load('R1', since); await settle()
+    expect(useEvCharging.getState().charges[z.id]).toBeTruthy()
+    expect(upserts.map((c) => c.id)).toEqual([z.id])
+    expect(useEvCharging.getState().pending).toEqual({})
+  })
+
+  it('งานค้างส่งที่เก่ากว่าของคลาวด์ถูกทิ้ง ไม่ส่งไปทับการบันทึกหลังชาร์จของเครื่องอื่น', async () => {
+    const { useEvCharging } = await import('../src/store/useEvCharging')
+    const base = pauseCharge(ev('X1', NOW - 3 * 3_600_000), 'A', NOW - 2 * 3_600_000)
+    rows = [base]
+    await useEvCharging.getState().load('R1', since)
+    // this phone resumes with no signal: saved here, queued
+    failUpsert = true
+    const resumed = resumeCharge(base, 'A', NOW)
+    expect(await useEvCharging.getState().save(resumed)).toBe(false)
+    expect(Object.keys(useEvCharging.getState().pending)).toEqual([base.id])
+    // five minutes later the car is finished from another device
+    const finished = { ...resumed, afterAt: NOW + 300_000, afterPct: 92, afterPhoto: 'a', afterBy: 'B', updatedAt: NOW + 300_000 }
+    rows = [finished]
+    vi.setSystemTime(NOW + 600_000)
+    failUpsert = false
+    await useEvCharging.getState().load('R1', since); await settle()
+    expect(upserts).toEqual([]) // the old copy was NOT sent again
+    expect(rows[0]).toMatchObject({ afterAt: NOW + 300_000, afterPct: 92 })
+    expect(useEvCharging.getState().charges[base.id]).toMatchObject({ afterAt: NOW + 300_000 })
+    expect(useEvCharging.getState().pending).toEqual({})
+    expect(onCharger(useEvCharging.getState().charges[base.id])).toBe(false)
+  })
+
+  it('งานค้างส่งที่ใหม่กว่าของคลาวด์ยังถูกส่งตามเดิม', async () => {
+    const { useEvCharging } = await import('../src/store/useEvCharging')
+    const base = ev('X1', NOW - 3_600_000)
+    rows = [base]
+    await useEvCharging.getState().load('R1', since)
+    failUpsert = true
+    const done = { ...base, afterAt: NOW, afterPct: 80, afterPhoto: 'a', afterBy: 'A', updatedAt: NOW }
+    await useEvCharging.getState().save(done)
+    vi.setSystemTime(NOW + 60_000)
+    failUpsert = false
+    await useEvCharging.getState().load('R1', since); await settle()
+    expect(upserts.map((c) => c.afterAt)).toEqual([NOW])
+    expect(rows[0].afterAt).toBe(NOW)
   })
 })

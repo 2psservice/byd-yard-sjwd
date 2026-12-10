@@ -1039,6 +1039,16 @@ export async function fetchAppConfig<T = unknown>(id: string): Promise<T | null>
   if (error) { if (error.code !== '42P01') console.error('[db] fetchAppConfig', error); return null } // 42P01 = table not migrated
   return (data?.value ?? null) as T | null
 }
+/** Like fetchAppConfig, but tells "no such row" (value null) from "could not read" — for a writer that
+ *  must not rebuild a shared row from a stale local copy when the read merely failed. */
+export async function readAppConfig<T = unknown>(id: string): Promise<{ ok: true; value: T | null } | { ok: false }> {
+  if (!isConfigured()) return { ok: false }
+  try {
+    const { data, error } = await supabase.from('app_config').select('value').eq('id', id).maybeSingle()
+    if (error) { console.error('[db] readAppConfig', error); return { ok: false } }
+    return { ok: true, value: (data?.value ?? null) as T | null }
+  } catch (e) { console.error('[db] readAppConfig', e); return { ok: false } }
+}
 /** Config rows whose id starts with `prefix`, newest id first (ids ending in a ms timestamp sort by time). */
 export async function fetchAppConfigPrefix<T = unknown>(prefix: string, limit = 200): Promise<{ id: string; value: T }[] | null> {
   if (!isConfigured()) return null
@@ -1874,6 +1884,20 @@ export async function fetchEvCharges(siteId: string | null, sinceMs: number): Pr
   }
   if (!(await pull(false)) || !(await pull(true))) return null
   return [...out.values()]
+}
+
+/** รอบชาร์จตาม id (รอบที่เครื่องนี้ยังเห็นว่าชาร์จอยู่ แต่คลาวด์ไม่ส่งมาในรายการ "ยังชาร์จ" แล้ว) —
+ *  null = ดึงไม่ได้ · id ที่ไม่อยู่ในผล = ถูกลบจากคลาวด์ */
+export async function fetchEvChargesByIds(ids: string[]): Promise<EvCharge[] | null> {
+  if (!isConfigured()) return null
+  if (!ids.length) return []
+  const out: EvCharge[] = []
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await supabase.from('ev_charges').select('*').in('id', ids.slice(i, i + 100))
+    if (error) { console.error('[db] fetchEvChargesByIds', error); return null }
+    for (const r of data ?? []) out.push(rowToEv(r))
+  }
+  return out
 }
 
 /** 'ok' = ขึ้นคลาวด์ครบ · 'no-pauses' = ขึ้นแล้วทุกช่อง ยกเว้นช่วงหยุดพัก (ตารางยังไม่มีคอลัมน์ pauses —

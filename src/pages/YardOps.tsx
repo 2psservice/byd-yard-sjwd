@@ -7023,7 +7023,9 @@ function EvView() {
     <div className="space-y-4">
       <VinInput onScan={onScan} accent={EV_ACCENT} />
       {vin
-        ? <EvChargePanel key={vin} vin={vin} cells={row?.cells ?? {}} unitModel={unit?.modelName} unitColor={unit?.color} onClose={() => setVin(null)}
+        ? <EvChargePanel key={vin} vin={vin} cells={row?.cells ?? {}} unitModel={unit?.modelName} unitColor={unit?.color}
+            // closes THIS car only: a start / resume waits on the cloud for a moment, and the worker may have opened another car by then
+            onClose={() => setVin((cur) => (cur === vin ? null : cur))}
             onOpen={(v) => { setVin(v); recordRecent('ev', v) }} />
         // a car on the charging list is already known by its charge record — open it directly, no sheet lookup
         : <EvStationHome onPick={(v) => { setVin(v); recordRecent('ev', v) }} />}
@@ -7056,8 +7058,8 @@ export function YardOps() {
   const trackingRows = useSiteRows()
   const dismissedPreGateIn = useOps(s => s.dismissed)
   const closedQueues = useOps(s => s.closed) // admin-archived lots leave the Gate-in board
-  // EV Charging: cars on the charger in this yard right now (a paused one still holds its spot) — the
-  // same number as the station's own "กำลังชาร์จ" card
+  // EV Charging: rounds still open in this yard — work the station has to finish. A paused car counts
+  // here (it still needs its after-charge record) though it does not hold a charger (lib/evChargers)
   useEvStationLoad()
   const evSite = useYard((s) => s.currentSite)
   const evCharges = useEvCharging((s) => s.charges)
