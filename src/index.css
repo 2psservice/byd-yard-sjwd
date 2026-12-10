@@ -363,11 +363,31 @@ input, textarea, select, [contenteditable='true'] {
 .boot-screen {
   position: fixed; inset: 0; z-index: 9998;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding-bottom: 6vh; background: #ffffff;
+  padding-bottom: 6vh; overflow: hidden;
+  /* before the photo arrives: a pale wash of its tones */
+  background: linear-gradient(180deg, #f3ece0 0%, #eceef1 55%, #e6e8ec 100%);
   font-family: 'Montserrat', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'IBM Plex Sans Thai', system-ui, sans-serif;
   animation: bootIn 0.35s ease both;
 }
-.boot-logo { position: relative; width: 190px; aspect-ratio: 1000 / 399; user-select: none; pointer-events: none; }
+/* the yard photo behind the loading card: cover, the car row kept in view, faded under a white wash */
+.boot-photo {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 58%;
+  opacity: 0; transition: opacity 0.5s ease; user-select: none; pointer-events: none; -webkit-user-drag: none;
+}
+/* a wide screen shows a band of the tall photo: keep the sunset horizon above the car row */
+@media (min-aspect-ratio: 1/1) { .boot-photo { object-position: 50% 36%; } }
+.boot-photo-on { opacity: 1; }
+.boot-screen::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: rgba(255, 255, 255, 0.58);
+}
+.boot-card {
+  /* the logo straight on the faded photo — no panel behind it */
+  position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center;
+}
+.boot-logo { position: relative; width: 190px; aspect-ratio: 1000 / 399; user-select: none; pointer-events: none;
+  /* a white outline around the logo so it stands off the photo */
+  filter: drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff) drop-shadow(0 0 2px rgba(255, 255, 255, 0.9)); }
 .boot-logo .bl-piece { position: absolute; inset: 0; width: 100%; height: 100%; display: block; -webkit-user-drag: none; }
 /* 2PS วิ่งเข้ามาทีละตัว (เล่นครั้งเดียวตอนเปิดแอป) */
 .boot-logo-intro .bl-piece { opacity: 0; animation: blRun 0.55s cubic-bezier(0.22, 0.9, 0.3, 1) both; }
@@ -386,7 +406,7 @@ input, textarea, select, [contenteditable='true'] {
 @keyframes blSweep { from { opacity: 0; transform: translateX(-14px) scale(0.96); } to { opacity: 1; transform: none; } }
 @keyframes blRise  { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
 /* วงหมุนเหนือโลโก้: หางไล่จากใสเป็นน้ำเงิน macOS (#007AFF) หัวมน หมุนรอบละ 0.9 วิ */
-.boot-ring { position: relative; width: 44px; height: 44px; margin-bottom: 44px; animation: bootSpin 0.9s linear infinite; }
+.boot-ring { position: relative; width: 44px; height: 44px; margin-bottom: 30px; animation: bootSpin 0.9s linear infinite; }
 .boot-ring::before {
   content: ''; position: absolute; inset: 0; border-radius: 50%;
   background: conic-gradient(from 0deg, rgba(0, 122, 255, 0) 0deg, rgba(0, 122, 255, 0.25) 120deg, #007aff 350deg);
@@ -398,11 +418,13 @@ input, textarea, select, [contenteditable='true'] {
 /* หน้า Loading ปิดตัว: จางออก */
 .boot-screen.boot-leaving { opacity: 0; transition: opacity 0.3s ease; pointer-events: none; }
 .boot-label {
-  margin-top: 22px; font-size: 12px; font-weight: 400; line-height: 1.4; letter-spacing: 0;
-  color: #86868b; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
+  margin-top: 18px; font-size: 12.5px; font-weight: 600; line-height: 1.4; letter-spacing: 0;
+  /* dark, with a white outline — reads straight on the photo */
+  color: #111114;
+  text-shadow: 1px 0 0 #fff, -1px 0 0 #fff, 0 1px 0 #fff, 0 -1px 0 #fff, 1px 1px 0 #fff, -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff, 0 0 3px #fff; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
 }
 @keyframes bootIn { from { opacity: 0; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .boot-screen { animation: none; } .boot-ring { animation-duration: 2.4s; } .boot-logo-intro .bl-piece { animation: none; opacity: 1; } .boot-logo-intro .bl-full { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .boot-photo { transition: none; } .boot-screen { animation: none; } .boot-ring { animation-duration: 2.4s; } .boot-logo-intro .bl-piece { animation: none; opacity: 1; } .boot-logo-intro .bl-full { animation: none; } }
 
 /* progress (iOS bar) */
 .track { height: 6px; border-radius: 99px; background: rgba(120, 120, 128, 0.2); overflow: hidden; }
