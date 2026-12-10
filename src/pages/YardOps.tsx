@@ -21,7 +21,7 @@ import { isAtLanePos, planLaneUpdates, recordableDrafts, laneEntryKind } from '.
 import { useTracking, useTrackingRows } from '../store/useTracking'
 import { overlayInspection } from '../lib/inspectionStatus'
 import { isDamaged, deriveCarStatus, hasLeftGate, IN_YARD_STATUSES, CAR_STATUS_META, GATE_OUT_ORIGIN_SITE_KEY, GATE_OUT_ORIGIN_AT_KEY, returningGateOut, fmtGateOutStamp, gateScannedThisRound } from '../lib/carStatus'
-import { useOps, useActiveQueues, useSiteQueues, activeProcess, itemPendingIn, stageOf, isSequenceQueue, isPreGateInQueue, seqStageOf, isQueueComplete, isEmptyQueue, isStationWorkComplete, queueTypeOf, stampStationDate, stationProgress, drivingNow, gateInArrived, gateInPendingItems, isIncomingLotItem, isSelfDriveQueue, selfDriveDest } from '../store/useOps'
+import { useOps, useActiveQueues, useSiteQueues, activeProcess, itemPendingIn, stageOf, isSequenceQueue, isPreGateInQueue, seqStageOf, isQueueComplete, isEmptyQueue, isStationWorkComplete, queueTypeOf, stampStationDate, stationProgress, drivingNow, gateInArrived, gateInPendingItems, isIncomingLotItem, isSelfDriveQueue, selfDriveDest, selfDriveItemState } from '../store/useOps'
 import type { WorkQueue, QueueItem, QueueType, QueueStage } from '../store/useOps'
 import { CarTopView } from '../components/CarTopView'
 import { LogoMark } from '../components/Logo'
@@ -42,7 +42,7 @@ import { MasterCombo } from '../components/MasterCombo'
 import { MeasurementField, TirePressureField, TIRE_WHEELS, TIRE_LABEL, joinTirePressure } from '../components/MeasurementField'
 import { DashCapture } from '../components/DashCapture'
 import { SelfDrivePanel, blankSelfDrive, selfDriveReady, type SelfDriveForm } from '../components/SelfDrivePanel'
-import { arriveCells, awaitingArrival, departCells, selfDriveOf, SD } from '../lib/selfDrive'
+import { arriveCells, awaitingArrival, departCells, openDriveMark, selfDriveOf, SD } from '../lib/selfDrive'
 import { FINAL_CHECK_TABS, realDefects, accessoryEntries } from '../lib/finalCheckList'
 import { yardLocCode, yardLocFull, blockCode, byYardLocation, LAST_LOCATION_KEY, parseYardLocCode } from '../lib/groupingImport'
 import { parseLane } from '../lib/laneImport'
@@ -98,7 +98,7 @@ import { DriverTripHistory } from '../components/DriverTripsTab'
 import { CAR_COVER_KEY, COVERED, UNCOVERED, type CarCover } from '../lib/carCover'
 import { CarReadings } from '../components/CarReadings'
 import { loadDriveSession, saveDriveSession, type SelfDriveTrip } from '../lib/driveSession'
-import { selfDriveStartCheck, selfDriveGateOut, selfDriveArrive, keepInLog, forgetOtherYardUnits, loadDestinationUnit } from '../lib/yardMove'
+import { selfDriveStartCheck, selfDriveGateOut, selfDriveArrive, keepInLog, placeAtDestination } from '../lib/yardMove'
 import { ReadingsAlert } from '../components/ReadingsAlert'
 import { v12Problem } from '../lib/voltage12'
 import { fillFromReading, readingValues } from '../lib/dashRead'
@@ -3327,10 +3327,15 @@ function DriverView() {
   // this car's Self drive job, if a Self drive queue of this yard holds it and it has not left yet
   const sdHit = useMemo(() => {
     if (!unit) return null
-    const hit = activeProcess(unit.vin, queues.filter(q => isSelfDriveQueue(q) && !!selfDriveDest(q)))
+    // "still to drive" is read off the car's own drive record, not the item's done flag: the departure
+    // reconciler ticks the item the moment the car leaves, and a drive the admin cancelled (car put back
+    // in this yard) must be startable again
+    const row = trackingRows.find(r => r.vin === unit.vin)
+    const hit = activeProcess(unit.vin, queues.filter(q => isSelfDriveQueue(q) && !!selfDriveDest(q)),
+      (q, i) => selfDriveItemState(i, row?.cells, row?.site, q.site) === 'queued')
     const dest = hit ? sites.find(x => x.id === selfDriveDest(hit.queue)) : undefined
     return hit && dest && dest.id !== currentSite ? { ...hit, dest } : null
-  }, [unit, queues, sites, currentSite])
+  }, [unit, queues, sites, currentSite, trackingRows])
   const procStage = activeProc ? stageOf(activeProc.item) : null
   // a slot proposal is needed both for the gate-in first-park AND for returning a checked car
   // a gate-in car no longer gets a planned slot (01/12: the driver parks, then types the spot) — only a car
@@ -3489,11 +3494,10 @@ function DriverView() {
     if (!res.ok) { setSdBusy(false); toast('err', res.why ?? 'บันทึกไม่สำเร็จ'); return }
     setDriving(sd.queueId, vin, undefined)
     const dest = { destId: sd.destId, destName: sd.destName }
-    const now = useYard.getState().units[vin]
-    if (res.gateFirst || res.placed) {
+    if (res.gateFirst || res.spot) {
       // the destination already received it (gateFirst) or it already has its spot — nothing to type
-      endTrip(vin, res.placed && now?.block ? `${dest.destName} · ${laneCodeOf(now)}` : undefined); setSdBusy(false)
-      finishSelfDrive(vin, dest, res.placed && now?.block && now.slot && now.row ? { block: now.block, slot: now.slot, row: now.row } : undefined, !!res.gateFirst)
+      endTrip(vin, res.spot ? `${dest.destName} · ${laneCodeOf(res.spot)}` : undefined); setSdBusy(false)
+      finishSelfDrive(vin, dest, res.spot, !!res.gateFirst)
       return
     }
     // the destination's lanes — this phone belongs to the origin and holds only its own layout
@@ -3507,7 +3511,7 @@ function DriverView() {
   /** the drive is over: the done screen, with what the car's own record says it drove and used */
   const finishSelfDrive = (v: string, dest: { destId: string; destName: string }, spot: { block: string; slot: number; row: number } | undefined, gateFirst = false) => {
     const d = selfDriveOf(useTracking.getState().rows[v]?.cells)
-    setSdDone({ vin: v, ...dest, colorHex: useYard.getState().units[v]?.colorHex, spot, driven: d?.driven ?? null, used: d?.socUsed ?? null, gateFirst })
+    setSdDone({ vin: v, ...dest, colorHex: sdCar?.colorHex, spot, driven: d?.driven ?? null, used: d?.socUsed ?? null, gateFirst })
     setSd(null); setSdArrive(false); setSdPark(null)
   }
   /** the spot the driver typed at the destination — same rules as a free drive's park, at THAT yard's lanes */
@@ -3515,28 +3519,26 @@ function DriverView() {
   const saveSdPark = async (want: { block: string; row: number; slot: number }) => {
     if (!sdPark || sdParkSaving) return
     const vinNow = sdPark.vin
+    const code = `${blockCode(want.block)}${String(want.slot).padStart(2, '0')}`
     setSdParkSaving(true)
-    let lane: Unit[]
-    try { lane = await laneFromCloudStrict(destUnits, sdPark.destId, want.block, want.slot) }
-    catch { setSdParkSaving(false); toast('err', 'อ่านแถวจากระบบไม่ได้ (สัญญาณไม่ดี) — กดบันทึกอีกครั้ง'); return }
-    setSdParkSaving(false)
-    const fresh = freeParkTarget(`${blockCode(want.block)}${String(want.slot).padStart(2, '0')}`, lane, sdPark.blocks, vinNow)
-    if (!fresh || !fresh.ok) { toast('err', fresh && !fresh.ok ? fresh.why : 'แถวนี้ใช้ไม่ได้'); return }
-    const slot = { block: fresh.block, row: fresh.row, slot: fresh.slot }
-    if (slot.row !== want.row) toast('info', `แถว ${laneCodeOf(slot)} มีรถจอดอยู่แล้ว — บันทึกเป็นคันที่ ${slot.row}`)
-    const at = Date.now()
-    // this phone's copies of the destination's other cars are not kept up to date (it only follows its own
-    // yard) — the spot was just decided on the cloud's lane, a stale copy here must not refuse it
-    forgetOtherYardUnits(sdPark.destId, vinNow)
-    // after the app was reopened on this form the destination's record of the car may not be in this phone
-    if (useYard.getState().units[vinNow]?.site !== sdPark.destId) await loadDestinationUnit(vinNow, sdPark.destId)
-    if (useYard.getState().units[vinNow]?.site !== sdPark.destId) { toast('err', 'ไม่พบข้อมูลรถในเครื่อง — กด "ใส่ตำแหน่งทีหลัง" แล้วให้คนที่ปลายทางจัดที่'); return }
-    const placed = assign(vinNow, slot, driverName, planMode, () => {
-      useTracking.getState().appendHistory(vinNow, { at, by: driverName, field: 'Location', src: 'scan', from: '', to: yardLocFull(slot) })
+    // the destination's record of the car and the cars in that lane are read from the cloud, and the spot is
+    // written straight to it (lib/yardMove) — this phone does not hold or follow the destination's yard
+    const res = await placeAtDestination({
+      vin: vinNow, destId: sdPark.destId, driver: driverName, lane: { block: want.block, slot: want.slot },
+      pick: (laneUnits) => {
+        const t = freeParkTarget(code, laneUnits, sdPark.blocks, vinNow)
+        return t && t.ok ? { ok: true, spot: { block: t.block, slot: t.slot, row: t.row } } : { ok: false, why: t && !t.ok ? t.why : 'แถวนี้ใช้ไม่ได้' }
+      },
     })
-    if (!placed) return
+    setSdParkSaving(false)
+    if (!res.ok) { toast('err', res.why); return }
+    const slot = res.spot
+    if (res.kept) toast('info', `ที่ ${sdPark.destName} จัดที่ให้รถคันนี้แล้ว: ${laneCodeOf(slot)} คันที่ ${slot.row}`)
+    else {
+      if (slot.row !== want.row) toast('info', `แถว ${laneCodeOf(slot)} มีรถจอดอยู่แล้ว — บันทึกเป็นคันที่ ${slot.row}`)
+      useTracking.getState().appendHistory(vinNow, { at: Date.now(), by: driverName, field: 'Location', src: 'scan', from: '', to: yardLocFull(slot) })
+    }
     endTrip(vinNow, `${sdPark.destName} · ${laneCodeOf(slot)}`)
-    confirmParked(vinNow)
     finishSelfDrive(vinNow, { destId: sdPark.destId, destName: sdPark.destName }, slot)
   }
   const skipSdPark = () => {
@@ -3755,8 +3757,9 @@ function DriverView() {
         ) : (
           // without the destination's layout any lane code would be accepted — do not guess
           <div className="panel p-5 text-center space-y-3" data-sd-park-nolayout>
-            <div className="text-[13.5px] font-semibold">กำลังโหลดผังลานของ {sdPark.destName}…</div>
+            <div className="text-[13.5px] font-semibold">ยังโหลดผังลานของ {sdPark.destName} ไม่ได้</div>
             <div className="text-[12px]" style={{ color: 'var(--muted)' }}>ถ้าสัญญาณไม่ดี ใส่ตำแหน่งทีหลังได้ รถ Gate-in แล้ว</div>
+            <button onClick={() => setSdPark(p => (p ? { ...p } : p))} className="w-full h-11 rounded-xl text-[13px] font-bold btn justify-center" style={{ color: 'var(--brand)' }}>โหลดผังอีกครั้ง</button>
             <button onClick={skipSdPark} className="w-full h-11 rounded-xl text-[13px] font-semibold btn justify-center">ใส่ตำแหน่งทีหลัง</button>
           </div>
         )}
@@ -3799,7 +3802,7 @@ function DriverView() {
             <div className="text-[20px] font-black tabular">{sdDone.used != null ? `${sdDone.used}%` : '—'}</div>
           </div>
         </div>
-        <button onClick={() => { forgetOtherYardUnits(sdDone.destId); setSdDone(null); setVin(null) }}
+        <button onClick={() => { setSdDone(null); setVin(null) }}
           className="w-full h-14 rounded-2xl text-[15px] font-bold flex items-center justify-center gap-2 transition-all active:scale-95"
           style={{ background: '#7c3aed', color: '#fff', boxShadow: '0 8px 24px -6px rgba(124,58,237,0.5)' }}>
           <CheckCircle2 size={20} /> เสร็จสิ้น · ขับคันต่อไป
@@ -5327,6 +5330,8 @@ function GateOutView({ day }: { day: string }) {
         at: now.getTime(), queue: false,
         gateOut: { stampText: ts, at: now.getTime(), lastLocation: lastLoc || undefined },
         cells: sdCells,
+        // marks the destination's waiting round as this drive's own (lib/selfDrive awaitingArrival)
+        after: sdCells ? openDriveMark(now.getTime()) : undefined,
       })
       if (transferred && sdCells && sdForm.photo.startsWith('data:')) useTracking.getState().setCellNoHistory(row.vin, SD.outPhoto, sdForm.photo)
     }
@@ -5350,6 +5355,8 @@ function GateOutView({ day }: { day: string }) {
         updateCell(row.vin, GATE_OUT_ORIGIN_SITE_KEY, currentSite ?? '')
         updateCell(row.vin, GATE_OUT_ORIGIN_AT_KEY, String(now.getTime()))
         startNewTrip(row.vin, { yard: transferDest!.name, keepQueueProgress: true })
+        // the fallback did not carry the Self drive departure — write it on the new waiting round
+        if (sdCells) useTracking.getState().updateCells(row.vin, { ...sdCells, ...openDriveMark(now.getTime()) })
       }
       // แปะเข้าคิวงาน Gate-in ที่ปลายทางด้วย ไม่งั้นการ์ด "Pre Gate-in" ที่นั่น
       // จะเห็นแค่ "(รอ Gate-in · ยังไม่มีคิวงาน)" เหมือนรถลอยไม่มีที่มา —

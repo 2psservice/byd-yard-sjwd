@@ -410,6 +410,9 @@ interface TrackingState {
     gateOut?: { stampText: string; at: number; lastLocation?: string }
     /** more cells written together with the Gate-out, in the same single push (Self drive departure) */
     cells?: Record<string, string>
+    /** cells put on the NEW round at the destination, in the same push — what belongs to this stay only
+     *  (round-scoped cells written before the transfer would be closed away with the old round) */
+    after?: Record<string, string>
   }) => boolean
   /** แอดมินยืนยันว่ารถ "ไม่เคยอยู่" ยาร์ด purgeSiteId (ข้อมูลมั่ว): ล้างทุกร่องรอยของยาร์ดนั้น
    *  (ป้ายออก · รอบที่ปิด · แถวรอบ) แล้วให้แถวสดเป็นของ destSiteId — ไม่ปิดรอบ ไม่สร้างประวัติปลอม
@@ -1297,6 +1300,7 @@ export const useTracking = create<TrackingState>()(
         }
         const moved = transferRow(src, destSiteId, by, sites, opts?.at ?? opts?.gateOut?.at)
         if (!moved) return false
+        if (opts?.after) moved.out = { ...moved.out, cells: { ...moved.out.cells, ...opts.after } }
         useVisits.getState().add([moved.visit])
         set({ rows: { ...get().rows, [vin]: moved.out } })
         idbPut(moved.out).catch(() => {})

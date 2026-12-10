@@ -211,9 +211,7 @@ interface YardState {
    *  124 renders and 124 upserts. */
   markDepartedMany: (vins: string[]) => void
   markTrailerArrived: (no: number, arrived?: boolean) => void
-  /** opts.siteId: receive the car at THAT yard instead of the one this phone is on (a Self drive driver
-   *  arriving at another yard) — with that yard's blocks and the cars already in its WCL from the cloud */
-  gateIn: (vin: string, opts?: { siteId?: string; blocks?: Block[]; taken?: Unit[] }) => void
+  gateIn: (vin: string) => void
   setInspected: (vin: string, v: boolean) => void
   addDamage: (vin: string, d: DamageInput) => void
   /** Defects whose cloud write never landed (retries exhausted — dead network,
@@ -990,20 +988,11 @@ export const useYard = create<YardState>()(
         }
       },
 
-      gateIn: (vin, opts) =>
+      gateIn: (vin) =>
         set((s) => {
-          const u0 = s.units[vin]
-          if (!u0) return s
+          const u = s.units[vin]
+          if (!u) return s
           const now = Date.now()
-          const site = opts?.siteId ?? s.currentSite
-          // receiving at another yard than this phone's: start from the car only, the way moveUnitsToSite opens
-          // the destination's record — nothing the origin recorded (lot, plan, last position) comes along
-          const u: Unit = opts?.siteId && u0.site !== opts.siteId
-            ? (({ lot, planMode, lastPos, assignedAt, drivingStartedAt, driver, inspected, ...rest }) => {
-                void lot; void planMode; void lastPos; void assignedAt; void drivingStartedAt; void driver; void inspected
-                return { ...rest, site: opts.siteId, status: 'EXPECTED' as const, trailer: 0 }
-              })(u0)
-            : u0
           // a fresh gate-in auto-parks straight into the universal WCL staging
           // block — Car Status reads "In Yard" immediately, no separate
           // "Gate-in" stage and no Driver hand-off; the real final slot comes
@@ -1012,7 +1001,7 @@ export const useYard = create<YardState>()(
           // occupancy must be scoped to THIS site — s.units mixes every site's
           // cars, and another yard's WCL block (same name) would otherwise
           // look occupied by cars that were never anywhere near this one
-          const siteUnits = opts?.taken ?? Object.values(s.units).filter((x) => !x.site || x.site === site)
+          const siteUnits = Object.values(s.units).filter((x) => !x.site || x.site === s.currentSite)
           // A car coming back after a gate-out is a FRESH arrival, exactly like
           // one that never left: its unit is DEPARTED (markDeparted freed the
           // slot but kept the record), and only 'EXPECTED' used to earn a
@@ -1023,11 +1012,10 @@ export const useYard = create<YardState>()(
           // ย้ายมันมาเป็น EXPECTED ให้ก็จริง แต่ถ้าเครื่องที่ยิงยังเก็บกวาดไม่ทัน
           // unit จะยังเป็น PARKED ของยาร์ดต้นทางอยู่ ต้องดูที่ "ยาร์ดไม่ตรงกัน"
           // ด้วย ไม่งั้นจะนับเป็นการสแกนซ้ำของรถที่จอดอยู่แล้ว
-          const elsewhere = !!site && !!u.site && u.site !== site
+          const elsewhere = !!s.currentSite && !!u.site && u.site !== s.currentSite
           const returning = u.status === 'DEPARTED' || elsewhere
           const arriving = u.status === 'EXPECTED' || returning
-          const blocks = opts?.blocks ?? (opts?.siteId ? s.blocksBySite[siteKey(opts.siteId)] ?? [] : curBlocks(s))
-          const slot = arriving ? nextFreeSlotInBlock(WCL_STAGING_BLOCK, blocks, siteUnits.filter((x) => x.vin !== vin)) : null
+          const slot = arriving ? nextFreeSlotInBlock(WCL_STAGING_BLOCK, curBlocks(s), siteUnits) : null
           const updated: Unit = {
             ...u,
             status: slot ? 'PARKED' : (arriving ? 'GATE_IN' : u.status),
@@ -1045,7 +1033,7 @@ export const useYard = create<YardState>()(
             // ส่วนการสแกนซ้ำรถที่จอดอยู่แล้ว ต้องไม่ไปทับของเดิม (ทั้งเวลาและชื่อ)
             gateInAt: arriving ? now : (u.gateInAt ?? now),
             gateInBy: arriving ? s.currentUser : (u.gateInBy ?? s.currentUser),
-            inspected: true, site: site ?? u.site,
+            inspected: true, site: s.currentSite ?? u.site,
           }
           db.upsertUnit(updated).catch((e) => {
             console.error('[db] gateIn', e)
@@ -2754,7 +2742,6 @@ function flushMoves() {
 
 useYard.subscribe((s, prev) => {
   if (s.units === prev.units) return
-  const yardRows = db.getUnitsMode() === 'yard_units'
   for (const vin in s.units) {
     const u = s.units[vin]
     const sig = posSig(u)
@@ -2762,10 +2749,6 @@ useYard.subscribe((s, prev) => {
     const first = prev.units[vin] === undefined
     posShared.set(vin, sig)
     if (first) continue // a car arriving from the initial load is not a move
-    // yard_units: a record of ANOTHER yard held here (a Self drive driver receiving the car at the
-    // destination with an origin phone) is not a move of this yard — announced under this yard's name,
-    // the other phones of this yard would redraw their own closed record of the car as parked here
-    if (yardRows && s.currentSite && u.site && u.site !== s.currentSite) continue
     pendingMoves.set(vin, { vin, block: u.block, row: u.row, slot: u.slot, status: u.status, at: Date.now() })
   }
   if (pendingMoves.size && !movesTimer) movesTimer = setTimeout(flushMoves, 250)

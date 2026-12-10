@@ -9,7 +9,7 @@
  * Kept in cells of the car's sheet row. None of them is trip-scoped (lib/tripHistory), so they ride along
  * when the origin yard's round is closed, and the destination fills in the arrival.
  */
-import { deriveCarStatus, GATE_OUT_ORIGIN_AT_KEY } from './carStatus'
+import { deriveCarStatus } from './carStatus'
 
 export const SD = {
   flag: 'Self Drive', from: 'Self Drive From', to: 'Self Drive To', driver: 'Self Drive Driver',
@@ -19,6 +19,8 @@ export const SD = {
   outTire: 'Self Drive Out Tire', inTire: 'Self Drive In Tire',
   // every finished self drive of the car (JSON list, oldest first) — the cells above only hold the latest
   log: 'Self Drive Log',
+  // round-scoped: "this waiting round was opened by the self drive that left at <Out At>"
+  open: 'Self Drive Open',
 } as const
 
 export interface SelfDrive {
@@ -46,25 +48,30 @@ export function selfDriveOf(cells?: Record<string, string> | null): SelfDrive | 
   return d
 }
 
-/** the departure and the yard transfer are written with the same timestamp (one write) — allow a little slack */
-const SAME_MOVE_MS = 2 * 60_000
+const sameName = (a?: string, b?: string) => (a ?? '').trim().toLowerCase().replace(/\s+/g, ' ') === (b ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
 
 /**
- * Left on a self drive and not received yet — of THIS move only.
+ * Left on a self drive and not received yet.
  *
- * The Self drive cells are not cleared when a round closes (they must ride to the destination), so a blank
+ * The Self drive cells are not cleared when a round closes (they are the record of the drive), so a blank
  * "In At" alone would stay true forever after a drive that was cancelled by the admin, received on an old
- * build, or settled by a file import — and the next ordinary Gate-in of that car, weeks later, would be
- * asked for a Self drive arrival. The car is on the road only while it still waits at a gate (Pre Gate-in)
- * AND the transfer that put it there is the drive's own (same timestamp as the transfer stamp).
+ * build, or settled by a file import — and an ordinary Gate-in of that car, weeks later, would be asked
+ * for a Self drive arrival. The car is on the road only while ALL of these hold:
+ *   - it waits at a gate (Pre Gate-in)
+ *   - that waiting round is the one this drive opened: the round-scoped mark "Self Drive Open" carries the
+ *     drive's own departure time (lib/tripHistory closes it away with the round)
+ *   - the row still belongs to the yard the car is driven to (moving it back cancels the drive)
  */
 export const awaitingArrival = (cells?: Record<string, string> | null): boolean => {
   const d = selfDriveOf(cells)
   if (!d || !d.outAt || d.inAt) return false
   if (deriveCarStatus(cells!) !== 'Pre Gate-in') return false
-  const movedAt = parseInt(cells![GATE_OUT_ORIGIN_AT_KEY] || '', 10)
-  return Number.isFinite(movedAt) && Math.abs(movedAt - d.outAt) <= SAME_MOVE_MS
+  if ((cells![SD.open] ?? '').trim() !== String(d.outAt)) return false
+  return sameName(cells!['Location yard'], d.to)
 }
+
+/** the mark put on the destination's waiting round when a self drive leaves (see awaitingArrival) */
+export const openDriveMark = (at: number): Record<string, string> => ({ [SD.open]: String(at) })
 
 export interface DashEnd {
   km: string; soc: string; photo: string; at: number

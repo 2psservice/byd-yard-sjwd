@@ -52,6 +52,7 @@ export const TRIP_SCOPED_KEYS: string[] = [
   'Gate In (Rayong yard)', 'Gate In Date', 'Gate In Time', 'Gate In Inspector',
   'Car Cover', // รถคลุมผ้า — ติ๊กตอน Gate-in ของรอบนี้
   'Gate In Via', // Self drive: the driver received the car on arrival (not the gate's own scan)
+  'Self Drive Open', // Self drive on the road: set on the destination's waiting round, gone when that round closes
   'Gate Out time stamp', 'Gate Out Date', 'Gate Out Time',
   // this visit's logistics
   'Lot transfer', 'moving date', 'Grouping  Number', 'Allocation Date',

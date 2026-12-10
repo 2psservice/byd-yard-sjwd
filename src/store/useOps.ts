@@ -1993,7 +1993,7 @@ export function queueProgress(q: WorkQueue) {
   if (isSpecialQueue(q)) return specialProgress(q)
   if (isSelfDriveQueue(q)) {
     const rows = useTracking.getState().rows
-    const done = q.items.reduce((n, i) => n + (selfDriveItemState(i, rows[i.vin]?.cells) === 'arrived' ? 1 : 0), 0)
+    const done = q.items.reduce((n, i) => n + (selfDriveItemState(i, rows[i.vin]?.cells, rows[i.vin]?.site, q.site) === 'arrived' ? 1 : 0), 0)
     return { total, done, remaining: total - done, pct: total ? Math.round((done / total) * 100) : 0 }
   }
   // count the way the STATION counts (stationProgress): a car is progress the
@@ -2113,11 +2113,15 @@ export function useOpsTotals() {
 /** Where one car of a Self drive queue is, read off the car's own Self drive cells (never the item's
  *  done flag — the departure reconciler ticks that at Gate-out): only a drive that started after the car
  *  joined this queue counts */
-export function selfDriveItemState(i: QueueItem, cells: Record<string, string> | undefined): 'queued' | 'onRoad' | 'arrived' {
+export function selfDriveItemState(
+  i: QueueItem, cells: Record<string, string> | undefined, rowSite?: string | null, queueSite?: string | null,
+): 'queued' | 'onRoad' | 'arrived' {
   const sd = cells ? selfDriveOf(cells) : null
   const since = (i.addedAt ?? 0) - 60_000
   if (!sd?.outAt || sd.outAt < since) return 'queued'
   if (sd.inAt && sd.inAt >= sd.outAt) return 'arrived'
-  // started but no longer on the road without an arrival (the admin put the car back) = not driven
-  return awaitingArrival(cells) ? 'onRoad' : 'queued'
+  if (awaitingArrival(cells)) return 'onRoad'
+  // started, no arrival recorded, and no longer on the road: back in this queue's yard = the admin
+  // cancelled it (to drive again) · anywhere else = the destination received it another way
+  return !queueSite || !rowSite || rowSite === queueSite ? 'queued' : 'arrived'
 }
