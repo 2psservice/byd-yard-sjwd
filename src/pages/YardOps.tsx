@@ -1709,92 +1709,113 @@ function DefectCard({ d, right, onOpen }: { d: Damage; right?: React.ReactNode
 }
 
 /**
- * One defect in full (Check screen, 11/12): the photos large, and every detail the record has — the same
- * bottom sheet as an EV charge's detail. Tap a photo for the full-screen viewer.
+ * A car's defects in full (Check screen, 11/12): one block per defect — the photos large and every detail the
+ * record has — stacked one under another and scrolled through, in the same bottom sheet as an EV charge's
+ * detail. Opens by itself when a scanned car has defects; `focusId` scrolls to the one a card was tapped for.
  */
-function DefectDetailSheet({ d, vin, carLine, onClose }: { d: Damage; vin: string; carLine: string; onClose: () => void }) {
-  const [view, setView] = useState<number | null>(null)
-  const photos = d.photos?.length ? d.photos : (d.photo ? [d.photo] : [])
-  const p = partBilingual(d), q = defectBilingual(d)
-  const status = d.statusRepair || 'Waiting Repair'
-  const resolved = status !== 'Waiting Repair'
+function DefectDetailSheet({ ds, focusId, vin, carLine, onClose }: { ds: Damage[]; focusId?: string; vin: string; carLine: string; onClose: () => void }) {
+  const [view, setView] = useState<{ photos: string[]; i: number } | null>(null)
+  const boxRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!focusId) return
+    const el = boxRef.current?.querySelector(`[data-defect-block="${CSS.escape(focusId)}"]`) as HTMLElement | null
+    el?.scrollIntoView({ block: 'start' })
+  }, [focusId])
   const when = (ts?: number) => (ts ? `${fmtDateTime(ts).date} ${fmtDateTime(ts).time}` : '—')
-  const repairedAt = d.repairDate ?? (d.repairHistory ?? []).filter((h) => h.status === 'Repaired').map((h) => h.at).pop()
-  const info: [string, string][] = [
-    ['พบที่', stationLabel(d)],
-    ['ผู้พบ', d.by || '—'],
-    ['วันที่พบ', when(d.at)],
-    ['Cat NG', d.categoryNG || '—'],
-    ['Cat (Repair)', d.categoryRepair || '—'],
-    ['Incharge', d.incharge || '—'],
-    ...(repairedAt || d.repairedBy ? [['ซ่อมเสร็จ', `${repairedAt ? fmtDateTime(repairedAt).date : '—'}${d.repairedBy ? ` · ${d.repairedBy}` : ''}`] as [string, string]] : []),
-    ...((d.remark || d.note) ? [['Remark', [d.remark, d.note].filter(Boolean).join(' · ')] as [string, string]] : []),
-  ]
-  const history = [...(d.repairHistory ?? [])].sort((a, b) => b.at - a.at)
+  const open = ds.filter(d => (d.statusRepair || 'Waiting Repair') === 'Waiting Repair').length
   // the viewer sits beside the backdrop, not inside it — its close button must not close this sheet too
   return createPortal(<>
     <div className="fixed inset-0 z-[80] flex items-end justify-center" style={{ background: 'rgba(15,23,42,0.45)' }} onClick={onClose}>
-      <div className="w-full max-w-md rounded-t-2xl p-4 pb-6 pop space-y-3" style={{ background: 'var(--panel)', maxHeight: '90vh', overflowY: 'auto' }}
-        onClick={(e) => e.stopPropagation()} role="dialog" aria-label={`Defect ${vin}`} data-defect-detail={d.id}>
-        <div className="flex items-start gap-2">
+      <div ref={boxRef} className="w-full max-w-md rounded-t-2xl pb-6 pop" style={{ background: 'var(--panel)', maxHeight: '90vh', overflowY: 'auto' }}
+        onClick={(e) => e.stopPropagation()} role="dialog" aria-label={`Defect ${vin}`} data-defect-detail={vin}>
+        {/* the car stays on top while the defects scroll under it */}
+        <div className="sticky top-0 z-[1] flex items-start gap-2 px-4 pt-4 pb-3" style={{ background: 'var(--panel)', borderBottom: '1px solid var(--line)' }}>
           <div className="min-w-0 flex-1">
             <div className="mono text-[15px] font-bold truncate">{vin}</div>
-            <div className="text-[12px]" style={{ color: 'var(--muted)' }}>{carLine || '—'}</div>
+            <div className="text-[12px]" style={{ color: 'var(--muted)' }}>
+              {carLine || '—'} · <b style={{ color: open ? 'var(--st-damage)' : '#15803d' }}>แผล {ds.length} รายการ{open ? ` · รอซ่อม ${open}` : ''}</b>
+            </div>
           </div>
           <button onClick={onClose} aria-label="ปิด" className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ border: '1px solid var(--line)' }}>
             <X size={15} />
           </button>
         </div>
-        <div className="flex items-start gap-2 rounded-xl p-3" style={resolved ? { background: 'rgba(22,163,74,0.06)', border: '1px solid rgba(22,163,74,0.2)' } : { background: 'rgba(239,68,68,0.05)', border: '1px solid rgba(239,68,68,0.14)' }}>
-          {resolved ? <CheckCircle2 size={17} className="shrink-0 mt-[2px]" style={{ color: '#15803d' }} /> : <AlertTriangle size={17} className="shrink-0 mt-[2px]" style={{ color: 'var(--st-damage)' }} />}
-          <div className="min-w-0 flex-1">
-            <div className="text-[15px] font-bold leading-snug" style={{ color: resolved ? '#15803d' : 'var(--st-damage)' }}>
-              {p.en} // {q.en || '—'}{isAccByd(d) && <span style={{ color: '#16a34a' }}> · ACC BYD</span>}
-            </div>
-            {(p.th !== p.en || q.th !== q.en) && <div className="text-[12.5px] mt-0.5" style={{ color: 'var(--muted)' }}>{p.th} // {q.th || '—'}</div>}
-          </div>
-          <span className="font-bold rounded-lg px-2.5 py-1.5 whitespace-nowrap shrink-0" style={{ ...defectStatusStyle(status), fontSize: 12 }}>{status}</span>
-        </div>
-        <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[13px]" data-defect-detail-info>
-          {info.map(([k, v]) => (
-            <div key={k} className="contents">
-              <div style={{ color: 'var(--muted)' }}>{k}</div>
-              <div className="font-semibold min-w-0 break-words">{v}</div>
-            </div>
-          ))}
-        </div>
-        <div>
-          <div className="text-[12px] font-bold mb-1.5" style={{ color: 'var(--muted)' }}>รูปแผล {photos.length ? `(${photos.length})` : ''}</div>
-          {photos.length ? (
-            <div className={`grid gap-2 ${photos.length === 1 ? 'grid-cols-1' : 'grid-cols-2'}`} data-defect-detail-photos>
-              {photos.map((src, i) => (
-                <button key={i} onClick={() => setView(i)} className="block w-full cursor-zoom-in" aria-label={`ดูรูปที่ ${i + 1}`}>
-                  <img src={src} alt={`รูปแผล ${i + 1}`} className="w-full rounded-xl object-cover"
-                    style={{ aspectRatio: photos.length === 1 ? '4 / 3' : '3 / 4', border: '1px solid var(--line)' }} />
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div className="rounded-xl p-4 text-center text-[12.5px]" style={{ background: 'var(--chip)', color: 'var(--muted)' }}>ไม่มีรูปของแผลนี้</div>
-          )}
-        </div>
-        {history.length > 0 && (
-          <div>
-            <div className="text-[12px] font-bold mb-1.5" style={{ color: 'var(--muted)' }}>ประวัติสถานะ</div>
-            <div className="space-y-1" data-defect-detail-history>
-              {history.map((h, i) => (
-                <div key={i} className="flex items-center gap-2 text-[12px]">
-                  <span className="font-semibold rounded-md px-1.5 py-0.5 whitespace-nowrap" style={{ ...defectStatusStyle(h.status), fontSize: 11 }}>{h.status}</span>
-                  <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--muted)' }}>{h.from ? `จาก ${h.from} · ` : ''}{h.by || '—'}</span>
-                  <span className="tabular whitespace-nowrap" style={{ color: 'var(--muted)' }}>{when(h.at)}</span>
+        <div className="px-4 pt-3 space-y-6">
+          {ds.map((d, n) => {
+            const photos = d.photos?.length ? d.photos : (d.photo ? [d.photo] : [])
+            const p = partBilingual(d), q = defectBilingual(d)
+            const status = d.statusRepair || 'Waiting Repair'
+            const resolved = status !== 'Waiting Repair'
+            const repairedAt = d.repairDate ?? (d.repairHistory ?? []).filter((h) => h.status === 'Repaired').map((h) => h.at).pop()
+            const info: [string, string][] = [
+              ['พบที่', stationLabel(d)],
+              ['ผู้พบ', d.by || '—'],
+              ['วันที่พบ', when(d.at)],
+              ['Cat NG', d.categoryNG || '—'],
+              ['Cat (Repair)', d.categoryRepair || '—'],
+              ['Incharge', d.incharge || '—'],
+              ...(repairedAt || d.repairedBy ? [['ซ่อมเสร็จ', `${repairedAt ? fmtDateTime(repairedAt).date : '—'}${d.repairedBy ? ` · ${d.repairedBy}` : ''}`] as [string, string]] : []),
+              ...((d.remark || d.note) ? [['Remark', [d.remark, d.note].filter(Boolean).join(' · ')] as [string, string]] : []),
+            ]
+            const history = [...(d.repairHistory ?? [])].sort((a, b) => b.at - a.at)
+            return (
+              <section key={d.id} className="space-y-3" data-defect-block={d.id} style={{ scrollMarginTop: 72 }}>
+                {ds.length > 1 && <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>แผลที่ {n + 1} / {ds.length}</div>}
+                <div className="flex items-start gap-2 rounded-xl p-3" style={resolved ? { background: 'rgba(22,163,74,0.06)', border: '1px solid rgba(22,163,74,0.2)' } : { background: 'rgba(239,68,68,0.05)', border: '1px solid rgba(239,68,68,0.14)' }}>
+                  {resolved ? <CheckCircle2 size={17} className="shrink-0 mt-[2px]" style={{ color: '#15803d' }} /> : <AlertTriangle size={17} className="shrink-0 mt-[2px]" style={{ color: 'var(--st-damage)' }} />}
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-bold leading-snug" style={{ color: resolved ? '#15803d' : 'var(--st-damage)' }}>
+                      {p.en} // {q.en || '—'}{isAccByd(d) && <span style={{ color: '#16a34a' }}> · ACC BYD</span>}
+                    </div>
+                    {(p.th !== p.en || q.th !== q.en) && <div className="text-[12.5px] mt-0.5" style={{ color: 'var(--muted)' }}>{p.th} // {q.th || '—'}</div>}
+                  </div>
+                  <span className="font-bold rounded-lg px-2.5 py-1.5 whitespace-nowrap shrink-0" style={{ ...defectStatusStyle(status), fontSize: 12 }}>{status}</span>
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
+                <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[13px]" data-defect-detail-info>
+                  {info.map(([k, v]) => (
+                    <div key={k} className="contents">
+                      <div style={{ color: 'var(--muted)' }}>{k}</div>
+                      <div className="font-semibold min-w-0 break-words">{v}</div>
+                    </div>
+                  ))}
+                </div>
+                <div>
+                  <div className="text-[12px] font-bold mb-1.5" style={{ color: 'var(--muted)' }}>รูปแผล {photos.length ? `(${photos.length})` : ''}</div>
+                  {photos.length ? (
+                    <div className={`grid gap-2 ${photos.length === 1 ? 'grid-cols-1' : 'grid-cols-2'}`} data-defect-detail-photos>
+                      {photos.map((src, i) => (
+                        <button key={i} onClick={() => setView({ photos, i })} className="block w-full cursor-zoom-in" aria-label={`ดูรูปที่ ${i + 1}`}>
+                          <img src={src} alt={`รูปแผล ${i + 1}`} className="w-full rounded-xl object-cover"
+                            style={{ aspectRatio: photos.length === 1 ? '4 / 3' : '3 / 4', border: '1px solid var(--line)' }} />
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl p-4 text-center text-[12.5px]" style={{ background: 'var(--chip)', color: 'var(--muted)' }}>ไม่มีรูปของแผลนี้</div>
+                  )}
+                </div>
+                {history.length > 0 && (
+                  <div>
+                    <div className="text-[12px] font-bold mb-1.5" style={{ color: 'var(--muted)' }}>ประวัติสถานะ</div>
+                    <div className="space-y-1" data-defect-detail-history>
+                      {history.map((h, i) => (
+                        <div key={i} className="flex items-center gap-2 text-[12px]">
+                          <span className="font-semibold rounded-md px-1.5 py-0.5 whitespace-nowrap" style={{ ...defectStatusStyle(h.status), fontSize: 11 }}>{h.status}</span>
+                          <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--muted)' }}>{h.from ? `จาก ${h.from} · ` : ''}{h.by || '—'}</span>
+                          <span className="tabular whitespace-nowrap" style={{ color: 'var(--muted)' }}>{when(h.at)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {n < ds.length - 1 && <div style={{ height: 1, background: 'var(--line-strong)', marginTop: 20 }} />}
+              </section>
+            )
+          })}
+        </div>
       </div>
     </div>
-    {view != null && photos.length > 0 && <PhotoLightbox photos={photos} index={view} onClose={() => setView(null)} />}
+    {view && <PhotoLightbox photos={view.photos} index={view.i} onClose={() => setView(null)} />}
   </>, document.body)
 }
 
@@ -6658,9 +6679,18 @@ function CheckView() {
   const rawUnit = useYard(s => (vin ? s.units[vin] : undefined))
   const unit = vin ? (units.find(u => u.vin === vin) ?? rawUnit ?? null) : null
   // a defect opened in full (photos large + every detail)
-  const [defectOpen, setDefectOpen] = useState<string | null>(null)
-  useEffect(() => { setDefectOpen(null) }, [vin])
-  const openDefect = defectOpen ? unit?.damages.find(d => d.id === defectOpen) : undefined
+  // the car's defects in full — opens by itself once per scan when the car has any (photos large + every detail);
+  // a card tapped later opens it at that defect. `focus` '' = from the top.
+  const [defectOpen, setDefectOpen] = useState<{ focus: string } | null>(null)
+  const sheetShownFor = useRef<string | null>(null)
+  const carDefects = useMemo(() => (unit ? openDefectsFirst(realDefects(unit.damages)) : []), [unit])
+  useEffect(() => { setDefectOpen(null); sheetShownFor.current = null }, [vin])
+  useEffect(() => {
+    // the defects may arrive from the cloud a moment after the scan — open as soon as they are there
+    if (!vin || !carDefects.length || sheetShownFor.current === vin) return
+    sheetShownFor.current = vin
+    setDefectOpen({ focus: '' })
+  }, [vin, carDefects.length])
 
   // the site-wide pull above can take a while on 17k units; the scanned car's
   // own slot should not wait for it (without the unit, the Location tab could
@@ -7020,7 +7050,7 @@ function CheckView() {
               <div className="p-3 space-y-2">
                 <PhotoLoadHint vin={unit.vin} damages={unit.damages} />
                 {openDefectsFirst(realDefects(unit.damages)).map(d => (
-                  <DefectCard key={d.id} d={d} onOpen={() => setDefectOpen(d.id)} right={
+                  <DefectCard key={d.id} d={d} onOpen={() => setDefectOpen({ focus: d.id })} right={
                     <span className="font-bold rounded-lg px-2.5 py-1.5 whitespace-nowrap shrink-0"
                       style={{ ...defectStatusStyle(d.statusRepair || 'Waiting Repair'), fontSize: 11.5 }}>
                       {d.statusRepair || 'Waiting Repair'}
@@ -7091,8 +7121,8 @@ function CheckView() {
 
         </div>
       )}
-      {openDefect && unit && (
-        <DefectDetailSheet d={openDefect} vin={unit.vin} onClose={() => setDefectOpen(null)}
+      {defectOpen && unit && carDefects.length > 0 && (
+        <DefectDetailSheet ds={carDefects} focusId={defectOpen.focus || undefined} vin={unit.vin} onClose={() => setDefectOpen(null)}
           carLine={[row?.cells['Model'] || unit.modelName, row?.cells['Color'] || unit.color].filter(Boolean).join(' · ')} />
       )}
     </div>
