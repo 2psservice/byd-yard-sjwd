@@ -6,6 +6,7 @@ import { useOps } from '../store/useOps'
 import { rowInSite } from '../lib/siteScope'
 import { PageHead, cx } from '../components/ui'
 import { DailyStockReport } from '../components/DailyStockReport'
+import { SelfDriveReport } from '../components/SelfDriveReport'
 import { DayPicker, dayKeyOf } from './Grouping'
 import {
   REPORT_MENUS, TIME_PERIODS, buildListRange, buildDefectsRange, buildTimeMatrixRange,
@@ -134,6 +135,7 @@ function OpsReportSection() {
       </div>
 
       {active.kind === 'stock' && <DailyStockReport />}
+      {active.kind === 'selfdrive' && <SelfDriveReport />}
 
       {active.kind === 'list' && (
         <div className="panel overflow-hidden">

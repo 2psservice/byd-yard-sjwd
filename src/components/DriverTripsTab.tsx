@@ -10,6 +10,8 @@ import { fetchDriverTrips } from '../lib/db'
 import { mergeTrips, tripSummary, labelTrips } from '../lib/driverTrips'
 import { LiveTrackingMap } from './LiveTrackingMap'
 import type { Trip } from '../types'
+import { SelfDriveList } from './SelfDriveCard'
+import { allSelfDrives } from '../lib/selfDrive'
 
 const dmy = (t: number) => { const d = new Date(t); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}` }
 const hm = (t: number) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
@@ -30,10 +32,14 @@ export function useCarTrips(vin: string, history?: { at?: number; field?: string
   return { trips, cloud: cloud === undefined ? 'loading' : cloud === null ? 'unavailable' : 'ok' }
 }
 
-export function DriverTripsTab({ trips, cloud }: { trips: Trip[]; cloud: 'loading' | 'ok' | 'unavailable' }) {
+export function DriverTripsTab({ trips, cloud, cells, carColor }: { trips: Trip[]; cloud: 'loading' | 'ok' | 'unavailable'; cells?: Record<string, string>; carColor?: string }) {
   const [open, setOpen] = useState<string | null>(null)
+  const sd = allSelfDrives(cells).length > 0
   return (
+    <div className="space-y-3">
+    {sd && <div className="panel-solid p-5"><SelfDriveList cells={cells} carColor={carColor} trips={trips} /></div>}
     <div className="panel-solid p-5 space-y-2" data-driver-tab>
+      {sd && trips.length > 0 && <div className="text-[12px] font-bold pb-1" style={{ color: 'var(--muted)' }}>เส้นทาง GPS ทุกเที่ยวขับ</div>}
       {trips.length === 0 ? (
         <div className="text-center text-[13px] py-6" style={{ color: 'var(--faint)' }}>
           {cloud === 'loading' ? 'กำลังโหลด…' : 'ยังไม่มีการขับ (กด เริ่มขับ ในเมนู Driver)'}
@@ -75,6 +81,7 @@ export function DriverTripsTab({ trips, cloud }: { trips: Trip[]; cloud: 'loadin
       {cloud === 'unavailable' && (
         <div className="text-[11.5px] pt-1" style={{ color: 'var(--faint)' }}>แสดงเฉพาะการขับที่บันทึกบนเครื่องนี้ — ยังเชื่อมตารางเที่ยวขับบนคลาวด์ไม่ได้</div>
       )}
+    </div>
     </div>
   )
 }

@@ -18,6 +18,8 @@ import type { Site } from '../types'
 import { quotaSafeStorage } from '../lib/persistStorage'
 import { seqPlanKey, mergeSeqItems, withPlanDay, withPlanCounts } from '../lib/seqPlan'
 import { groupNo, destPurpose, runGroupPurpose } from '../lib/groupRuns'
+import { awaitingArrival, selfDriveLog, selfDriveOf, type SelfDrive } from '../lib/selfDrive'
+import { tripsOf } from '../lib/tripHistory'
 
 /** Process stage of one vehicle within a station queue (PDI / PM / Wash …).
  *  queued → (driver delivers) at-station → (staff records) checked → (driver returns) done. */
@@ -28,7 +30,7 @@ export type QueueStage = 'queued' | 'at-station' | 'checked'
  *   PM → the next empty PM1…PM15 slot · PDI → the "PDI" date ·
  *   FINAL → "Final check date" (+ Final Status) · WASH / SPECIAL → no cell,
  *   the completion is only recorded in the car's Event log. */
-export type QueueType = 'PDI' | 'PM' | 'FINAL' | 'REPAIR' | 'WASH' | 'SPECIAL' | 'GATEIN'
+export type QueueType = 'PDI' | 'PM' | 'FINAL' | 'REPAIR' | 'WASH' | 'SPECIAL' | 'GATEIN' | 'SELFDRIVE'
 
 /** Preset work types offered on the Operation page (order = button order). */
 export const QUEUE_TYPES: { type: QueueType; name: string; th: string }[] = [
@@ -39,6 +41,9 @@ export const QUEUE_TYPES: { type: QueueType; name: string; th: string }[] = [
   // 'WASH' stays in the QueueType union for legacy queues, but is no longer
   // offered when creating a new one.
   { type: 'SPECIAL', name: 'งานพิเศษ', th: 'งานพิเศษ' },
+  // driven by a person to another yard of the app (09/12): the driver's เริ่มขับ is the Gate-out here,
+  // ถึงแล้ว is the Gate-in there (see DriverView · lib/yardMove)
+  { type: 'SELFDRIVE', name: 'Self drive', th: 'Self drive' },
 ]
 
 export interface QueueItem {
@@ -83,6 +88,9 @@ export interface QueueItem {
   printed?: { dn?: string; ir?: string }
   atWashAt?: number        // driver scan #1: car moved to Wash for sale
   atLaneAt?: number        // driver scan #2: car moved from Wash for sale to its loading lane
+  /** Self drive queue: the yard (Site.id) this car is driven to — also kept on the queue's `kind`; on the
+   *  item it survives a cloud round-trip that drops `kind`. Never `dest` (that makes a delivery run). */
+  toSite?: string
   gatedOut?: boolean       // gate-out confirmed → Car Status set to Gate-out
   /** A human UN-ticked this item — the sheet-date reconciler must not re-tick
    *  it (the manual decision outranks the Co-Inspection file's date). */
@@ -97,8 +105,16 @@ export interface WorkQueue {
   items: QueueItem[]
   site?: string // Site.id the queue was created under (queues are scoped per yard)
   type?: QueueType  // work category (PM / PDI / FINAL / WASH / SPECIAL) — drives write-back
-  kind?: 'sequence' // 'sequence' = a Grouping-to-Dealer delivery run (drives Wash → lane → gate-out)
+  /** 'sequence' = a Grouping-to-Dealer delivery run (drives Wash → lane → gate-out)
+   *  'selfdrive:<siteId>' = a Self drive queue and the yard its cars are driven to — kept in the same
+   *  `kind` column so the destination survives the cloud round-trip without a new column */
+  kind?: 'sequence' | `selfdrive:${string}`
 }
+
+/** Self drive queue → the yard (Site.id) its cars are driven to */
+export const selfDriveDest = (q: WorkQueue): string | undefined =>
+  (q.kind?.startsWith('selfdrive:') ? q.kind.slice('selfdrive:'.length) || undefined : undefined) ?? q.items?.find((i) => !!i.toSite)?.toSite
+export const isSelfDriveQueue = (q: WorkQueue): boolean => queueTypeOf(q) === 'SELFDRIVE'
 
 export const PRESET_QUEUES = ['PM', 'Wash for sale', 'PDI', 'FINAL CHECK'] as const
 
@@ -119,6 +135,10 @@ export const queuesToPersist = (queues: WorkQueue[], now: number): WorkQueue[] =
 /** Resolve a queue's work category — explicit `type` on new queues, else inferred
  *  from the name so legacy queues (created before `type` existed) still classify. */
 export function queueTypeOf(q: WorkQueue): QueueType {
+  // a Self drive queue is stored as type SPECIAL + kind 'selfdrive:<yard>' (see createTypedQueue), or is
+  // known by its items carrying the destination — checked before `type`
+  // (every item of such a queue carries it — the first one is enough; this runs on hot paths over big queues)
+  if (q.kind?.startsWith('selfdrive:') || q.type === 'SELFDRIVE' || !!q.items?.[0]?.toSite) return 'SELFDRIVE'
   if (q.type) return q.type
   // arrival lots are named "(yard · date · N)" by the importer
   if ((q.name ?? '').trim().startsWith('(')) return 'GATEIN'
@@ -166,7 +186,7 @@ export function stampStationDate(vin: string, type: QueueType, at?: number): boo
   // REPAIR/WASH/SPECIAL have no date column on the master sheet — event log only.
   // GATEIN neither: arrival is stamped by the gate station's own write (Gate In
   // Time / Inspector), and falling through here would date 'Final check date'.
-  if (type === 'REPAIR' || type === 'WASH' || type === 'SPECIAL' || type === 'GATEIN') return false
+  if (type === 'REPAIR' || type === 'WASH' || type === 'SPECIAL' || type === 'GATEIN' || type === 'SELFDRIVE') return false
   const tr = useTracking.getState()
   const row = tr.rows[vin]
   if (!row) return false
@@ -238,7 +258,7 @@ export function repairMissingStationDates(): { fixed: number; skipped: number } 
   const dirtyIds: string[] = []
   const nextQueues = useOps.getState().queues.map((q) => {
     const type = queueTypeOf(q)
-    if (isSequenceQueue(q) || type === 'REPAIR' || type === 'WASH' || type === 'SPECIAL' || type === 'GATEIN') return q
+    if (isSequenceQueue(q) || type === 'REPAIR' || type === 'WASH' || type === 'SPECIAL' || type === 'GATEIN' || type === 'SELFDRIVE') return q
     let changed = false
     const items = q.items.map((it) => {
       if (!it.checkedAt || it.stamped) return it
@@ -327,7 +347,7 @@ interface OpsState {
   /** Create a NEW typed queue (PM / PDI / FINAL / WASH / SPECIAL), auto-uniquing
    *  its display name within the site so the same type can be created many times
    *  (e.g. one PM queue per lot). Always makes a fresh queue — never dedups. */
-  createTypedQueue: (type: QueueType, name: string, by?: string, site?: string) => string
+  createTypedQueue: (type: QueueType, name: string, by?: string, site?: string, kind?: WorkQueue['kind']) => string
   removeQueue: (id: string) => void
   renameQueue: (id: string, name: string) => void
   addVins: (id: string, vins: string[]) => { added: number; dup: number }
@@ -549,7 +569,7 @@ export const useOps = create<OpsState>()(
         return id
       },
 
-      createTypedQueue: (type, name, by, site) => {
+      createTypedQueue: (type, name, by, site, kind) => {
         const siteTag = site ?? useYard.getState().currentSite ?? undefined
         // a leading "(" is reserved for auto-named Pre Gate-in queues — a custom
         // queue named "(รอบเช้า)…" would vanish from the Operation board and be
@@ -562,7 +582,10 @@ export const useOps = create<OpsState>()(
         let n = base
         for (let k = 2; taken.has(n.toLowerCase()); k++) n = `${base} ${k}`
         const id = `q${++qid}${Date.now()}`
-        set((s) => ({ queues: [...s.queues, { id, name: n, type, createdAt: Date.now(), createdBy: by, items: [], site: siteTag }] }))
+        // a device still on a build from before Self drive throws on a queue type it does not know (its
+        // badge table has no entry) — the type column therefore says SPECIAL, and `kind` says Self drive
+        const stored: QueueType = type === 'SELFDRIVE' ? 'SPECIAL' : type
+        set((s) => ({ queues: [...s.queues, { id, name: n, type: stored, createdAt: Date.now(), createdBy: by, items: [], site: siteTag, ...(kind ? { kind } : {}) }] }))
         pushQueue(get, id)
         return id
       },
@@ -601,12 +624,13 @@ export const useOps = create<OpsState>()(
             if (q.id !== id) return q
             const have = new Set(q.items.map((i) => i.vin))
             const items = [...q.items]
+            const toSite = selfDriveDest(q)
             for (const raw of vins) {
               const v = raw.trim().toUpperCase()
               if (!v) continue
               if (have.has(v)) { dup++; continue }
               have.add(v)
-              items.push({ vin: v, addedAt: Date.now(), done: false })
+              items.push({ vin: v, addedAt: Date.now(), done: false, ...(toSite ? { toSite } : {}) })
               added++
             }
             return { ...q, items }
@@ -1760,6 +1784,9 @@ export function useActiveQueues(): WorkQueue[] {
       // รถที่ "กลับมาใหม่" จริง ๆ ถูกถอดออกตั้งแต่ตอนปิดรอบแล้ว
       // (releaseFinishedRound ใน startNewTrip) ไม่ต้องมาตัดซ้ำตรงนี้
       if (isSequenceQueue(q)) return false
+      // a Self drive car waits at the destination's gate while it is on the road — that IS this queue's
+      // work in progress, not an old round
+      if (isSelfDriveQueue(q)) return false
       if (i.gatedOut) return true
       const leftAt = leftAtOf.get(i.vin)
       if (leftAt === undefined) return false   // ไม่เคยออกจากลาน → ไม่ใช่รถกลับเข้ามาใหม่
@@ -1785,8 +1812,9 @@ export function useActiveQueues(): WorkQueue[] {
       return !r || siteWorksWith(r, q.site, sites)
     }
     return queues.map((q) => {
+      // a Self drive queue keeps its cars too: leaving IS its work, the board reads on the road / arrived
       const drop = (i: QueueItem) =>
-        partIsHistory(q, i) || (!isSequenceQueue(q) && (goneHere(q, i.vin) || leftThisYard(q, i)))
+        partIsHistory(q, i) || (!isSequenceQueue(q) && !isSelfDriveQueue(q) && (goneHere(q, i.vin) || leftThisYard(q, i)))
       // a delivery run KEEPS its gated-out cars — gate-out is its final stage and
       // its progress must count up 1/17 → 17/17, not shrink
       return q.items.some(drop) ? { ...q, items: q.items.filter((i) => !drop(i)) } : q
@@ -1964,6 +1992,12 @@ export function queueProgress(q: WorkQueue) {
     return { total, done, remaining: total - done, pct: total ? Math.round((done / total) * 100) : 0 }
   }
   if (isSpecialQueue(q)) return specialProgress(q)
+  if (isSelfDriveQueue(q)) {
+    const rows = useTracking.getState().rows
+    const destName = selfDriveDestName(q)
+    const done = q.items.reduce((n, i) => n + (selfDriveItemState(i, rows[i.vin]?.cells, rows[i.vin]?.site, q.site, destName) === 'arrived' ? 1 : 0), 0)
+    return { total, done, remaining: total - done, pct: total ? Math.round((done / total) * 100) : 0 }
+  }
   // count the way the STATION counts (stationProgress): a car is progress the
   // moment its OK/NG is recorded ('checked'), not only after a driver returns
   // it to a slot — the admin board read 0/67 while the field read 3/67.
@@ -2076,4 +2110,105 @@ export function useOpsTotals() {
     for (const q of queues) { vehicles += q.items.length; done += q.items.reduce((n, i) => n + (i.done ? 1 : 0), 0) }
     return { queues: queues.length, vehicles, done, remaining: vehicles - done }
   }, [queues])
+}
+
+const sameYardName = (a?: string, b?: string) => (a ?? '').trim().toLowerCase().replace(/\s+/g, ' ') === (b ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
+
+/**
+ * Where one car of a Self drive queue is, read off the car's own record (never the item's done flag — the
+ * departure reconciler ticks that at Gate-out). Only a drive that belongs to THIS queue counts: it left
+ * after the car joined the queue, and it went to the queue's destination (`destName`) — the car's Self
+ * drive cells are shared by every Self drive it ever makes, and the next drive overwrites them, so what
+ * the cells no longer say is read from the car's finished drives (Self Drive Log) and its closed rounds.
+ *
+ *   arrived   — a drive of this queue has its arrival recorded, or the destination took the car in some
+ *               other way (an older app version, an admin edit, a file) — also long after, when the car
+ *               has moved on or come back
+ *   onRoad    — left, the destination still waits for it
+ *   queued    — not started; or `cancelled`: this queue's drive left and the car was put back in this yard
+ *               without having been received anywhere — it is to be driven again
+ */
+function readSelfDriveItem(
+  i: QueueItem, cells: Record<string, string> | undefined, rowSite?: string | null, queueSite?: string | null, destName?: string | null,
+): { state: 'queued' | 'onRoad' | 'arrived'; cancelled: boolean } {
+  const is = (state: 'queued' | 'onRoad' | 'arrived') => ({ state, cancelled: false })
+  if (!cells) return is('queued')
+  const SLACK = 60_000
+  const since = (i.addedAt ?? 0) - SLACK
+  // "to" is the yard's name at the time of the drive: a yard renamed since then matches no yard today, and
+  // such a drive is not ruled out by its name
+  const sites = useYard.getState().sites
+  const toDest = (to: string) => !destName || sameYardName(to, destName) || !sites.some((s) => sameYardName(s.name, to))
+  const mine = (d: SelfDrive | null): d is SelfDrive => !!d?.outAt && d.outAt >= since && toDest(d.to)
+  if (selfDriveLog(cells).some((d) => mine(d) && !!d.inAt)) return is('arrived')
+
+  const trips = tripsOf(cells)
+  const openedAt = (k: number) => (k > 0 ? trips[k - 1].closedAt || 0 : 0) // a round opens when the one before closes
+  const gotIn = (t: { gateIn?: string; cells?: Record<string, string> }) => !!(t.gateIn || t.cells?.['Gate In Time'] || t.cells?.['Car Status Set At'])
+  const sd = selfDriveOf(cells)
+  if (!mine(sd)) {
+    // the cells hold no drive of this queue (none yet, or a later drive has overwritten it): was the car
+    // received at the destination in a stay that began after it joined the queue?
+    if (!destName) return is('queued')
+    const before = trips.some((t, k) => openedAt(k) >= since && sameYardName(t.yard, destName) && gotIn(t))
+    const now = openedAt(trips.length) >= since && sameYardName(cells['Location yard'], destName) && deriveCarStatus(cells) !== 'Pre Gate-in'
+    return is(before || now ? 'arrived' : 'queued')
+  }
+  if (sd.inAt && sd.inAt >= sd.outAt!) return is('arrived')
+  if (awaitingArrival(cells)) return is('onRoad')
+  // left, no arrival recorded, and no longer on the road
+  if (queueSite && rowSite && rowSite !== queueSite) return is('arrived') // the destination received it another way
+  // back in this queue's yard. Any stay that began with or after this drive and was RECEIVED (whatever
+  // yard name the closed round carries — a move made by editing the yard cell labels it with the new one)
+  // means the trip was made and the car has since come back; none = the drive was cancelled
+  if (trips.some((t, k) => openedAt(k) >= sd.outAt! - SLACK && gotIn(t))) return is('arrived')
+  return { state: 'queued', cancelled: true }
+}
+
+export function selfDriveItemState(
+  i: QueueItem, cells: Record<string, string> | undefined, rowSite?: string | null, queueSite?: string | null, destName?: string | null,
+): 'queued' | 'onRoad' | 'arrived' {
+  return readSelfDriveItem(i, cells, rowSite, queueSite, destName).state
+}
+
+/** the name of the yard a Self drive queue drives to (what the car's drive record carries as "to") */
+export const selfDriveDestName = (q: WorkQueue): string | undefined => {
+  const id = selfDriveDest(q)
+  return id ? useYard.getState().sites.find((s) => s.id === id)?.name : undefined
+}
+
+/**
+ * A car of a Self drive queue that is still to be driven. Not ticked yet — the reconciler ticks a car the
+ * moment it leaves this yard, by this queue's drive or any other way. A ticked car comes back ONLY on
+ * positive evidence that this queue's own drive was cancelled: its drive record is this queue's, nothing
+ * received it, and it stands In Yard in the queue's yard again. (A ticked car merely reading "queued" has
+ * left some other way — offering it would send a driver out with a car that is not this queue's to move.)
+ * isQueueComplete / itemPendingIn read the tick alone and stay as they are — other boards depend on them.
+ */
+export function selfDriveToDrive(q: WorkQueue, i: QueueItem, row?: { cells: Record<string, string>; site?: string | null } | null): boolean {
+  if (!i.done) return true
+  if (!row || hasLeftGate(row.cells) || (!!q.site && row.site !== q.site)) return false
+  if (deriveCarStatus(row.cells) === 'Pre Gate-in') return false // back, but this yard's gate has not received it yet
+  return readSelfDriveItem(i, row.cells, row.site, q.site, selfDriveDestName(q)).cancelled
+}
+
+/**
+ * The Self drive job to offer when a driver picks a car: an un-ticked car that has not started, or a ticked
+ * one whose drive was cancelled (selfDriveToDrive). When several Self drive queues of the yard hold the car,
+ * the one it was added to LAST is the plan in force — not the oldest queue, whose destination may be the
+ * very one a drive was called off for.
+ */
+export function selfDriveOffer(
+  vin: string, queues: WorkQueue[], row?: { cells: Record<string, string>; site?: string | null } | null,
+): { queue: WorkQueue; item: QueueItem } | null {
+  let best: { queue: WorkQueue; item: QueueItem } | null = null
+  for (const q of queues) {
+    if (!isSelfDriveQueue(q) || !selfDriveDest(q)) continue
+    for (const i of q.items) {
+      if (i.vin !== vin) continue
+      const toDrive = i.done ? selfDriveToDrive(q, i, row) : selfDriveItemState(i, row?.cells, row?.site, q.site, selfDriveDestName(q)) === 'queued'
+      if (toDrive && (!best || (i.addedAt ?? 0) > (best.item.addedAt ?? 0))) best = { queue: q, item: i }
+    }
+  }
+  return best
 }

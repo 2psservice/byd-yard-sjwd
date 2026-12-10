@@ -32,6 +32,7 @@ export const TYPE_BADGE: Record<QueueType, { th: string; color: string; bg: stri
   SPECIAL: { th: 'งานพิเศษ', color: '#64748b', bg: 'rgba(100,116,139,0.12)' },
   // arrival lots never reach the Operation board (filtered out) — mapped so the record stays total
   GATEIN: { th: 'Pre Gate-in', color: '#1e40af', bg: 'rgba(37,99,235,0.12)' },
+  SELFDRIVE: { th: 'Self drive', color: '#7c3aed', bg: 'rgba(124,58,237,0.12)' },
 }
 
 export function jobStatus(i: QueueItem): JobStatus {

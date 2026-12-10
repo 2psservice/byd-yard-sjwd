@@ -37,6 +37,9 @@ interface Props {
   follow?: boolean   // pan to the latest path point each update (driving)
   compact?: boolean  // hide zoom buttons (mini map)
   rounded?: boolean
+  /** a finished route, drawn like a navigation app: a thick line in this colour on a white casing,
+   *  with a start dot and an end pin (Self drive, 09/12) */
+  routeColor?: string
 }
 
 const pill = (m: MapMarker) => {
@@ -53,7 +56,7 @@ const pill = (m: MapMarker) => {
 }
 
 export function LiveTrackingMap({
-  markers, path, focusVin, accuracy, height = 360, onSelect, follow, compact, rounded = true,
+  markers, path, focusVin, accuracy, height = 360, onSelect, follow, compact, rounded = true, routeColor,
 }: Props) {
   const elRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<any>(null)
@@ -72,6 +75,8 @@ export function LiveTrackingMap({
         const map = L.map(elRef.current, {
           center: [YARD_CENTER.lat, YARD_CENTER.lng],
           zoom: 17, zoomControl: !compact, attributionControl: false,
+          // a road route spans kilometres — whole zoom steps left it a small squiggle in the middle
+          ...(routeColor ? { zoomSnap: 0.25 } : {}),
         })
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map)
         mapRef.current = map
@@ -108,11 +113,19 @@ export function LiveTrackingMap({
     if (layersRef.current.path) { map.removeLayer(layersRef.current.path); layersRef.current.path = undefined }
     if (path && path.length > 1) {
       const latlngs = path.map((p) => [p.lat, p.lng])
-      const line = L.polyline(latlngs, { color: '#2563eb', weight: 4, opacity: 0.9, lineJoin: 'round' })
-      const start = L.circleMarker(latlngs[0], { radius: 5, color: '#16a34a', fillColor: '#16a34a', fillOpacity: 1, weight: 2 })
-      const grp = L.featureGroup([line, start]).addTo(map)
+      const line = L.polyline(latlngs, { color: routeColor ?? '#2563eb', weight: routeColor ? 6 : 4, opacity: 0.95, lineJoin: 'round', lineCap: 'round' })
+      const parts: any[] = []
+      if (routeColor) {
+        parts.push(L.polyline(latlngs, { color: '#ffffff', weight: 10, opacity: 0.9, lineJoin: 'round', lineCap: 'round' }))
+        parts.push(line)
+        parts.push(L.circleMarker(latlngs[0], { radius: 7, color: '#ffffff', fillColor: '#ffffff', fillOpacity: 1, weight: 3 }).setStyle({ color: '#111827' }))
+        parts.push(L.circleMarker(latlngs[latlngs.length - 1], { radius: 8, color: '#ffffff', fillColor: '#dc2626', fillOpacity: 1, weight: 3 }))
+      } else {
+        parts.push(line, L.circleMarker(latlngs[0], { radius: 5, color: '#16a34a', fillColor: '#16a34a', fillOpacity: 1, weight: 2 }))
+      }
+      const grp = L.featureGroup(parts).addTo(map)
       layersRef.current.path = grp
-      if (!follow) map.fitBounds(line.getBounds().pad(0.35), { maxZoom: 18 })
+      if (!follow) map.fitBounds(line.getBounds().pad(routeColor ? 0.12 : 0.35), { maxZoom: 18 })
     }
   }, [path, ready])
 

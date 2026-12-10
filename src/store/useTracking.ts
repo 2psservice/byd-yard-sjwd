@@ -408,6 +408,11 @@ interface TrackingState {
     /** Gate-out ที่ประตู (YardOps.doGateOut) — ลงค่า Gate-out + เวลาออก + ช่องจอดสุดท้าย + ประวัติ แล้วปิดรอบ/ย้ายป้ายในแถวเดียวกัน
      *  เขียนขึ้นคลาวด์ครั้งเดียว (เดิมเป็น updateCell หลายครั้ง + startNewTrip แต่ละครั้งส่งแยกกัน → แถวกลางทางที่ป้ายยังเป็นยาร์ดต้นทางหลุดไปทับได้) */
     gateOut?: { stampText: string; at: number; lastLocation?: string }
+    /** more cells written together with the Gate-out, in the same single push (Self drive departure) */
+    cells?: Record<string, string>
+    /** cells put on the NEW round at the destination, in the same push — what belongs to this stay only
+     *  (round-scoped cells written before the transfer would be closed away with the old round) */
+    after?: Record<string, string>
   }) => boolean
   /** แอดมินยืนยันว่ารถ "ไม่เคยอยู่" ยาร์ด purgeSiteId (ข้อมูลมั่ว): ล้างทุกร่องรอยของยาร์ดนั้น
    *  (ป้ายออก · รอบที่ปิด · แถวรอบ) แล้วให้แถวสดเป็นของ destSiteId — ไม่ปิดรอบ ไม่สร้างประวัติปลอม
@@ -461,7 +466,9 @@ interface TrackingState {
    *  subscribed to `rows` recomputed over the whole yard six times over, and on
    *  a phone that read as the app freezing after Save. Same per-cell history
    *  and yard-move rules as updateCell, one set / one IndexedDB put / one push. */
-  updateCells: (vin: string, patch: Record<string, string>, src?: 'scan') => void
+  /** `atSite`: write as THAT yard instead of the one this phone is on — a Self drive driver receiving the
+   *  car at the destination with a phone of the origin (lib/yardMove). Only for a row already tagged there. */
+  updateCells: (vin: string, patch: Record<string, string>, src?: 'scan', atSite?: string) => void
   /** Set a cell WITHOUT writing a history line — for system/media cells (e.g. the
    *  per-car "Vin Photo" label shot) whose value may be a huge data-URL that must
    *  never be copied into the row's Event history. */
@@ -575,7 +582,7 @@ const MAX_ROW_HISTORY = 100
 // how close together two Location moves on the SAME car by the SAME actor
 // have to land to count as one physical cascade rather than two real moves
 const LOCATION_BURST_MS = 90_000
-function withHistoryEntry(r: TrackRow, key: string, value: string, columns: Column[], by: string, src?: 'scan' | 'admin'): TrackRow {
+function withHistoryEntry(r: TrackRow, key: string, value: string, columns: Column[], by: string, src?: 'scan' | 'admin', atSite?: string): TrackRow {
   const from = r.cells[key] ?? ''
   // ── กฎเด็ดขาด: ยาร์ดที่บันทึกว่ารถออกไปแล้ว ห้ามเปลี่ยนสถานะรถคันนั้นกลับเป็น
   // "อยู่ในลาน" เอง — แถวสดเป็นของยาร์ดที่รถไปอยู่ (ปลายทางยิงรับ Pre Gate-in →
@@ -583,8 +590,11 @@ function withHistoryEntry(r: TrackRow, key: string, value: string, columns: Colu
   // ต้นทาง ถูกทิ้งเฉย ๆ ไม่แตะแถว — ก่อนหน้านี้การเขียนแบบนี้ "ดึง" รถกลับต้นทาง
   // (กฎ #504) ทำให้ต้นทางกลายเป็น In Yard ตามปลายทาง ทางแอดมิน (bulkUpdate) เท่านั้น
   // ที่ยังดึงกลับได้
+  // the yard this write speaks for — this phone's, or the destination a Self drive driver is standing in
+  const here = atSite && r.site === atSite ? atSite : useYard.getState().currentSite
   if (key === CAR_STATUS_KEY && !RELEASED_STATUSES.has(value) && src !== 'admin') {
-    const { currentSite, sites } = useYard.getState()
+    const { sites } = useYard.getState()
+    const currentSite = here
     if (currentSite && r.site !== currentSite && departedFromSite(r.cells, currentSite, sites)) return r
   }
   const cells = { ...r.cells, [key]: value }
@@ -602,7 +612,8 @@ function withHistoryEntry(r: TrackRow, key: string, value: string, columns: Colu
     delete cells[CAR_STATUS_SET_SITE_KEY]
   } else if (key === CAR_STATUS_KEY) {
     cells[CAR_STATUS_SET_AT_KEY] = String(Date.now())
-    const { currentSite, sites } = useYard.getState()
+    const { sites } = useYard.getState()
+    const currentSite = here
     if (currentSite) {
       cells[CAR_STATUS_SET_SITE_KEY] = currentSite
       // ลานนี้บันทึกไว้ว่ารถออกไปแล้ว แต่คนที่ยืนอยู่ตรงนี้ยืนยันว่ารถยังอยู่
@@ -1275,16 +1286,21 @@ export const useTracking = create<TrackingState>()(
           const cells: Record<string, string> = { ...r.cells, 'Car Status': 'Gate-out', 'Gate Out time stamp': g.stampText, 'Gate Out Time': String(g.at) }
           if (g.lastLocation) cells[LAST_LOCATION_KEY] = g.lastLocation
           const ev = (field: string, from: string, to: string): RowEvent => ({ at: g.at, by, field, from, to })
+          const extra = Object.entries(opts.cells ?? {}).filter(([k, v]) => (r.cells[k] ?? '') !== v)
+          for (const [k, v] of extra) cells[k] = v
           src = {
             ...r, cells,
             history: [...(r.history ?? []),
               ev('Car Status', r.cells['Car Status'] ?? '', 'Gate-out'),
               ev('Gate Out time stamp', r.cells['Gate Out time stamp'] ?? '', g.stampText),
+              // a dashboard photo is a data: url until it uploads — never copied into history
+              ...extra.filter(([, v]) => !v.startsWith('data:')).map(([k, v]) => ev(k, r.cells[k] ?? '', v)),
             ].slice(-MAX_ROW_HISTORY),
           }
         }
         const moved = transferRow(src, destSiteId, by, sites, opts?.at ?? opts?.gateOut?.at)
         if (!moved) return false
+        if (opts?.after) moved.out = { ...moved.out, cells: { ...moved.out.cells, ...opts.after } }
         useVisits.getState().add([moved.visit])
         set({ rows: { ...get().rows, [vin]: moved.out } })
         idbPut(moved.out).catch(() => {})
@@ -1972,7 +1988,7 @@ export const useTracking = create<TrackingState>()(
         if (cameBackFromRelease(r, next) && rowInSite(next, useYard.getState().currentSite, useYard.getState().sites)) queueReseat([vin])
       },
 
-      updateCells: (vin, patch, src) => {
+      updateCells: (vin, patch, src, atSite) => {
         const r = get().rows[vin]
         if (!r) return
         const keys = Object.keys(patch)
@@ -1980,7 +1996,7 @@ export const useTracking = create<TrackingState>()(
         const by = useYard.getState().currentUser
         const cols = get().columns
         let next: TrackRow = r
-        for (const key of keys) next = applyYardMove(withHistoryEntry(next, key, patch[key], cols, by, src), key, cols, by)
+        for (const key of keys) next = applyYardMove(withHistoryEntry(next, key, patch[key], cols, by, src, atSite), key, cols, by)
         next = { ...next, updatedAt: Date.now() }
         set({ rows: { ...get().rows, [vin]: next } })
         idbPut(next).catch(() => {})

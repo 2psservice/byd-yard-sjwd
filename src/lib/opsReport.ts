@@ -14,7 +14,7 @@ import { PM_KEYS } from './trackingColumns'
 export { isAccessoryCheckEntry } from './finalCheckList'
 import { isAccessoryCheckEntry } from './finalCheckList'
 
-export type MenuKind = 'stock' | 'list' | 'defect' | 'time'
+export type MenuKind = 'stock' | 'list' | 'defect' | 'time' | 'selfdrive'
 export interface ReportMenu { id: string; label: string; kind: MenuKind }
 
 export const REPORT_MENUS: ReportMenu[] = [
@@ -32,6 +32,7 @@ export const REPORT_MENUS: ReportMenu[] = [
   { id: 'pm',       label: 'PM',                 kind: 'list' },
   { id: 'pmdefect', label: 'PM (Defect)',        kind: 'defect' },
   { id: 'pmtime',   label: 'เช็คเวลา PM',          kind: 'time' },
+  { id: 'selfdrive', label: 'Self drive',        kind: 'selfdrive' },
 ]
 
 export interface ListRow {
