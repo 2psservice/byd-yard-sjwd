@@ -10,7 +10,13 @@ const R1 = { id: 'R1', name: 'Rayong 1', code: 'RY1', createdAt: 0 }
 const R2 = { id: 'R2', name: 'RAYONG #2(72Rai)', code: 'RY2', createdAt: 0 }
 const V = 'TESTSD00000000001'
 
-async function setup(cloud: { taken?: unknown[]; rows?: () => unknown[]; units?: () => unknown[]; upserts?: unknown[] } = {}) {
+async function setup(cloud: {
+  taken?: unknown[] | (() => unknown[]); rows?: () => unknown[]; units?: () => unknown[]; upserts?: unknown[]
+  cas?: (guard: { vin: string; from: { block?: string | null; row?: number | null; slot?: number | null } }, next: Record<string, unknown>) => unknown
+} = {}) {
+  // the stores persist to localStorage and queue ids are counter + clock: with the clock frozen, a queue left
+  // behind by an earlier test can carry the very id a new one gets
+  localStorage.clear()
   vi.resetModules(); localStorage.clear()
   vi.doMock('../src/lib/supabase', () => ({
     isConfigured: () => true,
@@ -19,15 +25,20 @@ async function setup(cloud: { taken?: unknown[]; rows?: () => unknown[]; units?:
   vi.doMock('../src/lib/db', async (orig) => ({
     ...(await orig<object>()), isConfigured: () => true,
     upsertVisits: async () => {}, insertVisitsIfAbsent: async (vs: { id: string }[]) => new Set(vs.map((v) => v.id)), upsertTrackingRows: async () => {}, bulkUpsert: async () => {}, deleteTrackingRows: async () => {},
-    fetchTrackingRows: async () => [], countTrackingRows: async () => 0, upsertUnit: async (u: unknown) => { cloud.upserts?.push(u) }, upsertOpsQueue: async () => {},
+    fetchTrackingRows: async () => [], countTrackingRows: async () => 0, upsertUnit: async (u: unknown) => { cloud.upserts?.push(u) },
+    // the conditional write (lib/db): lands unless the test says the record has changed meanwhile
+    updatePlacementIfUnchanged: async (guard: never, next: never) => (cloud.cas ? cloud.cas(guard, next) : (cloud.upserts?.push(next), { applied: true })), upsertOpsQueue: async () => {},
     fetchTrackingRowsByVins: async () => (cloud.rows ? cloud.rows() : []), fetchBlocks: async () => [],
-    fetchUnitsInLane: async (_site: string, slot: number) => ((cloud.taken ?? []) as { slot: number }[]).filter((u) => u.slot === slot),
+    fetchUnitsInLane: async (_site: string, slot: number) => ((typeof cloud.taken === 'function' ? cloud.taken() : cloud.taken ?? []) as { slot: number }[]).filter((u) => u.slot === slot),
     fetchUnitsByVins: async () => (cloud.units ? cloud.units() : []),
   }))
   const { useTracking } = await import('../src/store/useTracking')
   const { useYard } = await import('../src/store/useYard')
   const ops = await import('../src/store/useOps')
   const move = await import('../src/lib/yardMove')
+  // an earlier test's stores are still alive and may save their queues (late timers) between the clear above
+  // and this store reading its saved state — start from no queues whatever was read
+  ops.useOps.setState({ queues: [] })
   useYard.setState({ sites: [R1, R2], currentSite: 'R1', currentUser: 'driver A' })
   useTracking.setState({ loaded: true, rows: { [V]: { vin: V, site: 'R1', history: [], updatedAt: 1_000, cells: { Vin: V, 'Car Status': 'In Yard', 'Location yard': R1.name, 'Gate In (Rayong yard)': '01/12/2026', Mileage: '9' } } } })
   useYard.setState({ units: { [V]: { vin: V, model: 'atto2', modelName: 'BYD ATTO 2', color: 'BLACK', category: 'EXPORT', status: 'PARKED', trailer: 0, damages: [], block: 'A', row: 1, slot: 3, site: 'R1', lot: 'L7' } as never } })
@@ -212,20 +223,20 @@ describe('the destination\'s record of the car is read from and written to the c
       taken: [{ vin: 'OTHER', site: 'R2', status: 'PARKED', block: 'A', slot: 5, row: 1 }],
     })
     const pick = (lane: { row?: number }[]) => ({ ok: true as const, spot: { block: 'A', slot: 5, row: lane.length + 1 } })
-    const ok = await move.placeAtDestination({ vin: V, destId: 'R2', driver: 'driver A', lane: { block: 'A', slot: 5 }, pick })
+    const ok = await move.placeAtDestination({ vin: V, destId: 'R2', driver: 'driver A', lane: { block: 'A', slot: 5 }, pick, settleMs: 0 })
     expect(ok).toMatchObject({ ok: true, spot: { block: 'A', slot: 5, row: 2 } }) // the cloud's lane already holds one car
     expect(upserts.at(-1)).toMatchObject({ vin: V, site: 'R2', status: 'PARKED', block: 'A', slot: 5, row: 2, driver: 'driver A' })
     // the destination's own driver parked it first
     cloudUnit = dest({ status: 'PARKED', block: 'B', slot: 2, row: 1 })
     upserts.length = 0
-    const kept = await move.placeAtDestination({ vin: V, destId: 'R2', driver: 'driver A', lane: { block: 'A', slot: 5 }, pick })
+    const kept = await move.placeAtDestination({ vin: V, destId: 'R2', driver: 'driver A', lane: { block: 'A', slot: 5 }, pick, settleMs: 0 })
     expect(kept).toMatchObject({ ok: true, kept: true, spot: { block: 'B', slot: 2, row: 1 } })
     expect(upserts).toEqual([])
     // not received yet / no answer
     cloudUnit = dest({ status: 'EXPECTED' })
-    expect((await move.placeAtDestination({ vin: V, destId: 'R2', driver: 'driver A', lane: { block: 'A', slot: 5 }, pick })).ok).toBe(false)
+    expect((await move.placeAtDestination({ vin: V, destId: 'R2', driver: 'driver A', lane: { block: 'A', slot: 5 }, pick, settleMs: 0 })).ok).toBe(false)
     fail = true
-    expect((await move.placeAtDestination({ vin: V, destId: 'R2', driver: 'driver A', lane: { block: 'A', slot: 5 }, pick })).ok).toBe(false)
+    expect((await move.placeAtDestination({ vin: V, destId: 'R2', driver: 'driver A', lane: { block: 'A', slot: 5 }, pick, settleMs: 0 })).ok).toBe(false)
     expect(upserts).toEqual([])
   })
 
@@ -256,6 +267,219 @@ describe('the destination\'s record of the car is read from and written to the c
     expect(ops.selfDriveItemState(item, back, 'R1', 'R1')).toBe('queued')
     const received = { ...onRoad.cells, 'Car Status': 'In Yard' }
     expect(ops.selfDriveItemState(item, received, 'R2', 'R1')).toBe('arrived')
+  })
+})
+
+describe('Self drive: two people, one moment', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-09T03:00:00Z')) })
+  afterEach(() => { vi.useRealTimers(); vi.resetModules() })
+  const dest = (over: Record<string, unknown>) => ({ vin: V, model: 'atto2', modelName: 'BYD ATTO 2', color: 'BLACK', category: 'EXPORT', trailer: 0, damages: [], site: 'R2', status: 'EXPECTED', importedAt: 1, ...over })
+  const T0 = new Date('2026-12-09T03:00:00Z').getTime()
+
+  it('the destination record says the gate received the car during this drive, its row not here yet → the driver writes nothing', async () => {
+    const upserts: unknown[] = []
+    const { useTracking, ops, move } = await setup({ upserts, units: () => [dest({ status: 'PARKED', block: 'WCL', slot: 1, row: 1, gateInBy: 'guard B', gateInAt: T0 + 30 * 60_000 })] })
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    upserts.length = 0
+    vi.setSystemTime(new Date('2026-12-09T03:31:00Z'))
+    const res = await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '74') })
+    expect(res).toMatchObject({ ok: true, gateFirst: true, spot: { block: 'WCL', slot: 1, row: 1 } })
+    expect(upserts).toEqual([])
+    const r = useTracking.getState().rows[V]
+    expect(r.cells['Car Status']).toBe('Pre Gate-in') // the gate's own row brings the arrival
+    expect(r.cells['Gate In Via']).toBeUndefined()
+    expect(r.cells['Gate In Inspector']).toBeUndefined()
+    expect(r.cells['Self Drive In Km']).toBeFalsy()
+    // the arrival lot is the gate's to tick
+    expect(ops.useOps.getState().queues.find((q) => ops.isPreGateInQueue(q) && q.site === 'R2')!.items[0].done).toBeFalsy()
+  })
+
+  it('the gate\'s row reaches this phone while the destination record is being read → what the gate wrote stays', async () => {
+    const holder: { tr?: { getState: () => { updateCells: (...a: unknown[]) => void } } } = {}
+    const { useTracking, move } = await setup({
+      units: () => {
+        // lands mid-read (realtime): the guard's Gate-in with his own reading
+        if (holder.tr) holder.tr.getState().updateCells(V, { 'Car Status': 'In Yard', 'Gate In Inspector': 'guard B', 'Gate In Time': String(Date.now()), 'Self Drive In Km': '30', 'Self Drive In At': String(Date.now()) }, undefined, 'R2')
+        return [dest({ status: 'PARKED', block: 'WCL', slot: 1, row: 1, gateInBy: 'guard B', gateInAt: Date.now() })]
+      },
+    })
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    vi.setSystemTime(new Date('2026-12-09T03:31:00Z'))
+    holder.tr = useTracking as never
+    const res = await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '74') })
+    expect(res).toMatchObject({ ok: true, gateFirst: true })
+    const r = useTracking.getState().rows[V]
+    expect(r.cells['Gate In Inspector']).toBe('guard B')
+    expect(r.cells['Gate In Via']).toBeUndefined()
+    expect(r.cells['Self Drive In Km']).toBe('30')
+  })
+
+  it('the driver\'s own earlier write (answer lost) or a record from an earlier stay does not stop the arrival', async () => {
+    let cloudUnit: unknown = dest({ status: 'GATE_IN', gateInBy: 'driver A', gateInAt: T0 + 30 * 60_000 })
+    const { useTracking, move } = await setup({ units: () => [cloudUnit] })
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    vi.setSystemTime(new Date('2026-12-09T03:31:00Z'))
+    const res = await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '74') })
+    expect(res).toMatchObject({ ok: true })
+    expect(res.gateFirst).toBeFalsy()
+    expect(useTracking.getState().rows[V].cells['Gate In Via']).toBe('Self drive')
+
+    // a second car-life: the record at the destination is a stale "received" one from before this drive
+    vi.resetModules()
+    cloudUnit = dest({ status: 'PARKED', block: 'A', slot: 2, row: 1, gateInBy: 'guard B', gateInAt: T0 - 5 * 86_400_000 })
+    const b = await setup({ units: () => [cloudUnit] })
+    vi.setSystemTime(new Date('2026-12-09T04:00:00Z'))
+    b.move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    vi.setSystemTime(new Date('2026-12-09T04:31:00Z'))
+    const res2 = await b.move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '74') })
+    expect(res2.gateFirst).toBeFalsy()
+    expect(b.useTracking.getState().rows[V].cells['Car Status']).toBe('In Yard')
+  })
+
+  it('the gate saves its Gate-in between this phone\'s read and its write → the gate\'s record stands', async () => {
+    const upserts: unknown[] = []
+    let cloudUnit: unknown = dest({})
+    const { useTracking, move } = await setup({
+      upserts, units: () => [cloudUnit],
+      cas: () => { cloudUnit = dest({ status: 'PARKED', block: 'WCL', slot: 1, row: 2, gateInBy: 'guard B', gateInAt: Date.now() }); return { applied: false, current: { block: 'WCL', slot: 1, row: 2 } } },
+    })
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    upserts.length = 0
+    vi.setSystemTime(new Date('2026-12-09T03:31:00Z'))
+    const res = await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '74') })
+    expect(res).toMatchObject({ ok: true, gateFirst: true, spot: { block: 'WCL', slot: 1, row: 2 } })
+    expect(upserts).toEqual([])
+    expect(useTracking.getState().rows[V].cells['Gate In Via']).toBeUndefined()
+  })
+
+  it('a write that did not reach the cloud is a failure, not a Gate-in', async () => {
+    const { useTracking, move } = await setup({ units: () => [dest({})], cas: () => ({ applied: true, transportError: true }) })
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    const res = await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '74') })
+    expect(res.ok).toBe(false)
+    expect(useTracking.getState().rows[V].cells['Car Status']).toBe('Pre Gate-in')
+  })
+
+  it('two cars saved into one lane at the same moment end on different spots; first recorded keeps it', async () => {
+    const V2 = 'LC0CE4CB9T4000778'
+    // one cloud for both phones
+    const cloud: Record<string, Record<string, unknown>> = {
+      [V]: dest({ status: 'GATE_IN' }), [V2]: dest({ vin: V2, status: 'GATE_IN' }),
+      OTHER: dest({ vin: 'OTHER', status: 'PARKED', block: 'A', slot: 5, row: 1, parkedAt: 5 }),
+    }
+    let asked = ''
+    const { move } = await setup({
+      units: () => [cloud[asked]],
+      taken: () => Object.values(cloud).filter((u) => !!u.block),
+      cas: (guard, next) => {
+        const cur = cloud[guard.vin]
+        const same = (cur.block ?? null) === (guard.from.block ?? null) && (cur.row ?? null) === (guard.from.row ?? null) && (cur.slot ?? null) === (guard.from.slot ?? null)
+        if (!same) return { applied: false, current: { block: cur.block, row: cur.row, slot: cur.slot } }
+        cloud[guard.vin] = { ...next }
+        return { applied: true }
+      },
+    })
+    // both phones read the lane before either write lands: both pick คันที่ 2
+    const place = (vin: string) => { asked = vin; return move.placeAtDestination({
+      vin, destId: 'R2', driver: 'driver ' + vin.slice(-1), lane: { block: 'A', slot: 5 }, depth: 8, settleMs: 20,
+      pick: () => ({ ok: true as const, spot: { block: 'A', slot: 5, row: 2 } }),
+    }) }
+    const first = place(V)
+    await new Promise((r) => setTimeout(r, 0))
+    vi.setSystemTime(new Date('2026-12-09T03:00:01Z'))
+    const second = place(V2)
+    const [a, b] = await Promise.all([first, second])
+    expect(a).toMatchObject({ ok: true, spot: { block: 'A', slot: 5, row: 2 } })
+    expect(b).toMatchObject({ ok: true, spot: { block: 'A', slot: 5, row: 3 } }) // the later one moved itself
+    expect(cloud[V]).toMatchObject({ row: 2 })
+    expect(cloud[V2]).toMatchObject({ row: 3, status: 'PARKED' })
+    expect(cloud.OTHER).toMatchObject({ row: 1 }) // no other car is ever touched
+  })
+
+  it('the spot the destination gave between the read and the write is kept', async () => {
+    const { move } = await setup({ units: () => [dest({ status: 'GATE_IN' })], cas: () => ({ applied: false, current: { block: 'B', slot: 2, row: 4 } }) })
+    const res = await move.placeAtDestination({ vin: V, destId: 'R2', driver: 'driver A', lane: { block: 'A', slot: 5 }, settleMs: 0, pick: () => ({ ok: true as const, spot: { block: 'A', slot: 5, row: 1 } }) })
+    expect(res).toMatchObject({ ok: true, kept: true, spot: { block: 'B', slot: 2, row: 4 } })
+  })
+})
+
+describe('Self drive queue: which drive is this queue\'s', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-09T03:00:00Z')) })
+  afterEach(() => { vi.useRealTimers(); vi.resetModules() })
+  const R3 = { id: 'R3', name: 'Rayong 3', code: 'RY3' }
+  const newQueue = (ops: Awaited<ReturnType<typeof setup>>['ops'], site: string, destId: string) => {
+    const id = ops.useOps.getState().createTypedQueue('SELFDRIVE', `Self drive → ${destId}`, 'admin', site, `selfdrive:${destId}`)
+    ops.useOps.getState().addVins(id, [V])
+    return () => ops.useOps.getState().queues.find((x) => x.id === id)!
+  }
+  const state = (ops: Awaited<ReturnType<typeof setup>>['ops'], useTracking: Awaited<ReturnType<typeof setup>>['useTracking'], q: ReturnType<ReturnType<typeof newQueue>>) => {
+    const r = useTracking.getState().rows[V]
+    return ops.selfDriveItemState(q.items[0], r.cells, r.site, q.site, ops.selfDriveDestName(q))
+  }
+
+  it('received at the destination without the arrival, then sent back days later: the old queue does not offer the car again', async () => {
+    const { useTracking, ops, move } = await setup()
+    const q = newQueue(ops, 'R1', 'R2')
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    expect(state(ops, useTracking, q())).toBe('onRoad')
+    // Rayong 2 takes it in the ordinary way (an old-build gate phone): no Self drive arrival
+    vi.setSystemTime(new Date('2026-12-09T03:40:00Z'))
+    useTracking.getState().updateCells(V, { 'Car Status': 'In Yard', 'Gate In (Rayong yard)': '09/12/2026', 'Gate In Time': String(Date.now()) }, undefined, 'R2')
+    expect(state(ops, useTracking, q())).toBe('arrived')
+    // three days later it comes back by an ordinary transfer and Rayong 1's gate receives it
+    vi.setSystemTime(new Date('2026-12-12T03:00:00Z'))
+    useTracking.getState().transferToYard(V, 'R1', { queue: false, gateOut: { stampText: '12/12/2026 10:00', at: Date.now() } })
+    expect(state(ops, useTracking, q())).toBe('arrived')
+    useTracking.getState().updateCells(V, { 'Car Status': 'In Yard', 'Gate In (Rayong yard)': '12/12/2026' }, undefined, 'R1')
+    expect(state(ops, useTracking, q())).toBe('arrived')
+    expect(ops.selfDriveToDrive(q(), { ...q().items[0], done: true }, useTracking.getState().rows[V])).toBe(false)
+  })
+
+  it('a cancelled drive (moved back, never received there) is to drive again — and is back in the driver\'s list', async () => {
+    const { useTracking, ops, move } = await setup()
+    const q = newQueue(ops, 'R1', 'R2')
+    expect(ops.selfDriveToDrive(q(), q().items[0], useTracking.getState().rows[V])).toBe(true)
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    const ticked = () => ({ ...q().items[0], done: true, gatedOut: true }) // what the departure reconciler does
+    expect(ops.selfDriveToDrive(q(), ticked(), useTracking.getState().rows[V])).toBe(false) // on the road
+    // the admin cancels: the car is moved back; Rayong 1's gate has not scanned it yet
+    vi.setSystemTime(new Date('2026-12-09T03:20:00Z'))
+    useTracking.getState().transferToYard(V, 'R1', { queue: false })
+    expect(ops.selfDriveToDrive(q(), ticked(), useTracking.getState().rows[V])).toBe(false)
+    useTracking.getState().updateCells(V, { 'Car Status': 'In Yard', 'Gate In (Rayong yard)': '09/12/2026' }, undefined, 'R1')
+    expect(state(ops, useTracking, q())).toBe('queued')
+    expect(ops.selfDriveToDrive(q(), ticked(), useTracking.getState().rows[V])).toBe(true)
+    // and the second drive runs through
+    expect(await move.selfDriveStartCheck(V, 'R1')).toEqual({ ok: true })
+    vi.setSystemTime(new Date('2026-12-09T03:30:00Z'))
+    expect(move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })).toBe(true)
+    expect(state(ops, useTracking, q())).toBe('onRoad')
+  })
+
+  it('another queue\'s drive is not this queue\'s: a finished drive stays finished, a return queue is not "arrived" by the outbound drive', async () => {
+    const { useTracking, useYard, ops, move } = await setup()
+    useYard.setState({ sites: [R1, R2, R3] })
+    const a = newQueue(ops, 'R1', 'R2')
+    const back = newQueue(ops, 'R2', 'R1') // planned before the outbound drive
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    vi.setSystemTime(new Date('2026-12-09T03:40:00Z'))
+    expect((await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: form('31', '74') })).ok).toBe(true)
+    expect(state(ops, useTracking, a())).toBe('arrived')
+    expect(state(ops, useTracking, back())).toBe('queued') // still to be driven back
+    // the car returns to Rayong 1 and a NEW queue sends it to Rayong 3; that drive is then cancelled
+    vi.setSystemTime(new Date('2026-12-10T03:00:00Z'))
+    useTracking.getState().transferToYard(V, 'R1', { queue: false, gateOut: { stampText: '10/12/2026 10:00', at: Date.now() } })
+    useTracking.getState().updateCells(V, { 'Car Status': 'In Yard', 'Gate In (Rayong yard)': '10/12/2026' }, undefined, 'R1')
+    const b = newQueue(ops, 'R1', 'R3')
+    vi.setSystemTime(new Date('2026-12-10T04:00:00Z'))
+    expect(move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R3', driver: 'driver A', form: form('40', '70') })).toBe(true)
+    expect(state(ops, useTracking, a())).toBe('arrived') // not "on the road" again
+    expect(state(ops, useTracking, b())).toBe('onRoad')
+    vi.setSystemTime(new Date('2026-12-10T04:10:00Z'))
+    useTracking.getState().transferToYard(V, 'R1', { queue: false })
+    useTracking.getState().updateCells(V, { 'Car Status': 'In Yard', 'Gate In (Rayong yard)': '10/12/2026' }, undefined, 'R1')
+    expect(state(ops, useTracking, a())).toBe('arrived') // the old queue does not come back
+    expect(state(ops, useTracking, b())).toBe('queued')
   })
 })
 

@@ -507,7 +507,7 @@ function QueueDetail({ q, onClose }: { q: WorkQueue; onClose: () => void }) {
                 const out = it.gatedOut === true // car has left the yard — closed work
                 if (sdQueue) {
                   const r = rows.find((x) => x.vin === it.vin)
-                  const st = selfDriveItemState(it, r?.cells, r?.site, q.site)
+                  const st = selfDriveItemState(it, r?.cells, r?.site, q.site, sdDest)
                   const pill = st === 'arrived' ? { t: `ถึง ${sdDest ?? ''} แล้ว`, c: 'var(--st-yard)', bg: 'rgba(34,197,94,0.12)' }
                     : st === 'onRoad' ? { t: 'กำลังขับ · บนถนน', c: '#7c3aed', bg: 'rgba(124,58,237,0.12)' }
                     : { t: 'รอคนขับ', c: '#d97706', bg: 'rgba(234,179,8,0.14)' }

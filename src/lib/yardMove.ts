@@ -27,6 +27,7 @@ import { hasLeftGate, deriveCarStatus } from './carStatus'
 import { siteIdForLocation } from './siteScope'
 import { arriveCells, awaitingArrival, departCells, logCurrentDrive, openDriveMark, selfDriveOf, SD } from './selfDrive'
 import { matchModel, paintHex } from './sampleData'
+import { laterCarMove } from './freePark'
 import type { Unit } from '../types'
 
 /** who received the car this round — a driver's Self drive arrival vs the gate's own scan */
@@ -135,13 +136,25 @@ function mirrorLocally(u: Unit): void {
   if (useYard.getState().units[u.vin]) useYard.setState((st) => ({ units: { ...st.units, [u.vin]: u } }))
 }
 
-/** Receive the car at the destination (no spot yet). Waits for the cloud both ways. */
-async function receiveUnitAt(vin: string, destId: string, driver: string, at: number): Promise<{ ok: true; spot?: Spot } | { ok: false; why: string }> {
+type Received =
+  | { ok: true; spot?: Spot; /** who gated the car in on the destination's record, and when (set when that record was kept as found) */ by?: string; at?: number }
+  | { ok: false; why: string }
+
+const RECEIVE_FAILED = 'บันทึกรถเข้าลานปลายทางไม่สำเร็จ (สัญญาณไม่ดี) — กดอีกครั้ง'
+
+/**
+ * Receive the car at the destination (no spot yet). Waits for the cloud both ways.
+ * A record the destination has already received is kept exactly as it is. Otherwise the write only lands
+ * while the record still stands where it was read (compare-and-set on its spot): a Gate-in that the
+ * destination's own gate saved in between wins, and is reported back like any record found received.
+ */
+async function receiveUnitAt(vin: string, destId: string, driver: string, at: number): Promise<Received> {
   let cloud: Unit | undefined
   try { cloud = await readDestUnit(vin, destId) }
   catch { return { ok: false, why: 'อ่านข้อมูลรถของยาร์ดปลายทางไม่ได้ (สัญญาณไม่ดี) — กดอีกครั้ง' } }
+  const kept = (u: Unit): Received => ({ ok: true, spot: spotOf(u), by: u.gateInBy ?? '', at: u.gateInAt })
   // the destination has already received (or placed) the car — its record stays exactly as it is
-  if (cloud && !notReceived(cloud)) return { ok: true, spot: spotOf(cloud) }
+  if (cloud && !notReceived(cloud)) return kept(cloud)
   const base = cloud ?? freshDestUnit(vin, destId)
   if (!base) return { ok: false, why: 'ไม่พบข้อมูลรถคันนี้' }
   const next: Unit = {
@@ -150,24 +163,50 @@ async function receiveUnitAt(vin: string, destId: string, driver: string, at: nu
     driver: undefined, assignedAt: undefined, drivingStartedAt: undefined,
     gateInAt: at, gateInBy: driver, inspected: true, importedAt: base.importedAt || at,
   }
-  try { await db.upsertUnit(next) }
-  catch { return { ok: false, why: 'บันทึกรถเข้าลานปลายทางไม่สำเร็จ (สัญญาณไม่ดี) — กดอีกครั้ง' } }
+  if (!cloud) {
+    try { await db.upsertUnit(next) } catch { return { ok: false, why: RECEIVE_FAILED } }
+  } else {
+    let res: Awaited<ReturnType<typeof db.updatePlacementIfUnchanged>>
+    try { res = await db.updatePlacementIfUnchanged({ vin, from: { block: cloud.block, row: cloud.row, slot: cloud.slot } }, next) }
+    catch { return { ok: false, why: RECEIVE_FAILED } }
+    if (res.applied && res.transportError) return { ok: false, why: RECEIVE_FAILED }
+    if (!res.applied) {
+      // the destination put the car on a spot while this was on its way — that record stands
+      try { const again = await readDestUnit(vin, destId); if (again && !notReceived(again)) return kept(again) } catch { /* answered below */ }
+      const c = res.current
+      return { ok: true, spot: c.block && c.slot && c.row ? { block: c.block, slot: c.slot, row: c.row } : undefined, by: '', at }
+    }
+  }
   mirrorLocally(next)
   return { ok: true }
 }
 
 export type PlaceResult =
-  | { ok: true; spot: Spot; /** the destination had already placed the car — that spot was kept */ kept?: boolean }
+  | { ok: true; spot: Spot; /** the destination had already placed the car — that spot was kept */ kept?: boolean
+      /** another car was recorded on the same spot first and the lane has no free spot left — a person must sort it out */ full?: boolean }
   | { ok: false; why: string }
+
+const PLACE_FAILED = 'บันทึกตำแหน่งไม่สำเร็จ (สัญญาณไม่ดี) — กดบันทึกอีกครั้ง'
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 /**
  * The spot the driver typed at the destination. `pick` chooses the free place in the lane from the cars the
  * cloud says stand there. The destination's record is read again first: if someone there has placed (or
- * released) the car meanwhile, that stands and nothing is written.
+ * released) the car meanwhile, that stands and nothing is written. The write itself only lands while the
+ * record is still as it was read.
+ *
+ * Two phones saving into one lane at the same moment both see the same free spot, so after the write the
+ * lane is read once more (the same rule as every free drive, DriverView.settleSameSpot): the car recorded
+ * first keeps the spot, and when that is not this car, THIS car — the one being saved right now, never
+ * another — takes the lane's next free spot.
  */
 export async function placeAtDestination(p: {
   vin: string; destId: string; driver: string; lane: { block: string; slot: number }
   pick: (laneUnits: Unit[]) => { ok: true; spot: Spot } | { ok: false; why: string }
+  /** how many cars the lane holds (the block's rows) */
+  depth?: number
+  /** wait before the same-spot check, so the other phone's write has landed too */
+  settleMs?: number
 }): Promise<PlaceResult> {
   let cloud: Unit | undefined
   try { cloud = await readDestUnit(p.vin, p.destId) }
@@ -183,9 +222,30 @@ export async function placeAtDestination(p: {
   if (!picked.ok) return picked
   const at = Date.now()
   const next: Unit = { ...cloud, site: p.destId, ...picked.spot, status: 'PARKED', parkedAt: at, driver: p.driver, assignedAt: at }
-  try { await db.upsertUnit(next) }
-  catch { return { ok: false, why: 'บันทึกตำแหน่งไม่สำเร็จ (สัญญาณไม่ดี) — กดบันทึกอีกครั้ง' } }
+  let res: Awaited<ReturnType<typeof db.updatePlacementIfUnchanged>>
+  try { res = await db.updatePlacementIfUnchanged({ vin: p.vin, from: { block: cloud.block, row: cloud.row, slot: cloud.slot } }, next) }
+  catch { return { ok: false, why: PLACE_FAILED } }
+  if (res.applied && res.transportError) return { ok: false, why: PLACE_FAILED }
+  if (!res.applied) {
+    // someone at the destination placed the car while the driver was typing — their spot stands
+    const c = res.current
+    if (c.block && c.slot && c.row) return { ok: true, spot: { block: c.block, slot: c.slot, row: c.row }, kept: true }
+    return { ok: false, why: 'ข้อมูลรถที่ปลายทางเพิ่งเปลี่ยน — กดบันทึกอีกครั้ง' }
+  }
   mirrorLocally(next)
+
+  // same spot taken by another car at the same moment?
+  await sleep(p.settleMs ?? 1500)
+  try {
+    const lane = await db.fetchUnitsInLane(p.destId, picked.spot.slot)
+    const move = laterCarMove(lane, next, p.depth ?? 8)
+    if (move === 'full') return { ok: true, spot: picked.spot, full: true }
+    if (typeof move === 'number') {
+      const moved: Unit = { ...next, row: move }
+      const r = await db.updatePlacementIfUnchanged({ vin: p.vin, from: picked.spot }, moved)
+      if (r.applied && !r.transportError) { mirrorLocally(moved); return { ok: true, spot: { ...picked.spot, row: move } } }
+    }
+  } catch { /* the lane could not be read again: the spot just written stands */ }
   return { ok: true, spot: picked.spot }
 }
 
@@ -218,34 +278,47 @@ export async function selfDriveArrive(p: { vin: string; destId: string; driver: 
   const sd = selfDriveOf(row.cells)
   if (!sd?.outAt) return { ok: false, why: 'ไม่พบการเริ่มขับของรถคันนี้' }
   if (p.outAt && Math.abs(sd.outAt - p.outAt) > SAME_DRIVE_MS) return { ok: false, why: 'รถคันนี้ถูกเริ่มขับรอบใหม่ไปแล้ว — ปิดหน้านี้ได้' }
+  const outAt = sd.outAt
   const inCells = arriveCells({ km: p.form.km, soc: p.form.soc, photo: p.form.photo, tire: p.form.tire, at })
 
-  if (!awaitingArrival(row.cells)) {
-    // this drive is no longer waiting at the gate
-    if (sd.inAt) {
+  /** this drive is no longer waiting at the gate — what is left for the driver's tap to do */
+  const settled = async (r: typeof row): Promise<ArriveResult> => {
+    const d = selfDriveOf(r.cells)
+    if (!d?.outAt || d.outAt !== outAt) return { ok: false, why: 'รถคันนี้ถูกเริ่มขับรอบใหม่ไปแล้ว — ปิดหน้านี้ได้' }
+    if (d.inAt) {
       // its arrival is already recorded — by the gate, or by this driver (the app was reopened on this sheet,
       // or the destination's record could not be written the first time: finish that part now)
-      if ((row.cells[GATE_IN_VIA_KEY] ?? '') !== 'Self drive') return { ok: true, gateFirst: true }
-      const rec = await receiveUnitAt(p.vin, p.destId, p.driver, sd.inAt)
+      if ((r.cells[GATE_IN_VIA_KEY] ?? '') !== 'Self drive') return { ok: true, gateFirst: true }
+      const rec = await receiveUnitAt(p.vin, p.destId, p.driver, d.inAt)
       return rec.ok ? { ok: true, spot: rec.spot } : { ok: false, why: rec.why }
     }
-    if (row.site !== p.destId) return { ok: false, why: 'การขับนี้ถูกยกเลิกแล้ว (รถถูกย้ายกลับ) — ปิดหน้านี้ได้' }
-    if (deriveCarStatus(row.cells) === 'Pre Gate-in') return { ok: false, why: 'การขับนี้ถูกปิดไปแล้ว — ให้ยามที่ปลายทางยิงรับรถตามปกติ' }
+    if (r.site !== p.destId) return { ok: false, why: 'การขับนี้ถูกยกเลิกแล้ว (รถถูกย้ายกลับ) — ปิดหน้านี้ได้' }
+    if (deriveCarStatus(r.cells) === 'Pre Gate-in') return { ok: false, why: 'การขับนี้ถูกปิดไปแล้ว — ให้ยามที่ปลายทางยิงรับรถตามปกติ' }
     // received at the destination without the drive's arrival (an older app version, an admin edit, a file):
     // human data wins — keep that record, only add what the drive itself knows
-    const blanks = Object.fromEntries(Object.entries(inCells).filter(([k]) => !(row.cells[k] ?? '').trim()))
+    const blanks = Object.fromEntries(Object.entries(inCells).filter(([k]) => !(r.cells[k] ?? '').trim()))
     if (Object.keys(blanks).length) useTracking.getState().updateCells(p.vin, blanks, undefined, p.destId)
     if (p.form.photo.startsWith('data:')) useTracking.getState().setCellNoHistory(p.vin, SD.inPhoto, p.form.photo)
     keepInLog(p.vin)
     return { ok: true, gateFirst: true }
   }
 
+  if (!awaitingArrival(row.cells)) return settled(row)
+
   // the destination's record of the car first: without it nothing is written at all
   const rec = await receiveUnitAt(p.vin, p.destId, p.driver, at)
   if (!rec.ok) return { ok: false, why: rec.why }
+  // the gate's own Gate-in may have reached this phone while the destination's record was being read —
+  // decide again on the row as it is NOW, so nothing the gate wrote is written over
+  const now = useTracking.getState().rows[p.vin]
+  if (!now) return { ok: false, why: 'ไม่พบข้อมูลรถคันนี้' }
+  if (!awaitingArrival(now.cells)) return settled(now)
+  // the destination's record says someone else gated the car in during THIS drive: the gate's own row
+  // (with its photo and readings) is on its way — the driver's tap adds nothing over it
+  if (rec.at != null && rec.at >= outAt && (rec.by ?? '') !== p.driver) return { ok: true, gateFirst: true, spot: rec.spot }
   // written as the destination yard: this phone is an origin phone, and the origin may not put a car it
   // has let go back In Yard (withHistoryEntry) — here the car really is in at the destination
-  if (row.site !== p.destId) useTracking.getState().transferToYard(p.vin, p.destId, { queue: false })
+  if (now.site !== p.destId) useTracking.getState().transferToYard(p.vin, p.destId, { queue: false })
   useTracking.getState().updateCells(p.vin, {
     'Car Status': 'In Yard',
     'Gate In (Rayong yard)': dayText(new Date(at)),

@@ -21,7 +21,7 @@ import { isAtLanePos, planLaneUpdates, recordableDrafts, laneEntryKind } from '.
 import { useTracking, useTrackingRows } from '../store/useTracking'
 import { overlayInspection } from '../lib/inspectionStatus'
 import { isDamaged, deriveCarStatus, hasLeftGate, IN_YARD_STATUSES, CAR_STATUS_META, GATE_OUT_ORIGIN_SITE_KEY, GATE_OUT_ORIGIN_AT_KEY, returningGateOut, fmtGateOutStamp, gateScannedThisRound } from '../lib/carStatus'
-import { useOps, useActiveQueues, useSiteQueues, activeProcess, itemPendingIn, stageOf, isSequenceQueue, isPreGateInQueue, seqStageOf, isQueueComplete, isEmptyQueue, isStationWorkComplete, queueTypeOf, stampStationDate, stationProgress, drivingNow, gateInArrived, gateInPendingItems, isIncomingLotItem, isSelfDriveQueue, selfDriveDest, selfDriveItemState } from '../store/useOps'
+import { useOps, useActiveQueues, useSiteQueues, activeProcess, itemPendingIn, stageOf, isSequenceQueue, isPreGateInQueue, seqStageOf, isQueueComplete, isEmptyQueue, isStationWorkComplete, queueTypeOf, stampStationDate, stationProgress, drivingNow, gateInArrived, gateInPendingItems, isIncomingLotItem, isSelfDriveQueue, selfDriveDest, selfDriveItemState, selfDriveToDrive, selfDriveDestName } from '../store/useOps'
 import type { WorkQueue, QueueItem, QueueType, QueueStage } from '../store/useOps'
 import { CarTopView } from '../components/CarTopView'
 import { LogoMark } from '../components/Logo'
@@ -3095,9 +3095,9 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
     <div className="space-y-2.5 fade-up">
       <div className="text-[10.5px] font-bold uppercase tracking-wider px-1" style={{ color: 'var(--muted)' }}>คิวงานสถานี · ทุกประเภท</div>
       {queues.map(q => {
-        const { done, total } = stationProgress(q)
+        const sdq = isSelfDriveQueue(q)
         const isOpen = q.id === openId
-        const cars = q.items.filter(i => itemPendingIn(q, i)).map(i => {
+        const cars = q.items.filter(i => sdq ? selfDriveToDrive(q, i, trackingRows.find(r => r.vin === i.vin)) : itemPendingIn(q, i)).map(i => {
           const u = units.find(x => x.vin === i.vin)
           const row = trackingRows.find(r => r.vin === i.vin)
           return {
@@ -3110,6 +3110,8 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
             checkedAt: i.checkedAt ?? i.doneAt,
           }
         }).sort((a, b) => byYardLocation(a.location, b.location))
+        // a Self drive queue counts what is left to DRIVE (a cancelled drive is to be driven again)
+        const { done, total } = sdq ? { done: q.items.length - cars.length, total: q.items.length } : stationProgress(q)
         return (
           <div key={q.id} className="panel overflow-hidden">
             <div className="w-full px-4 py-3 flex items-center gap-3 cursor-pointer" role="button" tabIndex={0}
@@ -3316,8 +3318,12 @@ function DriverView() {
   const allWorkQueues = useMemo(
     // finished station work (every car done or checked) leaves the driver's
     // browser too — a "เหลือ 0" queue only blocked the screen
-    () => queues.filter(q => !isSequenceQueue(q) && !isPreGateInQueue(q) && !isEmptyQueue(q) && !isQueueComplete(q) && !isStationWorkComplete(q)),
-    [queues],
+    // a Self drive queue stays while a car is still to be driven — also one whose drive was cancelled (the
+    // departure reconciler has ticked it, but the car is back in this yard)
+    () => queues.filter(q => !isSequenceQueue(q) && !isPreGateInQueue(q) && !isEmptyQueue(q) && (isSelfDriveQueue(q)
+      ? q.items.some(i => selfDriveToDrive(q, i, trackingRows.find(r => r.vin === i.vin)))
+      : !isQueueComplete(q) && !isStationWorkComplete(q))),
+    [queues, trackingRows],
   )
 
   // the car's current station task (PDI / PM / Wash …), if any — Pre Gate-in
@@ -3332,7 +3338,7 @@ function DriverView() {
     // in this yard) must be startable again
     const row = trackingRows.find(r => r.vin === unit.vin)
     const hit = activeProcess(unit.vin, queues.filter(q => isSelfDriveQueue(q) && !!selfDriveDest(q)),
-      (q, i) => selfDriveItemState(i, row?.cells, row?.site, q.site) === 'queued')
+      (q, i) => selfDriveItemState(i, row?.cells, row?.site, q.site, selfDriveDestName(q)) === 'queued')
     const dest = hit ? sites.find(x => x.id === selfDriveDest(hit.queue)) : undefined
     return hit && dest && dest.id !== currentSite ? { ...hit, dest } : null
   }, [unit, queues, sites, currentSite, trackingRows])
@@ -3525,6 +3531,7 @@ function DriverView() {
     // written straight to it (lib/yardMove) — this phone does not hold or follow the destination's yard
     const res = await placeAtDestination({
       vin: vinNow, destId: sdPark.destId, driver: driverName, lane: { block: want.block, slot: want.slot },
+      depth: sdPark.blocks.find(b => blockTag(b) === want.block)?.rows,
       pick: (laneUnits) => {
         const t = freeParkTarget(code, laneUnits, sdPark.blocks, vinNow)
         return t && t.ok ? { ok: true, spot: { block: t.block, slot: t.slot, row: t.row } } : { ok: false, why: t && !t.ok ? t.why : 'แถวนี้ใช้ไม่ได้' }
@@ -3533,6 +3540,7 @@ function DriverView() {
     setSdParkSaving(false)
     if (!res.ok) { toast('err', res.why); return }
     const slot = res.spot
+    if (res.full) toast('err', `แถว ${laneCodeOf(slot)} มีรถจอดซ้ำช่องกัน และแถวเต็ม — แจ้งแอดมินแก้ตำแหน่ง`)
     if (res.kept) toast('info', `ที่ ${sdPark.destName} จัดที่ให้รถคันนี้แล้ว: ${laneCodeOf(slot)} คันที่ ${slot.row}`)
     else {
       if (slot.row !== want.row) toast('info', `แถว ${laneCodeOf(slot)} มีรถจอดอยู่แล้ว — บันทึกเป็นคันที่ ${slot.row}`)
