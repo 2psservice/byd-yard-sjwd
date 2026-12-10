@@ -7023,7 +7023,8 @@ function EvView() {
     <div className="space-y-4">
       <VinInput onScan={onScan} accent={EV_ACCENT} />
       {vin
-        ? <EvChargePanel key={vin} vin={vin} cells={row?.cells ?? {}} unitModel={unit?.modelName} unitColor={unit?.color} onClose={() => setVin(null)} />
+        ? <EvChargePanel key={vin} vin={vin} cells={row?.cells ?? {}} unitModel={unit?.modelName} unitColor={unit?.color} onClose={() => setVin(null)}
+            onOpen={(v) => { setVin(v); recordRecent('ev', v) }} />
         // a car on the charging list is already known by its charge record — open it directly, no sheet lookup
         : <EvStationHome onPick={(v) => { setVin(v); recordRecent('ev', v) }} />}
     </div>
