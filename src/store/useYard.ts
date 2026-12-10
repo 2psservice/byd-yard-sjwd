@@ -243,6 +243,10 @@ interface YardState {
   updateRepairStatus: (vin: string, id: string, status: string) => void
   /** Damages → เทียบไฟล์ Co → "แก้ไขระบบให้ตรงไฟล์": close the given defects with the file's status and repair date */
   applyFileStatus: (fixes: import('../lib/coCompare').FileFix[]) => Promise<number>
+  /** Damages → เทียบไฟล์ Co → "เพิ่มเข้าระบบ": the file's rows of wounds the system does not have, added as the
+   *  import adds them (same ids, so importing that file later does not double them). Waits for the cloud;
+   *  throws when it could not be written (nothing is added then). Returns the records added. */
+  addFileWounds: (wounds: { vin: string; records: Damage[] }[]) => Promise<number>
   addManualDamage: (vin: string, f: { position?: string; defect?: string; categoryNG?: string; categoryRepair?: string; incharge?: string; note?: string; date?: string; statusRepair?: string; repairDate?: string; severity?: 'minor' | 'major'; photos?: string[] }) => void
   /** Add the SAME manual defect to many VINs at once (Unit List bulk action).
    *  `source` routes it to the right Report sheet (yardDefect → Defect-Yard,
@@ -1391,6 +1395,42 @@ export const useYard = create<YardState>()(
           await Promise.all(patches.slice(i, i + 8).map((p) => db.patchDamage(p.id, p.patch).catch((e) => console.error('[db] applyFileStatus', e))))
         }
         return patches.length
+      },
+
+      addFileWounds: async (wounds) => {
+        const now = Date.now()
+        const items: { vin: string; d: Damage }[] = []
+        const byVin = new Map<string, Damage[]>()
+        for (const w of wounds) { const l = byVin.get(w.vin); if (l) l.push(...w.records); else byVin.set(w.vin, [...w.records]) }
+        for (const [vin, recs] of byVin) {
+          const u = get().units[vin]
+          if (!u) continue
+          const have = new Set(u.damages.map((d) => d.id))
+          // byte-identical file rows share an id: suffixed by order, the way the import does it
+          const seen = new Map<string, number>()
+          const rows: Damage[] = []
+          for (const r of recs) {
+            const k = seen.get(r.id) ?? 0
+            seen.set(r.id, k + 1)
+            const d: Damage = { ...r, id: k ? `${r.id}~${k}` : r.id }
+            if (!have.has(d.id)) rows.push(d)
+          }
+          // one wound on several rows, only the latest closed → the older rows close too (as the import does)
+          closeByLatestRow(rows, now)
+          for (const d of rows) items.push({ vin, d })
+        }
+        if (!items.length) return 0
+        await db.upsertDamagesStrict(items) // throws → nothing added here either
+        const units = { ...get().units }
+        for (const [vin] of byVin) {
+          const u = units[vin]
+          if (!u) continue
+          const have = new Set(u.damages.map((d) => d.id))
+          const add = items.filter((i) => i.vin === vin && !have.has(i.d.id)).map((i) => i.d)
+          if (add.length) units[vin] = { ...u, damages: [...u.damages, ...add] }
+        }
+        set({ units })
+        return items.length
       },
 
       suggest: (vin) => {

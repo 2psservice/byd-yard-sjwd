@@ -1220,6 +1220,25 @@ export async function upsertDamages(items: { vin: string; d: Damage }[], onProgr
   if (vins.length && vins.length <= 50) sendSync('dmg', { vins })
 }
 
+/** Same write as upsertDamages, for a person's action whose screen must KNOW it landed (Damages → เทียบไฟล์ Co
+ *  → เพิ่มเข้าระบบ). Throws on failure. Photo-less rows only (a file row has no photo), so the photo columns
+ *  are left out — a photo already on that id in the cloud is never overwritten. */
+export async function upsertDamagesStrict(items: { vin: string; d: Damage }[]): Promise<void> {
+  if (!isConfigured() || !items.length) return
+  const rows = items.map(({ vin, d }) => stripPhotoCols({ remark: null, area_th: null, item_th: null, ...damageToRow(vin, d) }))
+  for (let i = 0; i < rows.length; i += 200) {
+    const chunk = rows.slice(i, i + 200)
+    const { error } = await supabase.from('damages').upsert(chunk, { onConflict: 'id' })
+    if (!error) continue
+    // optional columns not migrated yet → the same rows without them
+    if (isMissingColumn(error)) {
+      await withRetry(() => supabase.from('damages').upsert(chunk.map(stripOptionalDamageCols), { onConflict: 'id' }))
+      continue
+    }
+    await withRetry(() => supabase.from('damages').upsert(chunk, { onConflict: 'id' }))
+  }
+}
+
 // ── tracking rows (master vehicle list — flexible JSONB columns) ────────────
 
 type TrackRowRow = { vin: string; cells: Record<string, string> | null; updated_at: string | null; site?: string | null; history?: TrackRow['history'] | null; deleted_at?: string | null }
