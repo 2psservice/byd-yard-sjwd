@@ -26,3 +26,5 @@ export const useCoFile = create<{ file: CoFile | null; set: (f: CoFile | null) =
   file: null,
   set: (file) => set({ file }),
 }))
+
+if (import.meta.env.DEV && typeof window !== 'undefined') (window as any).__coFile = useCoFile

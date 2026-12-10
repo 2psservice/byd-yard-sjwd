@@ -25,7 +25,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js'
 import { setPhotoSessionToken } from '../lib/photoStore'
 import { setDashSessionToken } from '../lib/dashRead'
 import { setTtsSessionToken } from '../lib/tts'
-import { adoptFromFile, carryOver, closeByLatestRow, defectToDamage, fileWoundKey, isOpenStatus, parseDefDate, touchedByPerson } from '../lib/coDefectMerge'
+import { adoptFromFile, carryOver, closeByLatestRow, defectToDamage, FILE_DEFECT_SOURCES, fileWoundKey, isOpenStatus, parseDefDate, touchedByPerson, twinKeys } from '../lib/coDefectMerge'
 
 export interface Toast { id: number; kind: 'ok' | 'err' | 'info'; msg: string }
 let tid = 0
@@ -243,6 +243,10 @@ interface YardState {
   updateRepairStatus: (vin: string, id: string, status: string) => void
   /** Damages → เทียบไฟล์ Co → "แก้ไขระบบให้ตรงไฟล์": close the given defects with the file's status and repair date */
   applyFileStatus: (fixes: import('../lib/coCompare').FileFix[]) => Promise<number>
+  /** Damages → เทียบไฟล์ Co → "เพิ่มเข้าระบบ": the file's rows of wounds the system does not have, added as the
+   *  import adds them (same ids, so importing that file later does not double them). Waits for the cloud;
+   *  throws when it could not be written (nothing is added then). Returns the records added. */
+  addFileWounds: (wounds: { vin: string; records: Damage[] }[]) => Promise<number>
   addManualDamage: (vin: string, f: { position?: string; defect?: string; categoryNG?: string; categoryRepair?: string; incharge?: string; note?: string; date?: string; statusRepair?: string; repairDate?: string; severity?: 'minor' | 'major'; photos?: string[] }) => void
   /** Add the SAME manual defect to many VINs at once (Unit List bulk action).
    *  `source` routes it to the right Report sheet (yardDefect → Defect-Yard,
@@ -1391,6 +1395,46 @@ export const useYard = create<YardState>()(
           await Promise.all(patches.slice(i, i + 8).map((p) => db.patchDamage(p.id, p.patch).catch((e) => console.error('[db] applyFileStatus', e))))
         }
         return patches.length
+      },
+
+      addFileWounds: async (wounds) => {
+        const now = Date.now()
+        const items: { vin: string; d: Damage }[] = []
+        const byVin = new Map<string, Damage[]>()
+        for (const w of wounds) { const l = byVin.get(w.vin); if (l) l.push(...w.records); else byVin.set(w.vin, [...w.records]) }
+        for (const [vin, recs] of byVin) {
+          const u = get().units[vin]
+          if (!u) continue
+          const have = new Set(u.damages.map((d) => d.id))
+          // a row the import would take for a copy of a wound recorded in the app is not added: the import
+          // skips such a row and deletes an earlier copy of it — adding it showed the wound twice, then lost it
+          const inAppKeys = new Set(u.damages.filter((d) => !d.source || !FILE_DEFECT_SOURCES.has(d.source)).flatMap(twinKeys))
+          // byte-identical file rows share an id: suffixed by order, the way the import does it
+          const seen = new Map<string, number>()
+          const all: Damage[] = []
+          for (const r of recs) {
+            if (twinKeys(r).some((k) => inAppKeys.has(k))) continue
+            const k = seen.get(r.id) ?? 0
+            seen.set(r.id, k + 1)
+            all.push({ ...r, id: k ? `${r.id}~${k}` : r.id })
+          }
+          // one wound on several rows, only the latest closed → the older rows close too (as the import does) —
+          // judged over every row of the wound, also the ones the car already has (a retry after a partial write)
+          closeByLatestRow(all, now)
+          for (const d of all) if (!have.has(d.id)) items.push({ vin, d })
+        }
+        if (!items.length) return 0
+        await db.upsertDamagesStrict(items) // throws → nothing added here (rows of chunks that landed arrive by sync)
+        const units = { ...get().units }
+        for (const [vin] of byVin) {
+          const u = units[vin]
+          if (!u) continue
+          const have = new Set(u.damages.map((d) => d.id))
+          const add = items.filter((i) => i.vin === vin && !have.has(i.d.id)).map((i) => i.d)
+          if (add.length) units[vin] = { ...u, damages: [...u.damages, ...add] }
+        }
+        set({ units })
+        return items.length
       },
 
       suggest: (vin) => {

@@ -141,7 +141,9 @@ export function compareCoFile(opts: {
       if (statusClass(s.current) === statusClass(f.current)) res.same++
       else res.statusDiff.push({ vin: u.vin, model, system: s, file: f })
     }
-    for (const f of fileLeft) res.onlyFile.push(f)
+    // a file wound left over that still shares a key with one of the car's wounds is another naming of a
+    // wound the system has (the import also takes it for that wound's copy) — not a missing one
+    for (const f of fileLeft) if (!sys.some((s) => [...s.keys].some((k) => f.keys.has(k)))) res.onlyFile.push(f)
   }
   // the most actionable first: system still waiting while the file has it closed
   const rank = (d: StatusDiff) => (statusClass(d.system.current) === 'open' ? 0 : statusClass(d.file.current) === 'open' ? 1 : 2)
