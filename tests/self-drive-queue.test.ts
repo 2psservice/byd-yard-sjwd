@@ -403,6 +403,10 @@ describe('Self drive: two people, one moment', () => {
     expect(res).toMatchObject({ ok: true, spot: { block: 'A', slot: 5, row: 2 } })
     expect((res as { kept?: boolean }).kept).toBeFalsy()
     expect(upserts).toEqual([])
+    // a different lane typed now is not silently swapped for the saved one: he is told where the car is recorded
+    const other = await move.placeAtDestination({ vin: V, destId: 'R2', driver: 'driver A', lane: { block: 'A', slot: 6 }, settleMs: 0, pick: () => ({ ok: true as const, spot: { block: 'A', slot: 6, row: 1 } }) })
+    expect(other).toMatchObject({ ok: true, kept: true, spot: { block: 'A', slot: 5, row: 2 } })
+    expect(upserts).toEqual([])
   })
 
   it('same-spot check: the car was moved by someone during the wait → the spot reported is where the cloud has it', async () => {
@@ -527,6 +531,40 @@ describe('Self drive queue: which drive is this queue\'s', () => {
     expect(ops.selfDriveItemState(ticked(), bare.cells, 'R1', 'R1', R2.name)).toBe('queued')
     expect(ops.selfDriveToDrive(a(), ticked(), bare)).toBe(false)
     expect(ops.selfDriveToDrive(a(), a().items[0], bare)).toBe(true) // not ticked = simply not driven yet
+  })
+
+  it('a car held by two Self drive queues is offered the plan it was added to last', async () => {
+    const { useTracking, useYard, ops, move } = await setup()
+    useYard.setState({ sites: [R1, R2, R3] })
+    const row = () => useTracking.getState().rows[V]
+    // left un-driven in Monday's queue to Rayong 2, planned again on Tuesday to Rayong 3
+    const a = newQueue(ops, 'R1', 'R2')
+    expect(ops.selfDriveOffer(V, ops.useOps.getState().queues, row())?.queue.id).toBe(a().id)
+    vi.setSystemTime(new Date('2026-12-10T03:00:00Z'))
+    const b = newQueue(ops, 'R1', 'R3')
+    expect(ops.selfDriveOffer(V, ops.useOps.getState().queues, row())?.queue.id).toBe(b().id)
+
+    // a drive to Rayong 2 that was called off, then the car is planned to Rayong 3 without leaving the old queue
+    vi.resetModules()
+    const s2 = await setup()
+    s2.useYard.setState({ sites: [R1, R2, R3] })
+    vi.setSystemTime(new Date('2026-12-09T03:00:00Z'))
+    const a2 = newQueue(s2.ops, 'R1', 'R2')
+    s2.move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    s2.ops.useOps.setState((st) => ({ queues: st.queues.map((q) => (q.id === a2().id ? { ...q, items: q.items.map((i) => ({ ...i, done: true, gatedOut: true })) } : q)) }))
+    vi.setSystemTime(new Date('2026-12-09T03:20:00Z'))
+    s2.useTracking.getState().transferToYard(V, 'R1', { queue: false })
+    s2.useTracking.getState().updateCells(V, { 'Car Status': 'In Yard', 'Gate In (Rayong yard)': '09/12/2026' }, undefined, 'R1')
+    const row2 = () => s2.useTracking.getState().rows[V]
+    expect(s2.ops.selfDriveOffer(V, s2.ops.useOps.getState().queues, row2())?.queue.id).toBe(a2().id) // cancelled: to drive again
+    vi.setSystemTime(new Date('2026-12-09T04:00:00Z'))
+    const b2 = newQueue(s2.ops, 'R1', 'R3')
+    const offer = s2.ops.selfDriveOffer(V, s2.ops.useOps.getState().queues, row2())
+    expect(offer?.queue.id).toBe(b2().id)
+    expect(s2.ops.selfDriveDest(offer!.queue)).toBe('R3')
+    // nothing to offer for a car no Self drive queue holds
+    expect(s2.ops.selfDriveOffer('LC0CE4CB9T4000999', s2.ops.useOps.getState().queues, null)).toBeNull()
+    void move
   })
 
   it('renaming the destination yard does not turn finished drives back into "to drive"', async () => {

@@ -2191,3 +2191,24 @@ export function selfDriveToDrive(q: WorkQueue, i: QueueItem, row?: { cells: Reco
   if (deriveCarStatus(row.cells) === 'Pre Gate-in') return false // back, but this yard's gate has not received it yet
   return readSelfDriveItem(i, row.cells, row.site, q.site, selfDriveDestName(q)).cancelled
 }
+
+/**
+ * The Self drive job to offer when a driver picks a car: an un-ticked car that has not started, or a ticked
+ * one whose drive was cancelled (selfDriveToDrive). When several Self drive queues of the yard hold the car,
+ * the one it was added to LAST is the plan in force — not the oldest queue, whose destination may be the
+ * very one a drive was called off for.
+ */
+export function selfDriveOffer(
+  vin: string, queues: WorkQueue[], row?: { cells: Record<string, string>; site?: string | null } | null,
+): { queue: WorkQueue; item: QueueItem } | null {
+  let best: { queue: WorkQueue; item: QueueItem } | null = null
+  for (const q of queues) {
+    if (!isSelfDriveQueue(q) || !selfDriveDest(q)) continue
+    for (const i of q.items) {
+      if (i.vin !== vin) continue
+      const toDrive = i.done ? selfDriveToDrive(q, i, row) : selfDriveItemState(i, row?.cells, row?.site, q.site, selfDriveDestName(q)) === 'queued'
+      if (toDrive && (!best || (i.addedAt ?? 0) > (best.item.addedAt ?? 0))) best = { queue: q, item: i }
+    }
+  }
+  return best
+}

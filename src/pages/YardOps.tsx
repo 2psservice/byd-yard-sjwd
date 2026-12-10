@@ -21,7 +21,7 @@ import { isAtLanePos, planLaneUpdates, recordableDrafts, laneEntryKind } from '.
 import { useTracking, useTrackingRows } from '../store/useTracking'
 import { overlayInspection } from '../lib/inspectionStatus'
 import { isDamaged, deriveCarStatus, hasLeftGate, IN_YARD_STATUSES, CAR_STATUS_META, GATE_OUT_ORIGIN_SITE_KEY, GATE_OUT_ORIGIN_AT_KEY, returningGateOut, fmtGateOutStamp, gateScannedThisRound } from '../lib/carStatus'
-import { useOps, useActiveQueues, useSiteQueues, activeProcess, itemPendingIn, stageOf, isSequenceQueue, isPreGateInQueue, seqStageOf, isQueueComplete, isEmptyQueue, isStationWorkComplete, queueTypeOf, stampStationDate, stationProgress, drivingNow, gateInArrived, gateInPendingItems, isIncomingLotItem, isSelfDriveQueue, selfDriveDest, selfDriveItemState, selfDriveToDrive, selfDriveDestName } from '../store/useOps'
+import { useOps, useActiveQueues, useSiteQueues, activeProcess, itemPendingIn, stageOf, isSequenceQueue, isPreGateInQueue, seqStageOf, isQueueComplete, isEmptyQueue, isStationWorkComplete, queueTypeOf, stampStationDate, stationProgress, drivingNow, gateInArrived, gateInPendingItems, isIncomingLotItem, isSelfDriveQueue, selfDriveDest, selfDriveItemState, selfDriveToDrive, selfDriveOffer } from '../store/useOps'
 import type { WorkQueue, QueueItem, QueueType, QueueStage } from '../store/useOps'
 import { CarTopView } from '../components/CarTopView'
 import { LogoMark } from '../components/Logo'
@@ -2370,7 +2370,9 @@ function WalkView() {
     if (!trackRow) return
     // self drive: the arrival — must be complete before the car is received
     const sdArriving = sdArrivingHere(trackRow)
-    const sdMode = sdArriving ? 'in' : sdOn ? 'start' : null
+    // a Self drive still open on this car (called off, the car is back at a gate that is not its destination):
+    // no "came by itself" record either — that would blank the open drive's departure
+    const sdMode = sdArriving ? 'in' : sdOn && !awaitingArrival(trackRow.cells) ? 'start' : null
     if (sdMode && !selfDriveReady(sdForm, sdMode)) { setSdMissing(true); toast('err', 'Self drive: ถ่ายรูปหน้าปัดตอนถึงและใส่เลขไมล์ก่อน'); return }
     // ก่อนย้ายแถว — หลังย้ายรถเป็นของยาร์ดนี้แล้ว จะไม่นับเป็นรถที่กำลังย้ายมาอีก
     const incomingLot = incomingLotOf(trackRow.vin)
@@ -2808,7 +2810,7 @@ function WalkView() {
                   {/* self drive: arriving from another yard (recorded there), or came by itself (factory) */}
                   {sdArrivingHere(trackRow) ? (
                     <SelfDrivePanel mode="in" form={sdForm} onChange={setSdForm} drive={selfDriveOf(trackRow.cells)} showMissing={sdMissing} />
-                  ) : (
+                  ) : awaitingArrival(trackRow.cells) ? null : (
                     <>
                       <label className="flex items-center gap-2 text-[12.5px] font-semibold cursor-pointer select-none" data-self-drive-toggle
                         style={{ color: sdOn ? '#7c3aed' : 'var(--muted)' }}>
@@ -3346,8 +3348,8 @@ function DriverView() {
     // an un-ticked car that has not started — or a ticked one (the departure reconciler ticks a car the
     // moment it leaves) whose drive the admin cancelled by putting the car back in this yard
     const row = trackingRows.find(r => r.vin === unit.vin)
-    const hit = activeProcess(unit.vin, queues.filter(q => isSelfDriveQueue(q) && !!selfDriveDest(q)),
-      (q, i) => i.done ? selfDriveToDrive(q, i, row) : selfDriveItemState(i, row?.cells, row?.site, q.site, selfDriveDestName(q)) === 'queued')
+    // (held by several Self drive queues: the one it was added to last — store/useOps selfDriveOffer)
+    const hit = selfDriveOffer(unit.vin, queues, row)
     const dest = hit ? sites.find(x => x.id === selfDriveDest(hit.queue)) : undefined
     return hit && dest && dest.id !== currentSite ? { ...hit, dest } : null
   }, [unit, queues, sites, currentSite, trackingRows])
@@ -5761,7 +5763,7 @@ function ParkLocationForm({ unit, units, blocks, onSave, saving, onBack, onCance
           <CheckCircle2 size={20} /> {saving ? 'กำลังตรวจแถว…' : 'บันทึกตำแหน่ง · จอดเสร็จ'}
         </button>
         {backLabel ? (
-          <button onClick={onBack} disabled={saving} className="w-full h-11 rounded-xl text-[13px] font-semibold btn justify-center" style={saving ? { opacity: 0.5 } : undefined}>{backLabel}</button>
+          <button onClick={onBack} className="w-full h-11 rounded-xl text-[13px] font-semibold btn justify-center">{backLabel}</button>
         ) : (
         <div className="grid grid-cols-2 gap-2">
           <button onClick={onBack} className="h-11 rounded-xl text-[13px] font-semibold btn justify-center">กลับไปขับต่อ</button>

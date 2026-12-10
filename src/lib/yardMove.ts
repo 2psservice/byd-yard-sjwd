@@ -217,7 +217,9 @@ export async function placeAtDestination(p: {
   const has = spotOf(cloud)
   // already on a spot: the destination's doing (kept) — or this driver's own save a moment ago, whose
   // answer was lost or whose screen was closed before it finished: then it is simply the spot saved
-  if (has) return { ok: true, spot: has, kept: cloud.driver === p.driver && cloud.status === 'PARKED' ? undefined : true }
+  // (only when it is the lane he types now — a different lane is not silently swapped for the saved one)
+  const own = cloud.driver === p.driver && cloud.status === 'PARKED' && has?.block === p.lane.block && has.slot === p.lane.slot
+  if (has) return { ok: true, spot: has, kept: own ? undefined : true }
   if (cloud.status !== 'GATE_IN') return { ok: false, why: 'รถคันนี้ถูกดำเนินการต่อที่ปลายทางแล้ว — ไม่ต้องใส่ตำแหน่ง' }
   let laneUnits: Unit[]
   try { laneUnits = (await db.fetchUnitsInLane(p.destId, p.lane.slot)).filter((u) => u.vin !== p.vin) }
