@@ -83,15 +83,25 @@ export const useEvCharging = create<EvState>()((set, get) => ({
     // A queued edit the cloud has since outranked (the round was finished on another phone / by the
     // charger's QR after this device's edit failed to upload) is dropped, not sent again: re-uploading it
     // wrote the old unfinished copy over the finish — photo, % and time lost, the car back on a charger.
+    // The one edit never dropped is a FINISH recorded here while the cloud's copy is still open: a later
+    // pause / resume / time edit from a device that had not heard of the finish must not erase the
+    // after-charge photo and % — the finish stays queued, stamped above that copy so it wins everywhere.
     const waiting = { ...get().pending }
     let dropped = false
     for (const c of Object.values(waiting)) {
       const up = byId.get(c.id)
-      if (up && (up.updatedAt ?? 0) > (c.updatedAt ?? 0)) { delete waiting[c.id]; dropped = true }
+      if (!up || (up.updatedAt ?? 0) <= (c.updatedAt ?? 0)) continue
+      if (c.afterAt && !up.afterAt) {
+        // an admin's correction of the start time made meanwhile is kept when it still fits the finish
+        const beforeAt = up.beforeAt && up.beforeAt < c.afterAt ? up.beforeAt : c.beforeAt
+        waiting[c.id] = { ...c, beforeAt, updatedAt: (up.updatedAt ?? 0) + 1 }
+      } else delete waiting[c.id]
+      dropped = true
     }
     if (dropped) { set({ pending: waiting }); writePending(waiting) }
 
     const merged = { ...get().charges }
+    for (const c of Object.values(waiting)) merged[c.id] = c // incl. a finish re-stamped just above
     for (const c of byId.values()) {
       // an edit still waiting on this device outranks the cloud copy of the same moment — the cloud may
       // hold that very round minus its pauses (column not added yet)

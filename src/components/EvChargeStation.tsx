@@ -597,6 +597,20 @@ export function EvChargePanel({ vin, cells, unitModel, unitColor, onClose, onOpe
   }
 
   const paused = open ? openPause(open) : undefined
+  // this panel was on the car's open round and that round has just been finished elsewhere (another phone,
+  // the charger's QR): say so and leave — it must not quietly turn into the "before charge" form with the
+  // after-charge % and photo sitting in the start fields
+  const hadOpen = useRef(!!open)
+  const selfDone = useRef(false)
+  useEffect(() => {
+    if (open) { hadOpen.current = true; return }
+    if (!hadOpen.current || selfDone.current) return
+    hadOpen.current = false
+    const fin = useEvCharging.getState().charges
+    const last = Object.values(fin).filter((c) => c.vin === vin && !isCharging(c)).sort((a, b) => b.afterAt - a.afterAt)[0]
+    toast('info', `${vin.slice(-6)} บันทึกหลังชาร์จไปแล้ว${last ? ` (${fmtEvTime(last.afterAt)} โดย ${last.afterBy || '—'})` : ''}`)
+    onClose()
+  }, [open?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   // a NEW car while every charger is taken: no form — the cars on the chargers are listed to be finished first
   const blocked = !open && use.full && !saving
   // that is decided from this phone's list, and a finish made with the charger's QR sticker sends no signal —
@@ -677,6 +691,7 @@ export function EvChargePanel({ vin, cells, unitModel, unitColor, onClose, onOpe
     // the round lands on this device at once (store + sheet cell) and the panel closes — the cloud write
     // carries on behind it, so a slow yard network never holds the operator on this screen
     setSaving(true)
+    selfDone.current = true
     const landed = useEvCharging.getState().save(c)
     writeCell(c)
     toast('ok', open ? `ชาร์จเสร็จ ${vin.slice(-6)} · ${fmtPct(c.beforePct)} → ${fmtPct(c.afterPct)} · ${fmtDuration(chargeMs(c))}` : `เริ่มชาร์จ ${vin.slice(-6)} · ${fmtPct(c.beforePct)}`)

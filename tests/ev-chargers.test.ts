@@ -223,6 +223,27 @@ describe('รอบชาร์จที่เครื่องนี้ยั�
     expect(onCharger(useEvCharging.getState().charges[base.id])).toBe(false)
   })
 
+  it('การบันทึกหลังชาร์จที่ค้างส่ง ไม่ถูกทิ้งเพราะอีกเครื่องกดหยุดพัก / แอดมินแก้เวลา ทีหลัง (รอบในคลาวด์ยังไม่จบ)', async () => {
+    const { useEvCharging } = await import('../src/store/useEvCharging')
+    const base = ev('X1', NOW - 3 * 3_600_000)
+    rows = [base]
+    await useEvCharging.getState().load('R1', since)
+    // after-charge recorded here with no signal
+    failUpsert = true
+    const done = { ...base, afterAt: NOW, afterPct: 80, afterPhoto: 'after.jpg', afterBy: 'A', updatedAt: NOW }
+    expect(await useEvCharging.getState().save(done)).toBe(false)
+    // five minutes later another phone, which still sees the car charging, pauses it — and the admin moves the start time
+    rows = [{ ...pauseCharge(base, 'B', NOW + 300_000), beforeAt: base.beforeAt - 600_000, updatedAt: NOW + 300_000 }]
+    vi.setSystemTime(NOW + 600_000)
+    failUpsert = false
+    await useEvCharging.getState().load('R1', since); await settle()
+    expect(upserts).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ afterAt: NOW, afterPct: 80, afterPhoto: 'after.jpg', afterBy: 'A', beforeAt: base.beforeAt - 600_000 })
+    expect(rows[0].updatedAt).toBeGreaterThan(NOW + 300_000) // wins on every device
+    expect(useEvCharging.getState().charges[base.id]).toMatchObject({ afterAt: NOW, afterPhoto: 'after.jpg' })
+    expect(useEvCharging.getState().pending).toEqual({})
+  })
+
   it('งานค้างส่งที่ใหม่กว่าของคลาวด์ยังถูกส่งตามเดิม', async () => {
     const { useEvCharging } = await import('../src/store/useEvCharging')
     const base = ev('X1', NOW - 3_600_000)
