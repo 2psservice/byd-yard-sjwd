@@ -73,7 +73,7 @@ export function DashCapture({ photo, onPhoto, accent, missing, onRead, big, bigL
           <span className="w-full flex flex-col items-center gap-1.5 min-h-0 shrink" data-dash-example>
             <span className="text-[12.5px] font-bold tracking-wide" style={{ color: 'rgba(255,255,255,0.85)' }}>ตัวอย่าง · ถ่ายให้เห็นหน้าปัดแบบนี้</span>
             <img src="/dash-example.webp" alt="ตัวอย่างรูปหน้าปัด" draggable={false}
-              className="block w-full rounded-2xl object-cover min-h-0" style={{ maxWidth: 420, aspectRatio: '900 / 364', border: '2px solid rgba(255,255,255,0.55)', boxShadow: '0 10px 24px -10px rgba(0,0,0,0.6)' }} />
+              className="block w-full rounded-2xl object-cover min-h-0" style={{ maxWidth: 420, aspectRatio: '900 / 340', border: '2px solid rgba(255,255,255,0.55)', boxShadow: '0 10px 24px -10px rgba(0,0,0,0.6)' }} />
           </span>
           <span className="rounded-full flex items-center justify-center shrink-0" style={{ width: 104, height: 104, background: 'rgba(255,255,255,0.14)', border: '2px solid rgba(255,255,255,0.3)' }}>
             {busy ? <Loader2 size={50} className="animate-spin" /> : <Camera size={54} strokeWidth={1.6} />}
