@@ -195,12 +195,14 @@ export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, d
     document.querySelector<HTMLInputElement>('[data-sd-step] [data-sd-missing] input')?.focus()
   }
   const num = 'input w-full text-center font-black tabular'
-  const TireBox = ({ k }: { k: (typeof TIRE_KEYS)[number] }) => {
+  // a plain function, NOT a component: a component declared in here would be a new type on every render,
+  // remount its input and drop the focus after each digit typed
+  const tireBox = (k: (typeof TIRE_KEYS)[number]) => {
     const v = tire[k] ?? ''
     const w = k.slice(-2)
     const state = !tireOk(v) ? 'missing' : tireLow(v, unit) ? 'warn' : 'ok'
     return (
-      <label className="block" data-sd-field={w} data-sd-missing={state === 'missing' || undefined}>
+      <label key={k} className="block" data-sd-field={w} data-sd-missing={state === 'missing' || undefined}>
         <span className="block text-[11.5px] font-bold mb-0.5" style={{ color: 'var(--muted)' }}>{WHEEL_TH[w]} <span style={{ color: 'var(--faint)' }}>{w}</span></span>
         <input className={num} inputMode="decimal" value={v} placeholder="—" style={{ height: short ? 42 : 50, fontSize: short ? 20 : 22, ...fieldBox(state) }}
           onChange={(e) => onChange((f) => ({ ...f, tire: { ...(f.tire ?? {}), [k]: e.target.value.replace(/[^\d.]/g, '').slice(0, 5) } }))} />
@@ -269,11 +271,11 @@ export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, d
           <div data-sd-tires>
             <div className="text-[12px] font-bold mb-1" style={{ color: 'var(--muted)' }}>ลมยาง 4 ล้อ ({unit})</div>
             <div className="grid items-center" style={{ gridTemplateColumns: '1fr auto 1fr', columnGap: 14, rowGap: short ? 4 : 10 }}>
-              <TireBox k="Tire Pressure FL" />
+              {tireBox('Tire Pressure FL')}
               <div className="row-span-2 flex justify-center" style={{ gridRow: 'span 2' }}><CarTopView color={car.colorHex} width={short ? 48 : 62} /></div>
-              <TireBox k="Tire Pressure FR" />
-              <TireBox k="Tire Pressure RL" />
-              <TireBox k="Tire Pressure RR" />
+              {tireBox('Tire Pressure FR')}
+              {tireBox('Tire Pressure RL')}
+              {tireBox('Tire Pressure RR')}
             </div>
           </div>
 
