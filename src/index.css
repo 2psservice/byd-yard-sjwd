@@ -790,8 +790,9 @@ html.lite-fx *, html.lite-fx *::before, html.lite-fx *::after {
 }
 .gstage .gtable td { background: #fff; border-bottom: 1px solid #ececf0; padding-top: 10px; padding-bottom: 10px; }
 .gstage .gtable td.span { border-left: 1px solid #ececf0; border-right: 1px solid #ececf0; }
-.gstage .gtable tr.alt td { background: #fafafc; border-bottom-color: #ececf0; }
-.gstage .gtable tr.alt td.span { border-left-color: #ececf0; border-right-color: #ececf0; }
+/* the grouping band in the system yellow (#ffcc00) as a soft tint — the paper's yellow, made quiet */
+.gstage .gtable tr.alt td { background: #fff6d6; border-bottom-color: #f3e6b3; }
+.gstage .gtable tr.alt td.span { border-left-color: #f3e6b3; border-right-color: #f3e6b3; }
 .gstage .gtable tr.gstart td { border-top: 1px solid var(--th-ink); }
 .gstage .gtable tbody tr:hover td { box-shadow: inset 0 0 0 9999px rgba(0, 0, 0, 0.025); }
 .gstage .gtable tr.sel td, .gstage .gtable tr.alt.sel td { background: rgba(0, 113, 227, 0.07); border-bottom-color: rgba(0, 113, 227, 0.14); }
@@ -808,7 +809,7 @@ html.lite-fx *, html.lite-fx *::before, html.lite-fx *::after {
 .gstage .gtable tr.gout td:first-child { box-shadow: inset 3px 0 0 var(--th-ink); }
 .gstage .gtable tr.gout .vin { color: var(--th-label); }
 .gstage .gtable tr.gout td.span { background: #fff; color: var(--th-ink); }
-.gstage .gtable tr.gout.alt td.span { background: #fafafc; }
+.gstage .gtable tr.gout.alt td.span { background: #fff6d6; }
 .gstage .gout-chip { background: var(--th-ink); box-shadow: none; padding: 4px 12px 4px 4px; }
 .gstage .gout-time { font-size: 12px; font-weight: 600; letter-spacing: -0.01em; }
 .gstage .gout-by { color: var(--th-label); font-size: 11.5px; }
