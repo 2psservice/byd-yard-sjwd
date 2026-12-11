@@ -732,7 +732,7 @@ html.lite-fx *, html.lite-fx *::before, html.lite-fx *::after {
   background:
     linear-gradient(180deg, rgba(29, 29, 31, 0.9) 0%, rgba(29, 29, 31, 0.62) 45%, rgba(29, 29, 31, 0.28) 100%),
     linear-gradient(90deg, rgba(29, 29, 31, 0.55) 0%, rgba(29, 29, 31, 0) 60%),
-    url('/grouping-stage.webp') center 52% / cover no-repeat,
+    url('/grouping-stage.webp') center 58% / cover no-repeat,
     #2c2c2e;
   color: var(--th-soft); border-radius: 28px; padding: 30px 32px 28px !important;
 }
