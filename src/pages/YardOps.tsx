@@ -88,7 +88,7 @@ async function copyVin(vin: string, toast: (k: 'ok' | 'err', m: string) => void)
   } catch { toast('err', 'คัดลอกไม่สำเร็จ') }
 }
 import { fmtSerialToDate } from '../lib/trackingColumns'
-import { matchModel } from '../lib/sampleData'
+import { matchModel, paintHex } from '../lib/sampleData'
 import type { Block, Damage, DamageInput, DamageSource, Unit } from '../types'
 import type { TrackRow } from '../lib/excelTracking'
 import { isScanLocationEntry } from '../lib/excelTracking'
@@ -3372,7 +3372,28 @@ function DriverView() {
     return null
   }, [trips, justParked])
 
-  const unit = vin ? units.find(u => u.vin === vin) ?? null : null
+  const siteUnit = vin ? units.find(u => u.vin === vin) ?? null : null
+  const rawUnit = useYard(s => (vin ? s.units[vin] : undefined))
+  // A Self drive car this yard knows only from its sheet row: no yard record on this phone or in the cloud
+  // (a car filed into the sheet without a gate scan), or a record filed under another yard (the destination's
+  // announcement). The Self drive start works on the sheet row alone (selfDriveStartCheck / selfDriveGateOut),
+  // so the car stands in from its row — the driver used to type the VIN and see nothing at all.
+  const sdStandIn = useMemo((): Unit | null => {
+    if (siteUnit || !vin || !currentSite) return null
+    const row = trackingRows.find(r => r.vin === vin) // this yard's rows only (useSiteRows)
+    if (!row) return null
+    const hit = selfDriveOffer(vin, queues, row)
+    if (!hit || selfDriveDest(hit.queue) === currentSite) return null
+    const c = row.cells
+    const name = c['Model name'] || rawUnit?.modelName || c['Model'] || ''
+    const color = c['Color'] || rawUnit?.color || ''
+    return {
+      vin, model: matchModel(name).id, modelName: name, color, colorHex: rawUnit?.colorHex ?? paintHex(color),
+      trailer: rawUnit?.trailer ?? 0, status: 'PARKED', damages: rawUnit?.damages ?? [], site: currentSite,
+      importedAt: rawUnit?.importedAt ?? 0,
+    }
+  }, [siteUnit, vin, currentSite, trackingRows, queues, rawUnit])
+  const unit = siteUnit ?? sdStandIn
   useEffect(() => setAltIdx(0), [vin])
   // a new car on the start card starts a clean form (not while a self drive is on the road)
   useEffect(() => { if (!sd) { setSdForm(blankSelfDrive(currentUser)); setSdMissing(false) } }, [vin, currentUser]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -4091,6 +4112,14 @@ function DriverView() {
       {gateModal}
 
       {/* ── delivery-sequence queues (browse the run + car details before scanning) ── */}
+      {/* a VIN was entered but this yard has no record of the car to show — say so instead of a blank screen */}
+      {vin && !unit && !seqHit && !sd && !sdPark && (
+        <div className="panel p-4 space-y-2" data-driver-no-unit>
+          <div className="text-[13.5px] font-semibold">กำลังโหลดข้อมูลรถ <span className="vin">…{vin.slice(-8)}</span></div>
+          <div className="text-[12px]" style={{ color: 'var(--muted)' }}>ถ้าไม่ขึ้น รถคันนี้ยังไม่มีข้อมูลในลานนี้ (ยังไม่ได้ Gate-in ที่นี่) — ให้ยามยิง Gate-in ก่อน หรือแจ้งแอดมิน</div>
+          <button className="btn w-full h-10 justify-center text-[13px] font-semibold" onClick={() => setVin(null)}>ปิด</button>
+        </div>
+      )}
       {!unit && !seqHit && (
         <SeqQueuePicker queues={seqQueues} units={units} trackingRows={trackingRows} />
       )}
