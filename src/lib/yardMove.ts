@@ -76,7 +76,10 @@ export function selfDriveGateOut(p: {
   const now = new Date(at)
   // the slot is released BEFORE the row moves — moveUnitsToSite (inside transferToYard) opens the
   // destination's record, and a later markDeparted would write DEPARTED over it
-  useYard.getState().markDeparted(p.vin)
+  // …and only a record that is this yard's to close: one filed under another yard (the destination's
+  // announcement, the only record a car started from its sheet row may have) must stay as it is
+  const rec = useYard.getState().units[p.vin]
+  if (!rec || !rec.site || rec.site === p.originId) useYard.getState().markDeparted(p.vin)
   if (p.seqQueueId) useOps.getState().confirmSeqGateOut(p.seqQueueId, p.vin, p.driver)
   const cells = departCells({ from: origin.name, to: dest.name, driver: p.driver, km: p.form.km, soc: p.form.soc, photo: p.form.photo, tire: p.form.tire, at })
   const moved = useTracking.getState().transferToYard(p.vin, p.destId, {

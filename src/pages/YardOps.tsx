@@ -88,7 +88,7 @@ async function copyVin(vin: string, toast: (k: 'ok' | 'err', m: string) => void)
   } catch { toast('err', 'คัดลอกไม่สำเร็จ') }
 }
 import { fmtSerialToDate } from '../lib/trackingColumns'
-import { matchModel } from '../lib/sampleData'
+import { matchModel, paintHex } from '../lib/sampleData'
 import type { Block, Damage, DamageInput, DamageSource, Unit } from '../types'
 import type { TrackRow } from '../lib/excelTracking'
 import { isScanLocationEntry } from '../lib/excelTracking'
@@ -3372,7 +3372,39 @@ function DriverView() {
     return null
   }, [trips, justParked])
 
-  const unit = vin ? units.find(u => u.vin === vin) ?? null : null
+  const siteUnit = vin ? units.find(u => u.vin === vin) ?? null : null
+  const rawUnit = useYard(s => (vin ? s.units[vin] : undefined))
+  // a VIN this yard has no record of on the phone: ask the cloud once, and remember that it has answered
+  const [unitAsked, setUnitAsked] = useState<string | null>(null)
+  useEffect(() => {
+    if (!vin || siteUnit) return
+    let live = true
+    void refreshUnitFocus(vin).finally(() => { if (live) setUnitAsked(vin) })
+    return () => { live = false }
+  }, [vin, !!siteUnit]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A Self drive car this yard knows only from its sheet row: no yard record on this phone or in the cloud
+  // (a car filed into the sheet without a gate scan), or a record filed under another yard (the destination's
+  // announcement). The Self drive start works on the sheet row alone (selfDriveStartCheck / selfDriveGateOut),
+  // so the car stands in from its row — the driver used to type the VIN and see nothing at all.
+  // Only once the cloud has answered (the real record may just be late), only for a destination this phone
+  // knows, and never for a car a delivery run holds: the stand-in is for the Self drive card alone.
+  const sdStandIn = useMemo((): Unit | null => {
+    if (siteUnit || !vin || !currentSite || unitAsked !== vin) return null
+    const row = trackingRows.find(r => r.vin === vin) // this yard's rows only (useSiteRows)
+    if (!row || findSeqItem(vin, queues)) return null
+    const hit = selfDriveOffer(vin, queues, row)
+    const dest = hit ? selfDriveDest(hit.queue) : undefined
+    if (!hit || !dest || dest === currentSite || !sites.some(x => x.id === dest)) return null
+    const c = row.cells
+    const name = c['Model name'] || rawUnit?.modelName || c['Model'] || ''
+    const color = c['Color'] || rawUnit?.color || ''
+    return {
+      vin, model: matchModel(name).id, modelName: name, color, colorHex: rawUnit?.colorHex ?? paintHex(color),
+      trailer: rawUnit?.trailer ?? 0, status: 'PARKED', damages: rawUnit?.damages ?? [], site: currentSite,
+      importedAt: rawUnit?.importedAt ?? 0,
+    }
+  }, [siteUnit, vin, currentSite, trackingRows, queues, rawUnit, unitAsked, sites])
+  const unit = siteUnit ?? sdStandIn
   useEffect(() => setAltIdx(0), [vin])
   // a new car on the start card starts a clean form (not while a self drive is on the road)
   useEffect(() => { if (!sd) { setSdForm(blankSelfDrive(currentUser)); setSdMissing(false) } }, [vin, currentUser]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -3460,7 +3492,8 @@ function DriverView() {
   // the car's current station task (PDI / PM / Wash …), if any — Pre Gate-in
   // queues are NOT stations: matching them offered "ส่งเข้าสถานี · (Rayong·…)"
   // and wrote a bogus "PARKING (…)" Car Status
-  const activeProc = useMemo(() => (unit ? activeProcess(unit.vin, queues.filter(q => !isPreGateInQueue(q) && !isSelfDriveQueue(q))) : null), [unit, queues])
+  // (a stand-in has no yard record to park or send to a station — it gets the Self drive card only)
+  const activeProc = useMemo(() => (unit && !sdStandIn ? activeProcess(unit.vin, queues.filter(q => !isPreGateInQueue(q) && !isSelfDriveQueue(q))) : null), [unit, sdStandIn, queues])
   // this car's Self drive job, if a Self drive queue of this yard holds it and it has not left yet
   const sdHit = useMemo(() => {
     if (!unit) return null
@@ -4091,6 +4124,20 @@ function DriverView() {
       {gateModal}
 
       {/* ── delivery-sequence queues (browse the run + car details before scanning) ── */}
+      {/* a VIN was entered but this yard has no record of the car to show — say so instead of a blank screen */}
+      {vin && !unit && !sd && !sdPark && (
+        <div className="panel p-4 space-y-2" data-driver-no-unit>
+          {unitAsked === vin ? (
+            <>
+              <div className="text-[13.5px] font-semibold">ไม่พบข้อมูลรถ <span className="vin">…{vin.slice(-8)}</span> ในลานนี้</div>
+              <div className="text-[12px]" style={{ color: 'var(--muted)' }}>รถคันนี้ยังไม่ได้ Gate-in ที่ลานนี้ หรือสัญญาณไม่ดี — ให้ยามยิง Gate-in ก่อน ลองใหม่อีกครั้ง หรือแจ้งแอดมิน</div>
+            </>
+          ) : (
+            <div className="text-[13.5px] font-semibold">กำลังโหลดข้อมูลรถ <span className="vin">…{vin.slice(-8)}</span></div>
+          )}
+          <button className="btn w-full h-10 justify-center text-[13px] font-semibold" onClick={() => setVin(null)}>ปิด</button>
+        </div>
+      )}
       {!unit && !seqHit && (
         <SeqQueuePicker queues={seqQueues} units={units} trackingRows={trackingRows} />
       )}
