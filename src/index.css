@@ -510,13 +510,28 @@ kbd.k { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 10.5p
 .gtable tbody tr:hover td { box-shadow: inset 0 0 0 9999px rgba(0, 0, 0, 0.04); }
 .gtable tr.sel td, .gtable tr.alt.sel td { background: #dcebff; border-bottom-color: #c4dbfb; }
 .gtable input[type='checkbox'] { width: 15px; height: 15px; accent-color: var(--brand); cursor: pointer; vertical-align: middle; }
-/* a car already scanned out at the gate: the whole row grey (over the yellow group band and the selection) */
-.gtable tr.gout td, .gtable tr.gout.alt td, .gtable tr.gout.sel td { background: #e4e4e7; color: #6e6e73; border-bottom-color: #d4d4d8; }
-/* the group's merged cells (Grouping unit / Lane load / date) belong to the whole group, not to the car on top */
+/* a car already scanned out at the gate: the row goes quiet — a soft graphite wash over the yellow band and
+   the selection, muted text, and a thin graphite rule on the left edge (the group's merged cells keep their colour) */
+.gtable tr.gout td, .gtable tr.gout.alt td, .gtable tr.gout.sel td {
+  background: linear-gradient(180deg, #f1f1f3 0%, #e9e9ec 100%); color: #8e8e93; border-bottom-color: #dedee3;
+}
+.gtable tr.gout td:first-child { box-shadow: inset 3px 0 0 #8e8e93; }
+.gtable tr.gout .vin { color: #636366; }
 .gtable tr.gout td.span { background: var(--panel); color: inherit; }
 .gtable tr.gout.alt td.span { background: #ffff00; }
-.gout-tag { display: inline-flex; flex-direction: column; line-height: 1.25; font-size: 11.5px; color: #3a3a3c; }
-.gout-tag b { font-weight: 700; font-size: 12px; }
+/* the Gate out cell: a graphite capsule with the time, the scanner's name underneath */
+.gout-cell { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.gout-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px; border-radius: 999px;
+  background: linear-gradient(180deg, #48484a 0%, #1c1c1e 100%); color: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), 0 4px 10px -4px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+.gout-ico { width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.16); }
+.gout-time { font-size: 11.5px; font-weight: 600; letter-spacing: 0.01em; }
+.gout-by { display: inline-flex; align-items: center; gap: 4px; padding-left: 4px; font-size: 11px; font-weight: 500; color: #636366; }
+/* header: n/total with a hairline meter */
+.gout-meter { display: inline-block; vertical-align: middle; width: 46px; height: 4px; margin-left: 8px; border-radius: 99px; background: rgba(120, 120, 128, 0.2); overflow: hidden; font-style: normal; }
+.gout-meter > em { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #636366, #1c1c1e); }
 .gtable tfoot td { background: #ffff00; color: #111; border-top: 1px solid #d6d23a; border-bottom: 0; font-weight: 700; padding: 9px 10px; }
 /* ---------- Grouping page as Liquid Glass (preview) ----------
    The whole document sits on a bright, milky-white wallpaper (faint cool and warm washes so the glass
@@ -576,7 +591,7 @@ kbd.k { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 10.5p
 .gglass .gtable tr.gstart td { border-top: 1.5px solid rgba(29, 29, 31, 0.6); }
 .gglass .gtable tbody tr:hover td { box-shadow: inset 0 0 0 9999px rgba(255, 255, 255, 0.35); }
 .gglass .gtable tr.sel td, .gglass .gtable tr.alt.sel td { background: rgba(0, 122, 255, 0.16); border-bottom-color: rgba(0, 122, 255, 0.2); }
-.gglass .gtable tr.gout td, .gglass .gtable tr.gout.alt td, .gglass .gtable tr.gout.sel td { background: rgba(120, 120, 128, 0.3); color: #7c7c80; border-bottom-color: rgba(60, 60, 67, 0.12); }
+.gglass .gtable tr.gout td, .gglass .gtable tr.gout.alt td, .gglass .gtable tr.gout.sel td { background: linear-gradient(180deg, rgba(120, 120, 128, 0.2), rgba(120, 120, 128, 0.28)); color: #8e8e93; border-bottom-color: rgba(60, 60, 67, 0.12); }
 .gglass .gtable tr.gout td.span { background: transparent; color: #1d1d1f; }
 .gglass .gtable tr.gout.alt td.span { background: rgba(255, 230, 0, 0.3); }
 .gglass .gtable tfoot td { background: rgba(255, 230, 0, 0.42); color: #1d1d1f; border-top: 0.5px solid rgba(120, 100, 0, 0.25); }

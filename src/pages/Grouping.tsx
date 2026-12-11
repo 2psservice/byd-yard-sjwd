@@ -5,7 +5,7 @@ import '@fontsource/anuphan/thai-400.css'
 import '@fontsource/anuphan/thai-500.css'
 import '@fontsource/anuphan/thai-600.css'
 import '@fontsource/anuphan/thai-700.css'
-import { Layers, Upload, Printer, MapPin, Loader2, FileSpreadsheet, CheckCircle2, AlertTriangle, ListChecks, X, Save, FileText, Pencil, CalendarDays, ChevronLeft, ChevronRight, Check, History } from 'lucide-react'
+import { Layers, Upload, Printer, MapPin, Loader2, FileSpreadsheet, CheckCircle2, AlertTriangle, ListChecks, X, Save, FileText, Pencil, CalendarDays, ChevronLeft, ChevronRight, Check, History, LogOut, User as UserIcon } from 'lucide-react'
 import { useYard, useUnits } from '../store/useYard'
 import { useTracking, useTrackingRows } from '../store/useTracking'
 import { rowsForSite, rowYardName } from '../lib/siteScope'
@@ -784,7 +784,8 @@ export function Grouping() {
                 <span><i>จำนวน</i><b className="tabular">{total} คัน · {sheetMeta.groupCount} กลุ่ม</b></span>
                 <span data-printed-dn={printedDn}><i>พิมพ์ DN</i><b className="tabular" style={printedDn === total ? { color: '#16a34a' } : undefined}>{printedDn}/{total}</b></span>
                 <span data-printed-ir={printedIr}><i>พิมพ์ IR</i><b className="tabular" style={printedIr === total ? { color: '#16a34a' } : undefined}>{printedIr}/{total}</b></span>
-                <span data-gated-out={gatedOutN}><i>Gate out แล้ว</i><b className="tabular" style={gatedOutN && gatedOutN === total ? { color: '#16a34a' } : undefined}>{gatedOutN}/{total}</b></span>
+                <span data-gated-out={gatedOutN}><i>Gate out แล้ว</i><b className="tabular" style={gatedOutN && gatedOutN === total ? { color: '#16a34a' } : undefined}>{gatedOutN}/{total}</b>
+                  <em className="gout-meter" aria-hidden="true"><em style={{ width: `${total ? Math.round((gatedOutN / total) * 100) : 0}%` }} /></em></span>
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -979,10 +980,13 @@ export function Grouping() {
                       })()}
                       <td className="whitespace-nowrap" data-gate-out-at={out ? out.at : undefined}>
                         {out && (
-                          <span className="gout-tag">
-                            <b className="tabular">{out.at ? clock(out.at) : 'ออกแล้ว'}</b>
-                            {out.by && <span>{out.by}</span>}
-                          </span>
+                          <div className="gout-cell">
+                            <span className="gout-chip">
+                              <span className="gout-ico"><LogOut size={11} strokeWidth={2.6} /></span>
+                              <span className="gout-time tabular">{out.at ? clock(out.at) : 'ออกแล้ว'}</span>
+                            </span>
+                            {out.by && <span className="gout-by"><UserIcon size={10.5} strokeWidth={2.4} />{out.by}</span>}
+                          </div>
                         )}
                       </td>
                     </tr>
