@@ -19,9 +19,9 @@ import { storePhoto } from '../lib/photoStore'
 import {
   EV_CELL, SOC_CELL, evChargeId, evCellText, evModelOf, openChargeOf, isCharging, chargeMs, dailySummary, parsePct,
   isPaused, openPause, pausedMs, pauseCharge, resumeCharge,
-  fmtDuration, fmtEvDate, fmtEvTime, fmtPct, monthKey, fmtMonth, shiftMonth, monthRange, monthSummary, type EvCharge, type EvMonthSummary,
+  fmtDuration, fmtEvDate, fmtEvTime, fmtPct, fmtDayKey, monthKey, fmtMonth, shiftMonth, monthRange, monthSummary, type EvCharge, type EvMonthSummary,
 } from '../lib/evCharging'
-import { fetchEvTimes } from '../lib/db'
+import { fetchEvTimes, fetchEvCharges } from '../lib/db'
 import { dateKey } from '../lib/dayKey'
 import { PhotoLightbox } from './ui'
 import { BatteryPack, EV_ACCENT, EV_PAUSE } from './BatteryPack'
@@ -342,11 +342,50 @@ export function EvStationHome({ onPick }: { onPick: (vin: string) => void }) {
   const charging = list.filter(isCharging)
   const use = chargerUse(list, useChargerLimit())
   const today = dailySummary(list).find((d) => d.day === dateKey(new Date()))
-  const doneToday = list.filter((c) => c.afterAt && dateKey(new Date(c.afterAt)) === dateKey(new Date()))
+  // finished rounds, newest first, grouped by the day they finished: today and yesterday come with the
+  // station's own load; older days only when asked (one fetch, kept here — the station's 2-minute refresh
+  // stays at two days, so the history costs nothing until someone looks back)
+  const site = useYard((s) => s.currentSite) ?? null
+  const [back, setBack] = useState(0) // extra days loaded beyond yesterday
+  const [older, setOlder] = useState<EvCharge[]>([])
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  useEffect(() => { setBack(0); setOlder([]) }, [site])
+  const loadOlder = async () => {
+    if (loadingOlder) return
+    const days = back ? back * 2 : 7
+    setLoadingOlder(true)
+    try {
+      const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - days)
+      const rows = await fetchEvCharges(site, d.getTime())
+      if (rows) { setOlder(rows); setBack(days) }
+    } finally { setLoadingOlder(false) }
+  }
+  const done = useMemo(() => {
+    const byId = new Map<string, EvCharge>()
+    for (const c of older) if (c.afterAt) byId.set(c.id, c)
+    for (const c of list) {
+      if (!c.afterAt) { byId.delete(c.id); continue }
+      const o = byId.get(c.id)
+      if (!o || (o.updatedAt ?? 0) <= (c.updatedAt ?? 0)) byId.set(c.id, c)
+    }
+    return [...byId.values()].sort((a, b) => b.afterAt - a.afterAt)
+  }, [list, older])
+  const doneDays = useMemo(() => {
+    const out: { day: string; items: EvCharge[] }[] = []
+    for (const c of done) {
+      const k = dateKey(new Date(c.afterAt))
+      const g = out[out.length - 1]
+      if (g && g.day === k) g.items.push(c); else out.push({ day: k, items: [c] })
+    }
+    return out
+  }, [done])
+  const todayKey = dateKey(new Date())
+  const yKey = (() => { const d = new Date(); d.setDate(d.getDate() - 1); return dateKey(d) })()
+  const dayLabel = (k: string) => (k === todayKey ? 'วันนี้' : k === yKey ? 'เมื่อวาน' : fmtDayKey(k))
   const [ym, setYm] = useState(monthKey)
   const [picking, setPicking] = useState(false)
   const [detailId, setDetailId] = useState<string | null>(null)
-  const detail = detailId ? list.find((c) => c.id === detailId) : undefined
+  const detail = detailId ? (list.find((c) => c.id === detailId) ?? older.find((c) => c.id === detailId)) : undefined
   const { months } = useEvMonths()
   const month = months.find((m) => m.ym === ym)
 
@@ -428,31 +467,47 @@ export function EvStationHome({ onPick }: { onPick: (vin: string) => void }) {
         </div>
       </div>
 
-      {doneToday.length > 0 && (
-        <div className="panel p-3">
-          <div className="text-[11px] font-bold uppercase tracking-wider mb-2" style={{ color: 'var(--muted)' }}>เสร็จวันนี้ · แตะเพื่อดูรูป / แก้ไข</div>
-          <div className="space-y-1.5">
-            {doneToday.map((c) => (
-              <button key={c.id} onClick={() => setDetailId(c.id)} data-ev-done={c.vin}
-                className="w-full space-y-1 p-2 -mx-0.5 rounded-xl text-left transition hover:bg-[var(--chip)] active:bg-[var(--chip)]"
-                style={{ touchAction: 'manipulation' }}>
-                <div className="flex items-start gap-2">
-                  <CheckCircle2 size={14} className="shrink-0 mt-[3px]" style={{ color: EV_ACCENT }} />
-                  <div className="min-w-0 flex-1">
-                    <div className="mono text-[13px] font-bold truncate">{c.vin}</div>
-                    <div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>{c.model || '—'} · เสร็จ {fmtEvTime(c.afterAt)}</div>
-                  </div>
-                  <span className="tabular text-[12px] font-semibold shrink-0">{fmtDuration(chargeMs(c))}</span>
-                  <ChevronRight size={15} className="shrink-0 mt-[2px]" style={{ color: 'var(--faint)' }} />
-                </div>
-                <div style={{ paddingLeft: 22 }}>
-                  <BatteryPack pct={c.afterPct} height={20} label={`${fmtPct(c.beforePct)} → ${fmtPct(c.afterPct)}`} />
-                </div>
-              </button>
-            ))}
-          </div>
+      <div className="panel p-3" data-ev-history>
+        <div className="text-[11px] font-bold uppercase tracking-wider mb-2" style={{ color: 'var(--muted)' }}>ประวัติชาร์จเสร็จ · แตะเพื่อดูรูป / แก้ไข</div>
+        {doneDays.length === 0 && <div className="text-[12.5px] py-2" style={{ color: 'var(--muted)' }}>{back ? `ไม่มีรถที่ชาร์จเสร็จในช่วง ${back + 1} วันที่ผ่านมา` : 'วันนี้และเมื่อวานยังไม่มีรถที่ชาร์จเสร็จ'}</div>}
+        <div className="space-y-3">
+          {doneDays.map((g) => (
+            <div key={g.day} data-ev-history-day={g.day}>
+              <div className="flex items-center gap-2 px-0.5 mb-1">
+                <span className="text-[12px] font-bold">{dayLabel(g.day)}</span>
+                <span className="text-[11px] tabular" style={{ color: 'var(--muted)' }}>{g.day !== todayKey && g.day !== yKey ? '' : `${fmtDayKey(g.day)} · `}{g.items.length} คัน</span>
+                <div className="flex-1" style={{ height: 1, background: 'var(--line)' }} />
+              </div>
+              <div className="space-y-1.5">
+                {g.items.map((c) => (
+                  <button key={c.id} onClick={() => setDetailId(c.id)} data-ev-done={c.vin}
+                    className="w-full space-y-1 p-2 -mx-0.5 rounded-xl text-left transition hover:bg-[var(--chip)] active:bg-[var(--chip)]"
+                    style={{ touchAction: 'manipulation' }}>
+                    <div className="flex items-start gap-2">
+                      <CheckCircle2 size={14} className="shrink-0 mt-[3px]" style={{ color: EV_ACCENT }} />
+                      <div className="min-w-0 flex-1">
+                        <div className="mono text-[13px] font-bold truncate">{c.vin}</div>
+                        <div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>{c.model || '—'} · เริ่ม {fmtEvTime(c.beforeAt)} · เสร็จ {fmtEvTime(c.afterAt)}{c.afterBy ? ` · ${c.afterBy}` : ''}</div>
+                      </div>
+                      <span className="tabular text-[12px] font-semibold shrink-0">{fmtDuration(chargeMs(c))}</span>
+                      <ChevronRight size={15} className="shrink-0 mt-[2px]" style={{ color: 'var(--faint)' }} />
+                    </div>
+                    <div style={{ paddingLeft: 22 }}>
+                      <BatteryPack pct={c.afterPct} height={20} label={`${fmtPct(c.beforePct)} → ${fmtPct(c.afterPct)}`} />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
-      )}
+        {back < 28 && (
+          <button onClick={() => void loadOlder()} disabled={loadingOlder} data-ev-history-more
+            className="w-full mt-3 py-2.5 rounded-xl text-[13px] font-semibold btn justify-center disabled:opacity-50">
+            <RefreshCw size={14} className={loadingOlder ? 'animate-spin' : ''} /> {loadingOlder ? 'กำลังโหลด…' : `ดูย้อนหลัง ${back ? back * 2 : 7} วัน`}
+          </button>
+        )}
+      </div>
       {detail && <EvChargeDetail charge={detail} onClose={() => setDetailId(null)} />}
     </div>
   )
