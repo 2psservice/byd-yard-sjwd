@@ -8,9 +8,9 @@ import { fillFromReading } from '../lib/dashRead'
 import { mileageHigh, socLow, tireLow } from '../lib/readingAlerts'
 
 export const TIRE_KEYS = ['Tire Pressure FL', 'Tire Pressure FR', 'Tire Pressure RL', 'Tire Pressure RR'] as const
-const tireOk = (v?: string) => /^\d{1,3}(\.\d)?$/.test((v ?? '').trim()) && Number(v) > 0
+export const tireOk = (v?: string) => /^\d{1,3}(\.\d)?$/.test((v ?? '').trim()) && Number(v) > 0
 /** over 100 = the cluster shows kPa (a tyre is ~35 psi or ~250 kPa) */
-const tireUnitOf = (t: Record<string, string>) => (TIRE_KEYS.some((k) => Number(t[k] || 0) > 100) ? 'kPa' as const : 'psi' as const)
+export const tireUnitOf = (t: Record<string, string>) => (TIRE_KEYS.some((k) => Number(t[k] || 0) > 100) ? 'kPa' as const : 'psi' as const)
 
 /**
  * The self-drive record at a gate (09/12): dashboard photo (the system reads mileage / battery off it),

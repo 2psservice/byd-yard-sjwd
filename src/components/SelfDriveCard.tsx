@@ -153,7 +153,7 @@ export function SelfDriveCard({ drive: d, carColor, trips, no, open = true, onTo
         </div>
       ) : (
         <div className="rounded-xl py-5 text-center text-[12.5px] flex items-center justify-center gap-1.5" style={{ background: 'var(--chip)', color: 'var(--muted)' }}>
-          <Route size={14} /> ไม่มีเส้นทาง GPS ของการขับนี้ (มือถือคนขับไม่ได้ส่งตำแหน่ง)
+          <Route size={14} /> การขับนี้ไม่ได้บันทึกเส้นทาง GPS · ดูระยะทางจากเลขไมล์ด้านบน
         </div>
       )}
 
