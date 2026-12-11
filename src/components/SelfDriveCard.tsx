@@ -56,7 +56,9 @@ export function SelfDriveCard({ drive: d, carColor, trips, no, open = true, onTo
     if (!d?.outAt) return null
     const end = (d.inAt ?? Date.now()) + SLACK_MS
     const cands = (trips ?? []).filter((t) => t.path.length > 1 && t.startedAt >= d.outAt! - SLACK_MS && t.startedAt <= end)
-    return cands.find((t) => (t.from ?? '') === d.from) ?? cands[0] ?? null
+    // only the drive's own trip (it starts from the yard's name). A Self drive records no GPS since 11/12, and
+    // falling back to "any trip in the window" drew an in-yard move of the same car as the road route
+    return cands.find((t) => (t.from ?? '') === d.from) ?? null
   }, [trips, d?.outAt, d?.inAt, d?.from]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return null
   const gps = trip ? tripSummary(trip) : null

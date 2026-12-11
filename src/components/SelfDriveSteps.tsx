@@ -236,7 +236,9 @@ export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, d
         </>
       ) : undefined}>
       {/* the same capture control on both pages — it keeps reading the photo while the page changes */}
-      <DashCapture big photo={form.photo} onPhoto={(p) => set({ photo: p })} accent={ACCENT}
+      {/* a retake starts the values again: the numbers must come from the photo that is kept as evidence */}
+      <DashCapture big photo={form.photo} accent={ACCENT}
+        onPhoto={(p) => onChange((f) => (f.photo ? { ...f, photo: p, km: '', soc: '', tire: {} } : { ...f, photo: p }))}
         bigLabel={out ? 'ให้เห็น แบต · เลขไมล์ · ลมยาง 4 ล้อ' : 'ถ่ายตอนถึงปลายทาง · ให้เห็น แบต · เลขไมล์ · ลมยาง 4 ล้อ'}
         onRead={(r) => onChange((f) => ({
           ...f,
@@ -342,7 +344,10 @@ export function SdRoadPage({ car, cells, from, to, driverName, outAt, onArrive, 
         </div>
       </div>
 
-      <div className={`flex-1 min-h-0 overflow-y-auto px-4 flex flex-col items-center justify-center ${short ? 'gap-2' : 'gap-3'} text-center`}>
+      {/* centred with auto margins, not justify-center: content taller than the screen must start at the top
+          and scroll, not be cut off above it */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 flex flex-col">
+      <div className={`my-auto w-full flex flex-col items-center ${short ? 'gap-2' : 'gap-3'} py-1 text-center`}>
         <div>
           <div className="text-[12px] font-bold tracking-[0.16em]" style={{ color: 'rgba(196,181,253,0.8)' }}>ปลายทาง</div>
           <div className="display font-black leading-tight mt-0.5 break-words" style={{ fontSize: short ? 26 : 32, color: '#ddd6fe' }}>{to}</div>
@@ -384,6 +389,7 @@ export function SdRoadPage({ car, cells, from, to, driverName, outAt, onArrive, 
             {!short && <div style={{ color: 'rgba(255,255,255,0.6)' }}>ถึงปลายทางแล้วเปิดแอป กด “ถึงแล้ว”</div>}
           </div>
         </div>
+      </div>
       </div>
 
       <div className="shrink-0 px-4 pt-2" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 18px)' }}>

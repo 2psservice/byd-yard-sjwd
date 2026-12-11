@@ -29,7 +29,7 @@ export default defineConfig({
       // push). main.tsx shows an "อัปเดต" banner instead; the user applies it.
       registerType: 'prompt',
       injectRegister: false,
-      includeAssets: ['apple-touch-icon.png', '2ps-logo.png', 'front.png', 'side.png', 'car-top.png', 'wrench.png'],
+      includeAssets: ['apple-touch-icon.png', '2ps-logo.png', 'front.png', 'side.png', 'car-top.png', 'wrench.png', 'dash-example.webp'],
       manifest: {
         name: 'SJWD Yard Control',
         short_name: 'SJYMS',
