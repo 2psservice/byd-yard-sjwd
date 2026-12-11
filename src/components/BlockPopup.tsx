@@ -10,6 +10,7 @@ import { laneFromCloud } from '../lib/laneCloud'
 import { resolveSlotColor, type YardViewMode } from '../lib/yardView'
 import { useYard } from '../store/useYard'
 import { useTracking } from '../store/useTracking'
+import { overlayInspection } from '../lib/inspectionStatus'
 
 const CELL = 18, GUTTER = 26, HEADER = 18
 
@@ -318,11 +319,22 @@ function StackCard({ label, list, onPick, onFix, onClose }: {
 // (model / sub model / colour / location / storage / grouping / company / PDI status / PIC / gate in / tax,
 // battery · 12V · mileage and the four tyre pressures around the car picture) ──
 function SlotDetailCard({ u, label, onClose }: { u: Unit; label: string; onClose: () => void }) {
-  const row = useTracking((s) => s.rows[u.vin])
+  const stored = useTracking((s) => s.rows[u.vin])
+  // the same live overlay the car popup's Overview uses: an open defect logged at Walk/PDI shows as Waiting Repair
+  // here too, not the sheet's older OK (overlayInspection caches per row, so this is a stable value)
+  const row = useMemo(() => (stored ? overlayInspection(stored, u) : undefined), [stored, u])
   const ts = u.gateInAt ?? u.parkedAt ?? u.importedAt
   const days = ts ? Math.max(0, Math.floor((Date.now() - ts) / 86400000)) : null
-  // a slot whose car has no sheet row yet still shows what the yard knows of it
-  const cells: Record<string, string> = row?.cells ?? { Model: u.modelName ?? '', Color: u.color ?? '' }
+  const cells = useMemo(() => {
+    // a slot whose car has no sheet row yet still shows what the yard knows of it; the yard's own gate-in
+    // fills a blank gate-in on screen only (GATE IN / STORAGE), never written back
+    const c: Record<string, string> = { ...(row?.cells ?? { Model: u.modelName ?? '', Color: u.color ?? '' }) }
+    if (u.gateInAt && !(c['Gate In (Rayong yard)'] || '').trim() && !(c['Gate In Date'] || '').trim()) {
+      const d = new Date(u.gateInAt), pad = (n: number) => String(n).padStart(2, '0')
+      c['Gate In (Rayong yard)'] = `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`
+    }
+    return c
+  }, [row, u.modelName, u.color, u.gateInAt])
   const where = [cells['Location yard'], label].filter(Boolean).join(' · ') || label
   return createPortal(
     <div className="fixed inset-0 z-[90] flex items-center justify-center p-4" style={{ background: 'rgba(8,15,28,0.55)', backdropFilter: 'blur(3px)' }} onClick={onClose}>

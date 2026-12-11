@@ -65,7 +65,7 @@ export function CarHeroCard({ cells, head = '', carColor, pos, className = '', c
           {children}
         </div>
         {/* right: status + car photo */}
-        <div className="flex flex-col items-center gap-3 shrink-0 mx-auto">
+        <div className="flex flex-col items-center gap-3 shrink-0 mx-auto max-w-full min-w-0">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[12px] font-bold" style={{ color: pill.color, background: 'rgba(255,255,255,0.06)', border: `1px solid ${pill.color}40` }}>
             <span className="dot" style={{ background: pill.color }} />{(finalStatus || '').toUpperCase()}
           </span>
