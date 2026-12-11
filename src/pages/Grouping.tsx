@@ -10,10 +10,10 @@ import { useYard, useUnits } from '../store/useYard'
 import { useTracking, useTrackingRows } from '../store/useTracking'
 import { rowsForSite, rowYardName } from '../lib/siteScope'
 import { fetchTrackingRowsByVins, isConfigured } from '../lib/db'
-import { useOps, isSequenceQueue, seqRunsFor, runPurpose, type WorkQueue } from '../store/useOps'
+import { useOps, isSequenceQueue, seqRunsFor, runPurpose, SEQUENCE_DEPARTURE_SLACK_MS, type WorkQueue } from '../store/useOps'
 import { PageHead, Modal } from '../components/ui'
 import { clock } from '../lib/format'
-import { hasLeftGate, gateOutScanMs } from '../lib/carStatus'
+import { hasLeftGate, gateOutScanMs, gateInEvidenceAt, gateOutPredatesArrival } from '../lib/carStatus'
 import { parseGroupingWorkbook, siteGroupingConfig, yardLocCode, sheetNameDay, LAST_LOCATION_KEY } from '../lib/groupingImport'
 import { printGrouping, printFindCar, exportGroupingXlsx, exportFindCarXlsx, printRowFor, type GroupPrintRow, type GroupPrintMeta } from '../lib/groupingPrint'
 import { printIr, printDn, printIrPaper } from '../lib/dnir'
@@ -492,22 +492,36 @@ export function Grouping() {
   const runItemByVin = useMemo(
     () => new Map((queues.find((q) => q.id === laneRunId)?.items ?? []).map((i) => [i.vin, i])),
     [queues, laneRunId])
-  /** the car has been scanned out at the gate: when, and by whom — the delivery run's own record of the
-   *  scan first (it keeps the scanner's name), else the car's sheet row (time from its Gate-out cells,
-   *  name from the row's edit history) */
+  const laneRun = queues.find((q) => q.id === laneRunId)
+  /** the car has been scanned out at the gate: when, and by whom.
+   *  The delivery run's own record of the scan wins outright — its time AND its name, so the two always
+   *  belong to the same trip. Without one, the car's sheet row counts only when its gate-out is this
+   *  trip's: not older than the car's own gate-in, and on a run not older than the run / the car joining
+   *  it (the reconciler's window) — a device still holding the previous round's row must not grey a
+   *  car that came back and is waiting to be loaded. */
   const gateOutOf = (vin: string): { at: number; by: string } | null => {
     const row = rowByVin.get(vin), item = runItemByVin.get(vin)
-    const left = (row && hasLeftGate(row.cells)) || !!item?.gatedOut
-    if (!left) return null
-    const at = (row && gateOutScanMs(row.cells)) || (item?.gatedOut ? item.doneAt ?? 0 : 0)
-    let by = item?.gatedOut ? item.doneBy ?? '' : ''
-    if (!by && row?.history?.length) {
-      for (let k = row.history.length - 1; k >= 0; k--) {
-        const h = row.history[k]
-        if (/gate\s*-?\s*out/i.test(h.field) || (/car status/i.test(h.field) && /gate\s*-?\s*out/i.test(h.to))) { by = h.by; break }
+    const scanBy = (): string => {
+      const h = row?.history ?? []
+      for (let k = h.length - 1; k >= 0; k--) {
+        if (/gate\s*-?\s*out/i.test(h[k].field) || (/car status/i.test(h[k].field) && /gate\s*-?\s*out/i.test(h[k].to))) return h[k].by
       }
+      return ''
     }
-    return { at, by }
+    const outAt = row ? gateOutScanMs(row.cells) : 0
+    const since = laneRun ? Math.min(item?.addedAt || Infinity, laneRun.createdAt || Infinity) : Infinity
+    const afterRun = !outAt || !Number.isFinite(since) || outAt >= since - SEQUENCE_DEPARTURE_SLACK_MS
+    if (item?.gatedOut) {
+      // the run's flag can be stamped by the reconciler minutes after the scan (doneAt = when it noticed):
+      // show the row's scan time when it is this run's departure — after the run began, not after the flag
+      const done = item.doneAt ?? 0
+      const rowIsThisTrip = outAt > 0 && afterRun && (!done || outAt <= done + SEQUENCE_DEPARTURE_SLACK_MS)
+      return { at: rowIsThisTrip ? outAt : done || outAt, by: item.doneBy || (rowIsThisTrip || !done ? scanBy() : '') }
+    }
+    if (!row || !hasLeftGate(row.cells)) return null
+    if (gateOutPredatesArrival(row.cells, gateInEvidenceAt(row.cells))) return null
+    if (!afterRun) return null
+    return { at: outAt, by: scanBy() }
   }
   const printedCells = (vin: string): Record<string, string> | undefined => {
     const own = rowByVin.get(vin)?.cells
@@ -782,9 +796,9 @@ export function Grouping() {
                 <span><i>Site</i><b>{siteName || '—'}</b></span>
                 <span><i>วันที่</i><b className="tabular">{docDay || '—'}</b></span>
                 <span><i>จำนวน</i><b className="tabular">{total} คัน · {sheetMeta.groupCount} กลุ่ม</b></span>
-                <span data-printed-dn={printedDn}><i>พิมพ์ DN</i><b className="tabular" style={printedDn === total ? { color: '#16a34a' } : undefined}>{printedDn}/{total}</b></span>
-                <span data-printed-ir={printedIr}><i>พิมพ์ IR</i><b className="tabular" style={printedIr === total ? { color: '#16a34a' } : undefined}>{printedIr}/{total}</b></span>
-                <span data-gated-out={gatedOutN}><i>Gate out แล้ว</i><b className="tabular" style={gatedOutN && gatedOutN === total ? { color: '#16a34a' } : undefined}>{gatedOutN}/{total}</b>
+                <span data-printed-dn={printedDn}><i>พิมพ์ DN</i><b className="tabular" style={printedDn === total ? { color: '#30d158' } : undefined}>{printedDn}/{total}</b></span>
+                <span data-printed-ir={printedIr}><i>พิมพ์ IR</i><b className="tabular" style={printedIr === total ? { color: '#30d158' } : undefined}>{printedIr}/{total}</b></span>
+                <span data-gated-out={gatedOutN}><i>Gate out แล้ว</i><b className="tabular" style={gatedOutN && gatedOutN === total ? { color: '#30d158' } : undefined}>{gatedOutN}/{total}</b>
                   <em className="gout-meter" aria-hidden="true"><em style={{ width: `${total ? Math.round((gatedOutN / total) * 100) : 0}%` }} /></em></span>
               </div>
             </div>
