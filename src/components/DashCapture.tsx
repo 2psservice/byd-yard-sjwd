@@ -67,10 +67,16 @@ export function DashCapture({ photo, onPhoto, accent, missing, onRead, big, bigL
       <div className="flex-1 min-h-0 flex flex-col gap-2" data-dash-big>
         <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={e => onPick(e.target.files)} />
         <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} data-dash-big-btn
-          className="flex-1 min-h-0 w-full rounded-[28px] flex flex-col items-center justify-center gap-3 text-white transition active:scale-[0.985]"
+          className="flex-1 min-h-0 w-full rounded-[28px] flex flex-col items-center justify-center gap-3 px-4 py-4 text-white transition active:scale-[0.985] overflow-hidden"
           style={{ background: `linear-gradient(160deg, ${accent} 0%, #4c1d95 100%)`, boxShadow: `0 18px 40px -16px ${accent}`, opacity: busy ? 0.7 : 1 }}>
-          <span className="rounded-full flex items-center justify-center" style={{ width: 132, height: 132, background: 'rgba(255,255,255,0.14)', border: '2px solid rgba(255,255,255,0.3)' }}>
-            {busy ? <Loader2 size={64} className="animate-spin" /> : <Camera size={68} strokeWidth={1.6} />}
+          {/* what the photo should look like (the admin's own example, 11/12) — part of the one button */}
+          <span className="w-full flex flex-col items-center gap-1.5 min-h-0 shrink" data-dash-example>
+            <span className="text-[12.5px] font-bold tracking-wide" style={{ color: 'rgba(255,255,255,0.85)' }}>ตัวอย่าง · ถ่ายให้เห็นหน้าปัดแบบนี้</span>
+            <img src="/dash-example.webp" alt="ตัวอย่างรูปหน้าปัด" draggable={false}
+              className="block w-full rounded-2xl object-cover min-h-0" style={{ maxWidth: 420, aspectRatio: '900 / 364', border: '2px solid rgba(255,255,255,0.55)', boxShadow: '0 10px 24px -10px rgba(0,0,0,0.6)' }} />
+          </span>
+          <span className="rounded-full flex items-center justify-center shrink-0" style={{ width: 104, height: 104, background: 'rgba(255,255,255,0.14)', border: '2px solid rgba(255,255,255,0.3)' }}>
+            {busy ? <Loader2 size={50} className="animate-spin" /> : <Camera size={54} strokeWidth={1.6} />}
           </span>
           <span className="display text-[34px] font-black leading-none">{busy ? 'กำลังบันทึกรูป…' : 'ถ่ายหน้าปัด'}</span>
           {!busy && <span className="text-[15px] font-semibold px-6 text-center leading-snug" style={{ color: 'rgba(255,255,255,0.8)' }}>{bigLabel ?? 'ให้เห็น แบต · เลขไมล์ · ลมยาง 4 ล้อ'}</span>}
