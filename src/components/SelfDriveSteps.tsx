@@ -24,6 +24,51 @@ const ACCENT = '#7c3aed'
 const HEAD_BG = 'linear-gradient(135deg,#1e1033,#3b1d6e)'
 const WHEEL_TH: Record<string, string> = { FL: 'หน้าซ้าย', FR: 'หน้าขวา', RL: 'หลังซ้าย', RR: 'หลังขวา' }
 const hhmm = (ms?: number) => (ms ? new Date(ms).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '—')
+const dmy = (ms?: number) => (ms ? new Date(ms).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' }) : '—')
+/** how long a drive took, to the minute: "44 นาที", "1 ชม. 5 นาที" */
+export const driveMins = (from?: number, to?: number): string => {
+  if (!from || !to || to < from) return '—'
+  const m = Math.floor((to - from) / 60_000)
+  return m >= 60 ? `${Math.floor(m / 60)} ชม. ${m % 60} นาที` : `${m} นาที`
+}
+
+/**
+ * The clock for the pages that count minutes. It moves every 20 seconds, not every second — a drive is
+ * told in minutes, and a page that redraws each second keeps the phone busy for the whole road trip.
+ * Coming back to the app (screen unlocked) reads the clock at once.
+ */
+export function useMinuteClock(): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const tick = () => setNow(Date.now())
+    const i = setInterval(tick, 20_000)
+    document.addEventListener('visibilitychange', tick)
+    window.addEventListener('focus', tick)
+    return () => { clearInterval(i); document.removeEventListener('visibilitychange', tick); window.removeEventListener('focus', tick) }
+  }, [])
+  return now
+}
+
+/** leaving time, arriving time and the minutes between — the arrival page and the done page */
+export function SdDriveTimes({ outAt, inAt, live }: { outAt?: number; inAt?: number; live?: boolean }) {
+  const sameDay = !!outAt && !!inAt && dmy(outAt) === dmy(inAt)
+  const cell = (k: string, big: string, small?: string, accent?: boolean) => (
+    <div className="py-2 px-1 text-center min-w-0">
+      <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>{k}</div>
+      <div className="text-[19px] font-black tabular leading-tight" style={accent ? { color: ACCENT } : undefined}>{big}</div>
+      {small && <div className="text-[10.5px] tabular" style={{ color: 'var(--muted)' }}>{small}</div>}
+    </div>
+  )
+  return (
+    <div className="rounded-xl grid grid-cols-3" data-sd-times style={{ background: 'var(--panel)', border: '1px solid var(--line)' }}>
+      {cell('เวลาออก', outAt ? `${hhmm(outAt)} น.` : '—', outAt ? dmy(outAt) : undefined)}
+      <div style={{ borderLeft: '1px solid var(--line)', borderRight: '1px solid var(--line)' }}>
+        {cell(live ? 'เวลาถึง (ตอนนี้)' : 'เวลาถึง', inAt ? `${hhmm(inAt)} น.` : '—', inAt ? (sameDay ? 'วันเดียวกัน' : dmy(inAt)) : undefined)}
+      </div>
+      {cell('ใช้เวลาขับ', driveMins(outAt, inAt), undefined, true)}
+    </div>
+  )
+}
 
 /** a short phone (or the keyboard is up): tighter spacing so the step still fits one screen */
 export function useShortScreen(): boolean {
@@ -108,7 +153,7 @@ const fieldBox = (state: 'ok' | 'missing' | 'warn' | 'idle') => (
  * Before the photo the page is ONE button. After it, every value has its own box — an empty one that
  * is required is red from the start, and the action stays grey until nothing is missing.
  */
-export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, drive, busy, error, onBack, onSubmit, children }: {
+export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, drive, outAt, busy, error, onBack, onSubmit, children }: {
   mode: 'out' | 'in'
   form: SelfDriveForm
   onChange: (update: (f: SelfDriveForm) => SelfDriveForm) => void
@@ -118,6 +163,8 @@ export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, d
   driverName: string
   /** arriving: the departure, to show the km driven and the battery used */
   drive?: SelfDrive | null
+  /** arriving: when the car left (this phone's own Gate-out) — for the time on the road */
+  outAt?: number
   busy?: boolean
   /** why the last press did not go through (toasts sit under this page) */
   error?: string
@@ -127,6 +174,8 @@ export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, d
 }) {
   const out = mode === 'out'
   const short = useShortScreen()
+  const now = useMinuteClock()
+  const leftAt = drive?.outAt ?? outAt
   const tire = form.tire ?? {}
   const unit = tireUnitOf(tire)
   // leaving: all six are required. arriving: the mileage (as before) — the rest is kept when it is there
@@ -228,7 +277,16 @@ export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, d
             </div>
           </div>
 
-          {driven != null && (
+          {!out && !short && <SdDriveTimes outAt={leftAt} inAt={now} live />}
+          {/* a short phone: the same facts on two lines, so the page still fits */}
+          {!out && short && (
+            <div className="rounded-xl px-3 py-1.5 text-[13px] font-bold tabular" data-sd-times style={{ background: 'var(--panel)', border: '1px solid var(--line)' }}>
+              <div>ออก {hhmm(leftAt)} น. → ถึง {hhmm(now)} น. · <span style={{ color: ACCENT }}>ใช้เวลา {driveMins(leftAt, now)}</span></div>
+              {driven != null && driven >= 0 && <div style={{ color: 'var(--muted)' }}>วิ่งมา <b style={{ color: ACCENT }}>{driven} km</b>{used != null ? ` · แบตลด ${used}%` : ''}</div>}
+            </div>
+          )}
+
+          {driven != null && (!short || driven < 0) && (
             <div className="rounded-xl px-3 py-2 text-[14px] font-bold flex items-center justify-between" data-self-drive-driven
               style={{ background: driven < 0 ? 'rgba(220,38,38,0.1)' : 'rgba(124,58,237,0.08)', color: driven < 0 ? '#dc2626' : ACCENT }}>
               <span>{driven < 0 ? 'เลขไมล์ตอนถึงน้อยกว่าตอนออก · ตรวจอีกครั้ง' : `วิ่งมา ${driven} km`}</span>
@@ -260,6 +318,7 @@ export function SdRoadPage({ car, cells, from, to, driverName, outAt, onArrive, 
   const km = String(cells?.['Mileage'] ?? '').replace(/[^\d.]/g, '')
   const soc = String(cells?.['% SOC'] ?? '').replace(/[^\d.]/g, '')
   const short = useShortScreen()
+  const now = useMinuteClock()
   return createPortal((
     <div className="fixed inset-0 z-[100] flex flex-col select-none text-white" data-sd-step="road"
       style={{ background: 'radial-gradient(120% 80% at 50% 0%, #1e1440 0%, #0d0a1c 60%, #07060f 100%)', height: '100dvh' }}>
@@ -281,14 +340,28 @@ export function SdRoadPage({ car, cells, from, to, driverName, outAt, onArrive, 
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 flex flex-col items-center justify-center gap-3 text-center">
+      <div className={`flex-1 min-h-0 overflow-y-auto px-4 flex flex-col items-center justify-center ${short ? 'gap-2' : 'gap-3'} text-center`}>
         <div>
           <div className="text-[12px] font-bold tracking-[0.16em]" style={{ color: 'rgba(196,181,253,0.8)' }}>ปลายทาง</div>
           <div className="display font-black leading-tight mt-0.5 break-words" style={{ fontSize: short ? 26 : 32, color: '#ddd6fe' }}>{to}</div>
-          <div className="text-[13px] mt-1" style={{ color: 'rgba(255,255,255,0.6)' }}>ออกจาก {from || '—'} เมื่อ <b className="text-white tabular">{hhmm(outAt)}</b> น.</div>
+          <div className="text-[12.5px] mt-0.5" style={{ color: 'rgba(255,255,255,0.6)' }}>ออกจาก {from || '—'}</div>
         </div>
 
-        <CarTopView color={car.colorHex ?? '#cfd6dd'} width={short ? 54 : 92} />
+        {/* when it left and how long it has been on the road — counted from the Gate-out, so closing the app does not reset it */}
+        <div className="w-full grid grid-cols-3 gap-2" data-sd-road-times>
+          {([['วันที่', dmy(outAt)], ['เวลาออก', `${hhmm(outAt)} น.`]] as const).map(([k, v]) => (
+            <div key={k} className="rounded-xl py-2 px-1" style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.09)' }}>
+              <div className="text-[10.5px] font-bold" style={{ color: 'rgba(255,255,255,0.5)' }}>{k}</div>
+              <div className="text-[17px] font-black tabular leading-tight mt-0.5">{v}</div>
+            </div>
+          ))}
+          <div className="rounded-xl py-2 px-1" data-sd-road-timer style={{ background: 'rgba(196,181,253,0.14)', border: '1px solid rgba(196,181,253,0.4)' }}>
+            <div className="text-[10.5px] font-bold" style={{ color: '#c4b5fd' }}>ขับมาแล้ว</div>
+            <div className="text-[17px] font-black tabular leading-tight mt-0.5" style={{ color: '#ddd6fe' }}>{driveMins(outAt, Math.max(now, outAt ?? 0))}</div>
+          </div>
+        </div>
+
+        <CarTopView color={car.colorHex ?? '#cfd6dd'} width={short ? 40 : 84} />
 
         <div className="w-full rounded-2xl px-4 py-3 text-left" data-sd-road-car style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.09)' }}>
           <div className="vin font-bold text-[15px] tracking-wide">{car.vin}</div>

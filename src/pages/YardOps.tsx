@@ -42,7 +42,7 @@ import { MasterCombo } from '../components/MasterCombo'
 import { MeasurementField, TirePressureField, TIRE_WHEELS, TIRE_LABEL, joinTirePressure } from '../components/MeasurementField'
 import { DashCapture } from '../components/DashCapture'
 import { SelfDrivePanel, blankSelfDrive, selfDriveReady, type SelfDriveForm } from '../components/SelfDrivePanel'
-import { SdDashSteps, SdRoadPage, SdStepPage, useShortScreen } from '../components/SelfDriveSteps'
+import { SdDashSteps, SdDriveTimes, SdRoadPage, SdStepPage, useShortScreen } from '../components/SelfDriveSteps'
 import { arriveCells, awaitingArrival, departCells, openDriveMark, selfDriveOf, SD } from '../lib/selfDrive'
 import { FINAL_CHECK_TABS, realDefects, accessoryEntries } from '../lib/finalCheckList'
 import { yardLocCode, yardLocFull, blockCode, byYardLocation, LAST_LOCATION_KEY, parseYardLocCode } from '../lib/groupingImport'
@@ -3348,7 +3348,7 @@ function DriverView() {
   // the start pages put aside to reach the car's station task (a car held by a Self drive queue AND a station queue)
   const [sdMin, setSdMin] = useState(false)
   const sdShort = useShortScreen()
-  const [sdDone, setSdDone] = useState<{ vin: string; destId: string; destName: string; colorHex?: string; spot?: { block: string; slot: number; row: number }; driven: number | null; used: number | null; gateFirst?: boolean } | null>(null)
+  const [sdDone, setSdDone] = useState<{ vin: string; destId: string; destName: string; colorHex?: string; spot?: { block: string; slot: number; row: number }; driven: number | null; used: number | null; gateFirst?: boolean; outAt?: number; inAt?: number } | null>(null)
   const [sdParkSaving, setSdParkSaving] = useState(false)
   const sdUnit = useYard((st) => (vin ? st.units[vin] : undefined))
   const sdRow = useTracking((st) => (vin ? st.rows[vin] : undefined))
@@ -3692,7 +3692,7 @@ function DriverView() {
   /** the drive is over: the done screen, with what the car's own record says it drove and used */
   const finishSelfDrive = (v: string, dest: { destId: string; destName: string }, spot: { block: string; slot: number; row: number } | undefined, gateFirst = false) => {
     const d = selfDriveOf(useTracking.getState().rows[v]?.cells)
-    setSdDone({ vin: v, ...dest, colorHex: sdCar?.colorHex, spot, driven: d?.driven ?? null, used: d?.socUsed ?? null, gateFirst })
+    setSdDone({ vin: v, ...dest, colorHex: sdCar?.colorHex, spot, driven: d?.driven ?? null, used: d?.socUsed ?? null, gateFirst, outAt: d?.outAt, inAt: d?.inAt })
     setSd(null); setSdArrive(false); setSdPark(null)
   }
   /** the spot the driver typed at the destination — same rules as a free drive's park, at THAT yard's lanes */
@@ -3966,7 +3966,7 @@ function DriverView() {
       <div className="fade-up space-y-3.5 my-auto" data-selfdrive-done>
         <div className="flex flex-col items-center text-center pt-1">
           <div className="relative">
-            <CarTopView color={sdDone.colorHex ?? '#cfd6dd'} width={sdShort ? 64 : 112} />
+            <CarTopView color={sdDone.colorHex ?? '#cfd6dd'} width={sdShort ? 44 : 112} />
             <div className="absolute bottom-1 right-0 w-9 h-9 rounded-full flex items-center justify-center pop" style={{ background: '#7c3aed', border: '3px solid var(--app-bg)' }}>
               <CheckCircle2 size={18} color="#fff" />
             </div>
@@ -3985,12 +3985,13 @@ function DriverView() {
               : `ยังไม่ได้ใส่ตำแหน่ง · ย้ายจอดได้จากหน้า Driver ของ ${sdDone.destName}`}
           </div>
         </div>
-        <div className="panel grid grid-cols-2 divide-x" style={{ borderColor: 'var(--line)' }}>
+        <SdDriveTimes outAt={sdDone.outAt} inAt={sdDone.inAt} />
+        <div className="rounded-xl grid grid-cols-2" style={{ background: 'var(--panel)', border: '1px solid var(--line)' }}>
           <div className="py-3 text-center">
             <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>วิ่งมา</div>
             <div className="text-[20px] font-black tabular" style={{ color: '#7c3aed' }}>{sdDone.driven != null ? `${sdDone.driven} km` : '—'}</div>
           </div>
-          <div className="py-3 text-center">
+          <div className="py-3 text-center" style={{ borderLeft: '1px solid var(--line)' }}>
             <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>แบตลด</div>
             <div className="text-[20px] font-black tabular">{sdDone.used != null ? `${sdDone.used}%` : '—'}</div>
           </div>
@@ -4016,7 +4017,7 @@ function DriverView() {
     if (sdArrive) {
       return (
         <SdDashSteps mode="in" form={sdForm} onChange={setSdForm} car={sdCar} from={sd.fromLabel} to={sd.destName} driverName={driverName}
-          drive={sdRow ? selfDriveOf(sdRow.cells) : null} busy={sdBusy} error={sdErr}
+          drive={sdRow ? selfDriveOf(sdRow.cells) : null} outAt={sd.outAt ?? sd.at} busy={sdBusy} error={sdErr}
           onBack={() => { setSdErr(''); setSdArrive(false) }} onSubmit={() => { void arriveSelfDrive() }} />
       )
     }
