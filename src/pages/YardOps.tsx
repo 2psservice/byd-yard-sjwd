@@ -3666,7 +3666,8 @@ function DriverView() {
     if (!sd || !vin || sdBusy) return
     setSdErr('')
     const drive = sdRow ? selfDriveOf(sdRow.cells) : null
-    if (!selfDriveReady(sdForm, 'in')) { setSdMissing(true); toast('err', 'ถ่ายรูปหน้าปัดตอนถึงและใส่เลขไมล์ก่อน'); return }
+    // the arrival needs the same six readings as the start (admin 11/12): photo, battery, mileage, four tyres
+    if (!selfDriveReady(sdForm, 'in', true)) { setSdMissing(true); sdFail('ถ่ายรูปหน้าปัดตอนถึงก่อน · ต้องมีแบต เลขไมล์ และลมยางครบ 4 ล้อ'); return }
     const driven = drive?.outKm != null ? Math.round((Number(sdForm.km) - drive.outKm) * 10) / 10 : null
     if (driven != null && driven < 0) { sdFail(`เลขไมล์ตอนถึง (${sdForm.km}) น้อยกว่าตอนออก (${drive!.outKm}) — ตรวจเลขไมล์อีกครั้ง`); return }
     if (driven != null && driven < 1 && !window.confirm(`วิ่งมาไม่ถึง 1 km · ถึง ${sd.destName} แล้วจริงใช่ไหม?`)) return

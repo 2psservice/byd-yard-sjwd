@@ -4,7 +4,7 @@
  *   2 ตรวจค่า → เริ่มขับ       battery, mileage and the four tyres — all six, or the car does not leave
  *   3 กำลังขับ                 a still page: NO GPS, no map, no timers — the phone can be locked on the road
  *   4 ถ่ายหน้าปัด (ตอนถึง)
- *   5 ตรวจค่า → ยืนยันถึง
+ *   5 ตรวจค่า → ยืนยันถึง     the same six, or the arrival is not confirmed
  *   6 ตำแหน่งที่จอด
  * The pages only draw; the rules (what must be filled, Gate-out, Gate-in) stay where they were (pages/YardOps).
  */
@@ -178,14 +178,14 @@ export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, d
   const leftAt = drive?.outAt ?? outAt
   const tire = form.tire ?? {}
   const unit = tireUnitOf(tire)
-  // leaving: all six are required. arriving: the mileage (as before) — the rest is kept when it is there
-  const socGood = out ? !!form.soc.trim() && socOk(form.soc) : socOk(form.soc)
+  // all six are required at both ends (the admin, 11/12): leaving, and arriving at the other yard
+  const socGood = !!form.soc.trim() && socOk(form.soc)
   const missing = [
     !kmOk(form.km),
     !socGood,
-    ...TIRE_KEYS.map((k) => (out ? !tireOk(tire[k]) : !!(tire[k] ?? '').trim() && !tireOk(tire[k]))),
+    ...TIRE_KEYS.map((k) => !tireOk(tire[k])),
   ].filter(Boolean).length
-  const ready = selfDriveReady({ ...form, driver: driverName }, mode, out) && missing === 0
+  const ready = selfDriveReady({ ...form, driver: driverName }, mode, true) && missing === 0
   const driven = !out && drive?.outKm != null && kmOk(form.km) ? Math.round((+form.km - drive.outKm) * 10) / 10 : null
   const used = !out && drive?.outSoc != null && form.soc.trim() && socOk(form.soc) ? drive.outSoc - +form.soc : null
   const set = (p: Partial<SelfDriveForm>) => onChange((f) => ({ ...f, ...p }))
@@ -198,7 +198,7 @@ export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, d
   const TireBox = ({ k }: { k: (typeof TIRE_KEYS)[number] }) => {
     const v = tire[k] ?? ''
     const w = k.slice(-2)
-    const state = v.trim() ? (!tireOk(v) ? 'missing' : tireLow(v, unit) ? 'warn' : 'ok') : out ? 'missing' : 'idle'
+    const state = !tireOk(v) ? 'missing' : tireLow(v, unit) ? 'warn' : 'ok'
     return (
       <label className="block" data-sd-field={w} data-sd-missing={state === 'missing' || undefined}>
         <span className="block text-[11.5px] font-bold mb-0.5" style={{ color: 'var(--muted)' }}>{WHEEL_TH[w]} <span style={{ color: 'var(--faint)' }}>{w}</span></span>
@@ -208,7 +208,7 @@ export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, d
     )
   }
   const kmState = !kmOk(form.km) ? 'missing' : out && mileageHigh(form.km) ? 'warn' : 'ok'
-  const socState = !form.soc.trim() ? (out ? 'missing' : 'idle') : !socOk(form.soc) ? 'missing' : socLow(form.soc) ? 'warn' : 'ok'
+  const socState = !socGood ? 'missing' : socLow(form.soc) ? 'warn' : 'ok'
 
   return (
     <SdStepPage tag={`${mode}-${form.photo ? 'values' : 'photo'}`} step={out ? (form.photo ? 2 : 1) : (form.photo ? 5 : 4)}
@@ -235,7 +235,7 @@ export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, d
       ) : undefined}>
       {/* the same capture control on both pages — it keeps reading the photo while the page changes */}
       <DashCapture big photo={form.photo} onPhoto={(p) => set({ photo: p })} accent={ACCENT}
-        bigLabel={out ? 'ให้เห็น แบต · เลขไมล์ · ลมยาง 4 ล้อ' : 'ถ่ายหน้าปัดตอนถึงปลายทาง · ให้เห็นเลขไมล์และแบต'}
+        bigLabel={out ? 'ให้เห็น แบต · เลขไมล์ · ลมยาง 4 ล้อ' : 'ถ่ายตอนถึงปลายทาง · ให้เห็น แบต · เลขไมล์ · ลมยาง 4 ล้อ'}
         onRead={(r) => onChange((f) => ({
           ...f,
           km: f.km || (r.odoKm != null ? String(r.odoKm) : ''),
@@ -247,13 +247,13 @@ export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, d
           <div className="rounded-xl px-3 py-2 text-[13px] font-bold flex items-center gap-2" data-sd-status={missing ? 'missing' : 'ok'}
             style={missing ? { background: '#fef2f2', color: '#b91c1c', border: '1px solid rgba(220,38,38,0.3)' } : { background: 'rgba(22,163,74,0.1)', color: '#15803d', border: '1px solid rgba(22,163,74,0.3)' }}>
             {missing
-              ? <>ยังขาด {missing} ช่อง · กรอกช่องสีแดงให้ครบ{out ? 'จึงเริ่มขับได้' : ''}</>
+              ? <>ยังขาด {missing} ช่อง · กรอกช่องสีแดงให้ครบ{out ? 'จึงเริ่มขับได้' : 'จึงยืนยันถึงได้'}</>
               : <><Check size={16} strokeWidth={3} /> ครบแล้ว · ตรวจตัวเลขให้ตรงกับหน้าปัด</>}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <label className="block" data-sd-field="soc" data-sd-missing={socState === 'missing' || undefined}>
-              <span className="flex items-center gap-1 text-[12px] font-bold mb-0.5" style={{ color: 'var(--muted)' }}><BatteryCharging size={14} /> แบต (%){!out && <span className="font-medium" style={{ color: 'var(--faint)' }}> ไม่บังคับ</span>}</span>
+              <span className="flex items-center gap-1 text-[12px] font-bold mb-0.5" style={{ color: 'var(--muted)' }}><BatteryCharging size={14} /> แบต (%)</span>
               <input className={num} inputMode="numeric" value={form.soc} placeholder="—" style={{ height: short ? 44 : 56, fontSize: short ? 22 : 26, ...fieldBox(socState) }}
                 onChange={(e) => set({ soc: e.target.value.replace(/\D/g, '').slice(0, 3) })} />
               {socState === 'warn' && <span className="block text-[11px] font-semibold mt-0.5" style={{ color: '#dc2626' }}>ต่ำกว่า {SOC_MIN}%</span>}
@@ -267,7 +267,7 @@ export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, d
           </div>
 
           <div data-sd-tires>
-            <div className="text-[12px] font-bold mb-1" style={{ color: 'var(--muted)' }}>ลมยาง 4 ล้อ ({unit}){!out && <span className="font-medium" style={{ color: 'var(--faint)' }}> ไม่บังคับ</span>}</div>
+            <div className="text-[12px] font-bold mb-1" style={{ color: 'var(--muted)' }}>ลมยาง 4 ล้อ ({unit})</div>
             <div className="grid items-center" style={{ gridTemplateColumns: '1fr auto 1fr', columnGap: 14, rowGap: short ? 4 : 10 }}>
               <TireBox k="Tire Pressure FL" />
               <div className="row-span-2 flex justify-center" style={{ gridRow: 'span 2' }}><CarTopView color={car.colorHex} width={short ? 48 : 62} /></div>

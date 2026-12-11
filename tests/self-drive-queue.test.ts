@@ -629,4 +629,17 @@ describe('start readiness (Driver)', () => {
     expect(selfDriveReady({ ...full, photo: '' }, 'out', true)).toBe(false)
     expect(formAlerts({ soc: '80', mileage: '48', tire: full.tire }).map((a) => a.label)).toEqual(['เลขไมล์', 'ลมยาง RR'])
   })
+
+  it('the arrival is held to the same six readings (11/12)', async () => {
+    const { selfDriveReady, blankSelfDrive } = await import('../src/components/SelfDrivePanel')
+    const tire = { 'Tire Pressure FL': '36', 'Tire Pressure FR': '36', 'Tire Pressure RL': '35', 'Tire Pressure RR': '36' }
+    const f = { ...blankSelfDrive(''), photo: 'https://p/in.jpg', km: '31', soc: '74', tire }
+    expect(selfDriveReady(f, 'in', true)).toBe(true) // no driver name is asked at the arrival
+    expect(selfDriveReady({ ...f, soc: '' }, 'in', true)).toBe(false)
+    expect(selfDriveReady({ ...f, tire: { ...tire, 'Tire Pressure RR': '' } }, 'in', true)).toBe(false)
+    expect(selfDriveReady({ ...f, km: '' }, 'in', true)).toBe(false)
+    expect(selfDriveReady({ ...f, photo: '' }, 'in', true)).toBe(false)
+    // the gate's own arrival form (a guard receiving the car) keeps its rule: photo and mileage
+    expect(selfDriveReady({ ...f, soc: '', tire: {} }, 'in')).toBe(true)
+  })
 })
