@@ -13,11 +13,11 @@ import { createPortal } from 'react-dom'
 import { ArrowRight, BatteryCharging, Check, CheckCircle2, ChevronLeft, Gauge, Lock, Navigation, User, X } from 'lucide-react'
 import { DashCapture } from './DashCapture'
 import { CarTopView } from './CarTopView'
+import { CarReadings } from './CarReadings'
 import { TIRE_KEYS, selfDriveReady, tireOk, tireUnitOf, type SelfDriveForm } from './SelfDrivePanel'
 import { kmOk, socOk, type SelfDrive } from '../lib/selfDrive'
 import { fillFromReading } from '../lib/dashRead'
 import { mileageHigh, socLow, tireLow, MILEAGE_MAX_KM, SOC_MIN } from '../lib/readingAlerts'
-import { tireReadings } from '../lib/tireReadings'
 
 export const SD_STEPS = 6
 const ACCENT = '#7c3aed'
@@ -314,11 +314,11 @@ export function SdRoadPage({ car, cells, from, to, driverName, outAt, onArrive, 
   onArrive: () => void
   onClose: () => void
 }) {
-  const tires = tireReadings(cells)
-  const km = String(cells?.['Mileage'] ?? '').replace(/[^\d.]/g, '')
-  const soc = String(cells?.['% SOC'] ?? '').replace(/[^\d.]/g, '')
   const short = useShortScreen()
   const now = useMinuteClock()
+  // "ถึงแล้ว" asks once more (11/12): the phone rides in a pocket or a cup holder, and a stray touch
+  // must not take the driver off the road page
+  const [ask, setAsk] = useState(false)
   return createPortal((
     <div className="fixed inset-0 z-[100] flex flex-col select-none text-white" data-sd-step="road"
       style={{ background: 'radial-gradient(120% 80% at 50% 0%, #1e1440 0%, #0d0a1c 60%, #07060f 100%)', height: '100dvh' }}>
@@ -361,39 +361,61 @@ export function SdRoadPage({ car, cells, from, to, driverName, outAt, onArrive, 
           </div>
         </div>
 
-        <CarTopView color={car.colorHex ?? '#cfd6dd'} width={short ? 40 : 84} />
-
-        <div className="w-full rounded-2xl px-4 py-3 text-left" data-sd-road-car style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.09)' }}>
-          <div className="vin font-bold text-[15px] tracking-wide">{car.vin}</div>
-          <div className="text-[12.5px] mt-0.5 truncate" style={{ color: 'rgba(255,255,255,0.65)' }}>{[car.modelName, car.color].filter(Boolean).join(' · ') || '—'}</div>
-          <div className="grid grid-cols-3 gap-2 mt-2.5 text-center">
-            {([['แบตตอนออก', soc ? `${soc}%` : '—'], ['เลขไมล์ตอนออก', km ? `${Number(km).toLocaleString()} km` : '—'], ['ลมยาง', tires.values.some(Boolean) ? `${tires.values.map((v) => v || '—').join(' ')}` : '—']] as const).map(([k, v]) => (
-              <div key={k} className="rounded-lg py-1.5 px-1" style={{ background: 'rgba(255,255,255,0.05)' }}>
-                <div className="text-[10px] font-bold" style={{ color: 'rgba(255,255,255,0.45)' }}>{k}</div>
-                <div className="text-[13px] font-bold tabular mt-0.5">{v}</div>
-              </div>
-            ))}
+        {/* the car as it left: battery and mileage above, each tyre's pressure beside its wheel (like the car card) */}
+        <div className="w-full rounded-2xl pt-2.5 pb-2" data-sd-road-car style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.09)' }}>
+          <CarReadings tone="dark" className="w-full px-4" cells={cells}>
+            <CarTopView color={car.colorHex ?? '#cfd6dd'} width={short ? 46 : 84} />
+          </CarReadings>
+          <div className="mx-4 mt-2 pt-2 flex items-center gap-2 text-left min-w-0" style={{ borderTop: '1px solid rgba(255,255,255,0.09)' }}>
+            <div className="min-w-0 flex-1">
+              <div className="vin font-bold text-[14px] tracking-wide truncate">{car.vin}</div>
+              <div className="text-[11.5px] truncate" style={{ color: 'rgba(255,255,255,0.6)' }}>{[car.modelName, car.color].filter(Boolean).join(' · ') || '—'}</div>
+            </div>
+            <div className="shrink-0 flex items-center gap-1.5 text-[12px]" style={{ color: 'rgba(255,255,255,0.6)' }}><User size={13} /> <b className="text-white">{driverName}</b></div>
           </div>
-          <div className="flex items-center gap-1.5 text-[12px] mt-2.5" style={{ color: 'rgba(255,255,255,0.6)' }}><User size={13} /> คนขับ <b className="text-white">{driverName}</b></div>
         </div>
 
-        <div className="w-full rounded-2xl px-4 py-3 flex items-center gap-3 text-left" data-sd-road-tip style={{ background: 'rgba(196,181,253,0.1)', border: '1px solid rgba(196,181,253,0.25)' }}>
+        <div className={`w-full rounded-2xl px-4 ${short ? 'py-2' : 'py-3'} flex items-center gap-3 text-left`} data-sd-road-tip style={{ background: 'rgba(196,181,253,0.1)', border: '1px solid rgba(196,181,253,0.25)' }}>
           <Lock size={22} className="shrink-0" style={{ color: '#c4b5fd' }} />
           <div className="text-[13px] leading-snug">
             <b>ปิดหน้าจอมือถือได้เลย</b> · ไม่ใช้ GPS ระหว่างขับ
-            <div style={{ color: 'rgba(255,255,255,0.6)' }}>ถึงปลายทางแล้วเปิดแอป กด “ถึงแล้ว”</div>
+            {!short && <div style={{ color: 'rgba(255,255,255,0.6)' }}>ถึงปลายทางแล้วเปิดแอป กด “ถึงแล้ว”</div>}
           </div>
         </div>
       </div>
 
       <div className="shrink-0 px-4 pt-2" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 18px)' }}>
-        <button type="button" data-testid="drive-arrive" onClick={onArrive}
+        <button type="button" data-testid="drive-arrive" onClick={() => setAsk(true)}
           className="w-full rounded-2xl py-3.5 flex flex-col items-center justify-center active:scale-[0.98] transition"
           style={{ background: '#16a34a', color: '#fff', boxShadow: '0 10px 28px -10px rgba(22,163,74,0.7)' }}>
           <span className="flex items-center gap-2 text-[20px] font-black"><Check size={22} strokeWidth={3} /> ถึงแล้ว</span>
           <span className="text-[12.5px] font-semibold mt-0.5" style={{ opacity: 0.85 }}>ถึง {to} · ไปถ่ายหน้าปัดตอนถึง</span>
         </button>
       </div>
+
+      {/* in the middle of the screen, away from the button that opened it — a second stray touch on the
+          same spot lands on nothing */}
+      {ask && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center p-5" data-sd-arrive-ask style={{ background: 'rgba(4,3,12,0.78)' }}>
+          <div className="w-full max-w-sm rounded-3xl p-5 text-center pop" style={{ background: '#fff', color: 'var(--text)' }}>
+            <div className="w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-2.5" style={{ background: 'rgba(22,163,74,0.12)' }}>
+              <Check size={30} strokeWidth={3} style={{ color: '#16a34a' }} />
+            </div>
+            <div className="display text-[21px] font-bold leading-tight"><span className="block break-words">ถึง {to}</span><span className="block">แล้วใช่ไหม?</span></div>
+            <div className="text-[13px] mt-1.5" style={{ color: 'var(--muted)' }}>ขับมาแล้ว <b className="tabular" style={{ color: 'var(--text)' }}>{driveMins(outAt, Math.max(now, outAt ?? 0))}</b> · ต่อไปถ่ายหน้าปัดตอนถึง</div>
+            <button type="button" data-sd-arrive-yes onClick={() => { setAsk(false); onArrive() }}
+              className="w-full h-14 rounded-2xl mt-4 text-[17px] font-black text-white flex items-center justify-center gap-2 active:scale-[0.98] transition"
+              style={{ background: '#16a34a', boxShadow: '0 10px 24px -10px rgba(22,163,74,0.7)' }}>
+              <Check size={20} strokeWidth={3} /> ใช่ · ถึงแล้ว
+            </button>
+            <button type="button" data-sd-arrive-no onClick={() => setAsk(false)}
+              className="w-full h-12 rounded-2xl mt-2 text-[15px] font-bold flex items-center justify-center"
+              style={{ background: 'var(--chip)', color: 'var(--text)' }}>
+              ยังไม่ถึง · ขับต่อ
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   ), document.body)
 }
