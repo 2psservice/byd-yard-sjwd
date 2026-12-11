@@ -791,8 +791,10 @@ html.lite-fx *, html.lite-fx *::before, html.lite-fx *::after {
 .gstage { padding: 10px 4px 0; }
 .gstage .gtable { border-collapse: separate; border-spacing: 0; border-radius: 28px; overflow: hidden; background: #fff; font-size: 14px; color: var(--th-ink); }
 .gstage .gtable th {
-  background: #fff; color: var(--th-label); font-size: 12px; font-weight: 600; letter-spacing: -0.01em;
-  padding-top: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--th-rule);
+  /* the column heads: charcoal shading to grey, like the total row */
+  background: linear-gradient(180deg, var(--th-ink) 0%, #3a3a3c 55%, #636366 100%); color: var(--th-soft);
+  font-size: 12px; font-weight: 600; letter-spacing: -0.01em;
+  padding-top: 16px; padding-bottom: 12px; border-bottom: 0;
 }
 .gstage .gtable td { background: #fff; border-bottom: 1px solid #ececf0; padding-top: 10px; padding-bottom: 10px; }
 .gstage .gtable td.span { border-left: 1px solid #ececf0; border-right: 1px solid #ececf0; }
