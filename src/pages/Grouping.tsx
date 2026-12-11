@@ -773,7 +773,7 @@ export function Grouping() {
       ) : (
         /* the plan as a document: header (what / where / status), one toolbar for every print and
            export, then the sheet. Printed papers keep the yellow Excel look — only the screen changes. */
-        <section className="panel overflow-clip gdoc-liquid" data-grouping-doc>
+        <section className="overflow-clip gdoc-theater" data-grouping-doc>
           <div className="px-5 pt-4 pb-3.5 flex items-start gap-4 flex-wrap gpane">
             <div className="min-w-0 flex-1">
               <div className="gdoc-eyebrow">ใบ Grouping to Dealer</div>
@@ -874,8 +874,8 @@ export function Grouping() {
             </div>
           </div>
 
-          {/* gglass: the sheet as a pane of Liquid Glass (preview) on the document's milky wallpaper; prints unchanged */}
-          <div className="overflow-x-auto gglass">
+          {/* gstage: the sheet as a white 28px card on the light band (prints unchanged) */}
+          <div className="overflow-x-auto gstage">
             <table className="gtable" ref={tableRef}>
               <thead>
                 <tr>

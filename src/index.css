@@ -716,3 +716,100 @@ html.lite-fx *, html.lite-fx *::before, html.lite-fx *::after {
 .alarm-pulse { animation: alarmPulse 1s ease-in-out infinite; }
 .alarm-frame { animation: alarmFrame 1s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .alarm-blink, .alarm-pulse, .alarm-frame { animation: none; } }
+
+/* ---------- Grouping as a theatre (preview): a charcoal stage carries the plan's identity and its figures,
+   the work happens on a light band — a white 28px card for the sheet, small polished pills for actions.
+   Blue is kept for actions; neutrals do the rest. Printed papers do not change. ---------- */
+.gdoc-theater {
+  --th-ink: #1d1d1f; --th-soft: #f5f5f7; --th-gray: #86868b; --th-label: #6e6e73; --th-rule: #d2d2d7;
+  --th-blue: #0071e3; --th-link: #0066cc;
+  font-family: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", "Anuphan", "IBM Plex Sans Thai", Arial, sans-serif;
+  background: var(--th-soft); border-radius: 28px; padding: 14px 14px 18px; color: var(--th-ink);
+}
+/* stage: plan identity + figures */
+.gdoc-theater .gpane {
+  background: var(--th-ink); color: var(--th-soft); border-radius: 28px; padding: 30px 32px 28px !important;
+}
+.gdoc-theater .gdoc-eyebrow {
+  font-family: "SF Pro Display", -apple-system, "Inter", "Helvetica Neue", "Anuphan", sans-serif;
+  font-size: 15px; font-weight: 600; letter-spacing: 0.011em; text-transform: none; color: var(--th-gray);
+}
+.gdoc-theater .gpane h2 {
+  font-family: "SF Pro Display", -apple-system, "Inter", "Helvetica Neue", "Anuphan", sans-serif;
+  font-size: 30px !important; line-height: 1.15 !important; font-weight: 600 !important; letter-spacing: -0.005em;
+  color: var(--th-soft) !important; margin-top: 8px !important; max-width: 980px;
+}
+.gdoc-theater .gdoc-meta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px !important; }
+.gdoc-theater .gdoc-meta > span { flex: 1 1 150px; }
+.gdoc-theater .gdoc-meta > span:first-child { flex: 1.7 1 240px; }
+.gdoc-theater .gdoc-meta > span {
+  display: flex; flex-direction: column-reverse; align-items: flex-start; justify-content: flex-end; gap: 6px;
+  padding: 16px 18px 15px; border: 0; border-radius: 20px; background: #000; min-height: 86px; position: relative;
+}
+.gdoc-theater .gdoc-meta > span:first-child { padding-left: 18px; }
+.gdoc-theater .gdoc-meta i { font-size: 13px; color: var(--th-gray); letter-spacing: -0.016em; }
+.gdoc-theater .gdoc-meta b {
+  font-family: "SF Pro Display", -apple-system, "Inter", "Helvetica Neue", "Anuphan", sans-serif;
+  font-size: 24px; line-height: 1.1; font-weight: 600; letter-spacing: -0.003em; color: var(--th-soft) !important;
+  max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.gdoc-theater .gout-meter { position: absolute; left: 18px; right: 18px; bottom: 10px; width: auto; height: 3px; margin: 0; background: rgba(255, 255, 255, 0.14); }
+.gdoc-theater .gout-meter > em { background: var(--th-soft); }
+/* stage actions: outlined pills on charcoal */
+.gdoc-theater .gpane .btn {
+  height: 40px; padding: 0 18px; border-radius: 980px; font-size: 15px; font-weight: 400; letter-spacing: -0.022em;
+  background: rgba(255, 255, 255, 0.04) !important; color: var(--th-soft) !important; border: 1px solid var(--th-label) !important; box-shadow: none !important;
+}
+.gdoc-theater .gpane .btn:hover { background: rgba(255, 255, 255, 0.1) !important; }
+.gdoc-theater .gdoc-state.ok { height: 40px; padding: 0 16px; border-radius: 980px; color: var(--th-soft); background: rgba(255, 255, 255, 0.08); font-weight: 400; font-size: 15px; }
+.gdoc-theater .gdoc-state.ok svg { color: #30d158; }
+/* light band: the toolbar */
+.gdoc-theater .gdoc-bar {
+  margin: 14px 4px 0; padding: 4px 4px 10px; border: 0; background: var(--th-soft); border-radius: 0; top: 0; gap: 12px 24px;
+}
+.gdoc-theater .gdoc-bar[data-stuck] { box-shadow: 0 1px 0 var(--th-rule); }
+.gdoc-theater .gdoc-lbl { font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--th-label); }
+.gdoc-theater .seg { border: 0; border-radius: 980px; background: #fff; padding: 3px; gap: 2px; box-shadow: none; }
+.gdoc-theater .seg > button {
+  height: 34px; padding: 0 14px; border: 0; border-radius: 980px; font-size: 14px; font-weight: 400; letter-spacing: -0.016em; color: var(--th-ink);
+}
+.gdoc-theater .seg > button:hover:not(:disabled) { background: var(--th-soft); }
+.gdoc-theater .seg > button.seg-go { background: var(--th-blue); color: #fff; }
+.gdoc-theater .seg > button.seg-go:hover:not(:disabled) { background: #0076df; }
+.gdoc-theater .seg > button.seg-go:active:not(:disabled) { background: #006edb; }
+.gdoc-theater .seg > button svg { color: currentColor !important; opacity: 0.85; }
+.gdoc-theater .seg-n { background: #e8e8ed; color: var(--th-label); border-radius: 980px; }
+.gdoc-theater .seg > button.seg-go .seg-n { background: rgba(255, 255, 255, 0.22); color: #fff; }
+.gdoc-theater .btn-primary { border-radius: 980px; background: var(--th-blue); }
+/* the sheet: a white card, hairline rules, a quiet band per grouping */
+.gstage { padding: 10px 4px 0; }
+.gstage .gtable { border-collapse: separate; border-spacing: 0; border-radius: 28px; overflow: hidden; background: #fff; font-size: 14px; color: var(--th-ink); }
+.gstage .gtable th {
+  background: #fff; color: var(--th-label); font-size: 12px; font-weight: 600; letter-spacing: -0.01em;
+  padding-top: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--th-rule);
+}
+.gstage .gtable td { background: #fff; border-bottom: 1px solid #ececf0; padding-top: 10px; padding-bottom: 10px; }
+.gstage .gtable td.span { border-left: 1px solid #ececf0; border-right: 1px solid #ececf0; }
+.gstage .gtable tr.alt td { background: #fafafc; border-bottom-color: #ececf0; }
+.gstage .gtable tr.alt td.span { border-left-color: #ececf0; border-right-color: #ececf0; }
+.gstage .gtable tr.gstart td { border-top: 1px solid var(--th-ink); }
+.gstage .gtable tbody tr:hover td { box-shadow: inset 0 0 0 9999px rgba(0, 0, 0, 0.025); }
+.gstage .gtable tr.sel td, .gstage .gtable tr.alt.sel td { background: rgba(0, 113, 227, 0.07); border-bottom-color: rgba(0, 113, 227, 0.14); }
+.gstage .gtable .vin { font-weight: 600; letter-spacing: 0.01em; }
+.gstage .gtable input[type='checkbox'] { accent-color: var(--th-blue); }
+.gstage .gtable tfoot td { background: var(--th-ink); color: var(--th-soft); border-top: 0; font-weight: 600; padding-top: 14px; padding-bottom: 14px; }
+.gstage .glane {
+  border-radius: 980px; border: 1px solid var(--th-rule); background: #fff; color: var(--th-link); box-shadow: none; font-weight: 600;
+}
+.gstage .glane:focus { border-color: var(--th-blue); box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.18); }
+.gstage .gdone { border-radius: 980px; padding: 2px 8px; }
+/* scanned out at the gate: the row goes quiet, a charcoal rule on its left edge, a charcoal capsule */
+.gstage .gtable tr.gout td, .gstage .gtable tr.gout.alt td, .gstage .gtable tr.gout.sel td { background: var(--th-soft); color: var(--th-gray); border-bottom-color: #e6e6ea; }
+.gstage .gtable tr.gout td:first-child { box-shadow: inset 3px 0 0 var(--th-ink); }
+.gstage .gtable tr.gout .vin { color: var(--th-label); }
+.gstage .gtable tr.gout td.span { background: #fff; color: var(--th-ink); }
+.gstage .gtable tr.gout.alt td.span { background: #fafafc; }
+.gstage .gout-chip { background: var(--th-ink); box-shadow: none; padding: 4px 12px 4px 4px; }
+.gstage .gout-time { font-size: 12px; font-weight: 600; letter-spacing: -0.01em; }
+.gstage .gout-by { color: var(--th-label); font-size: 11.5px; }
+
