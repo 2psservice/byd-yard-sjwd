@@ -20,26 +20,32 @@
 import { fetchUnitsByVins, isConfigured } from './db'
 import { useYard, attachPendingDamages, keepLocalPhotos } from '../store/useYard'
 
-const inFlight = new Set<string>()
+const inFlight = new Map<string, Promise<boolean>>()
 
 /** Fetch this VIN's unit (with damages) and adopt it over the local copy.
- *  Local-only pending defects are re-attached, never lost. Returns false when
- *  the cloud has no such unit (caller may retry). */
-export async function refreshUnitFocus(vin: string): Promise<boolean> {
-  if (!isConfigured() || !vin || inFlight.has(vin)) return false
-  inFlight.add(vin)
-  try {
-    const [u] = await fetchUnitsByVins([vin])
-    if (!u) return false
-    // สำเนาจากคลาวด์มาแบบไม่มีรูป (ดึงเป็นก้อน) — รูปที่โหลดไว้แล้วต้องตามไป และ
-    // หน้าจอที่โฟกัสคันนี้ให้ดึงรูปของมันต่อ (ครั้งเดียวต่อคัน)
-    useYard.setState((s) => ({ units: { ...s.units, [u.vin]: attachPendingDamages(s.pendingDamages, keepLocalPhotos(s.units[u.vin], u)) } }))
-    if (u.damages.length) useYard.getState().loadPhotosFor(u.vin).catch(() => {})
-    return true
-  } catch (e) {
-    console.error('[db] refreshUnitFocus', vin, e)
-    return false
-  } finally {
-    inFlight.delete(vin)
-  }
+ *  Local-only pending defects are re-attached, never lost. Resolves false when
+ *  the cloud has no such unit (caller may retry). A call made while the same
+ *  VIN is already being fetched shares that fetch and its answer. */
+export function refreshUnitFocus(vin: string): Promise<boolean> {
+  if (!isConfigured() || !vin) return Promise.resolve(false)
+  const running = inFlight.get(vin)
+  if (running) return running
+  const run = (async () => {
+    try {
+      const [u] = await fetchUnitsByVins([vin])
+      if (!u) return false
+      // สำเนาจากคลาวด์มาแบบไม่มีรูป (ดึงเป็นก้อน) — รูปที่โหลดไว้แล้วต้องตามไป และ
+      // หน้าจอที่โฟกัสคันนี้ให้ดึงรูปของมันต่อ (ครั้งเดียวต่อคัน)
+      useYard.setState((s) => ({ units: { ...s.units, [u.vin]: attachPendingDamages(s.pendingDamages, keepLocalPhotos(s.units[u.vin], u)) } }))
+      if (u.damages.length) useYard.getState().loadPhotosFor(u.vin).catch(() => {})
+      return true
+    } catch (e) {
+      console.error('[db] refreshUnitFocus', vin, e)
+      return false
+    } finally {
+      inFlight.delete(vin)
+    }
+  })()
+  inFlight.set(vin, run)
+  return run
 }
