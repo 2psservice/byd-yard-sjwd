@@ -13,6 +13,7 @@ import { fetchTrackingRowsByVins, isConfigured } from '../lib/db'
 import { useOps, isSequenceQueue, seqRunsFor, runPurpose, type WorkQueue } from '../store/useOps'
 import { PageHead, Modal } from '../components/ui'
 import { clock } from '../lib/format'
+import { hasLeftGate, gateOutScanMs } from '../lib/carStatus'
 import { parseGroupingWorkbook, siteGroupingConfig, yardLocCode, sheetNameDay, LAST_LOCATION_KEY } from '../lib/groupingImport'
 import { printGrouping, printFindCar, exportGroupingXlsx, exportFindCarXlsx, printRowFor, type GroupPrintRow, type GroupPrintMeta } from '../lib/groupingPrint'
 import { printIr, printDn, printIrPaper } from '../lib/dnir'
@@ -491,6 +492,23 @@ export function Grouping() {
   const runItemByVin = useMemo(
     () => new Map((queues.find((q) => q.id === laneRunId)?.items ?? []).map((i) => [i.vin, i])),
     [queues, laneRunId])
+  /** the car has been scanned out at the gate: when, and by whom — the delivery run's own record of the
+   *  scan first (it keeps the scanner's name), else the car's sheet row (time from its Gate-out cells,
+   *  name from the row's edit history) */
+  const gateOutOf = (vin: string): { at: number; by: string } | null => {
+    const row = rowByVin.get(vin), item = runItemByVin.get(vin)
+    const left = (row && hasLeftGate(row.cells)) || !!item?.gatedOut
+    if (!left) return null
+    const at = (row && gateOutScanMs(row.cells)) || (item?.gatedOut ? item.doneAt ?? 0 : 0)
+    let by = item?.gatedOut ? item.doneBy ?? '' : ''
+    if (!by && row?.history?.length) {
+      for (let k = row.history.length - 1; k >= 0; k--) {
+        const h = row.history[k]
+        if (/gate\s*-?\s*out/i.test(h.field) || (/car status/i.test(h.field) && /gate\s*-?\s*out/i.test(h.to))) { by = h.by; break }
+      }
+    }
+    return { at, by }
+  }
   const printedCells = (vin: string): Record<string, string> | undefined => {
     const own = rowByVin.get(vin)?.cells
     if (own) return own
@@ -645,6 +663,7 @@ export function Grouping() {
     if (printedAt(c, 'dn', r.grouping) != null) printedDn++
     if (printedAt(c, 'ir', r.grouping) != null) printedIr++
   }
+  const gatedOutN = (sheetRows ?? []).reduce((n, r) => n + (gateOutOf(r.vin) ? 1 : 0), 0)
   const total = sheetRows?.length ?? 0
 
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -765,6 +784,7 @@ export function Grouping() {
                 <span><i>จำนวน</i><b className="tabular">{total} คัน · {sheetMeta.groupCount} กลุ่ม</b></span>
                 <span data-printed-dn={printedDn}><i>พิมพ์ DN</i><b className="tabular" style={printedDn === total ? { color: '#16a34a' } : undefined}>{printedDn}/{total}</b></span>
                 <span data-printed-ir={printedIr}><i>พิมพ์ IR</i><b className="tabular" style={printedIr === total ? { color: '#16a34a' } : undefined}>{printedIr}/{total}</b></span>
+                <span data-gated-out={gatedOutN}><i>Gate out แล้ว</i><b className="tabular" style={gatedOutN && gatedOutN === total ? { color: '#16a34a' } : undefined}>{gatedOutN}/{total}</b></span>
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -874,14 +894,17 @@ export function Grouping() {
                   <th className="c">วันที่ในการเข้ารับ</th>
                   <th>หมายเหตุ</th>
                   <th className="c">พิมพ์แล้ว</th>
+                  <th>Gate out</th>
                 </tr>
               </thead>
               <tbody>
                 {renderRows.map(({ r, n, first, span, alt }) => {
                   const on = selVins.has(r.vin)
-                  const cls = [alt ? 'alt' : '', first && n > 1 ? 'gstart' : '', on ? 'sel' : ''].filter(Boolean).join(' ') || undefined
+                  // a car already scanned out at the gate: the whole row grey, with when and by whom
+                  const out = gateOutOf(r.vin)
+                  const cls = [alt ? 'alt' : '', first && n > 1 ? 'gstart' : '', on ? 'sel' : '', out ? 'gout' : ''].filter(Boolean).join(' ') || undefined
                   return (
-                    <tr key={r.vin} className={cls}>
+                    <tr key={r.vin} className={cls} data-gate-out={out ? '1' : undefined}>
                       <td className="c">
                         <input type="checkbox" checked={on} onChange={() => toggleVin(r.vin)} aria-label={`เลือก ${r.vin}`} />
                       </td>
@@ -954,6 +977,14 @@ export function Grouping() {
                           </td>
                         )
                       })()}
+                      <td className="whitespace-nowrap" data-gate-out-at={out ? out.at : undefined}>
+                        {out && (
+                          <span className="gout-tag">
+                            <b className="tabular">{out.at ? clock(out.at) : 'ออกแล้ว'}</b>
+                            {out.by && <span>{out.by}</span>}
+                          </span>
+                        )}
+                      </td>
                     </tr>
                   )
                 })}
@@ -962,7 +993,7 @@ export function Grouping() {
                 <tr>
                   <td colSpan={editingVins ? 8 : 7}>รวม</td>
                   <td className="c tabular">{sheetMeta.totalUnits} คัน</td>
-                  <td colSpan={5} style={{ fontWeight: 600 }}>{sheetMeta.groupCount} กลุ่ม</td>
+                  <td colSpan={6} style={{ fontWeight: 600 }}>{sheetMeta.groupCount} กลุ่ม</td>
                 </tr>
               </tfoot>
             </table>
