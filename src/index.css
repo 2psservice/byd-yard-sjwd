@@ -791,15 +791,20 @@ html.lite-fx *, html.lite-fx *::before, html.lite-fx *::after {
 }
 .gstage .gtable td { background: #fff; border-bottom: 1px solid #ececf0; padding-top: 10px; padding-bottom: 10px; }
 .gstage .gtable td.span { border-left: 1px solid #ececf0; border-right: 1px solid #ececf0; }
-/* the grouping band in the system yellow (#ffcc00) as a soft tint — the paper's yellow, made quiet */
-.gstage { --row-yellow: linear-gradient(180deg, #ffe48f 0%, #fff1c2 55%, #fffaea 100%); --row-grey: linear-gradient(180deg, #dcdce1 0%, #ebebef 55%, #f7f7f9 100%); }
-/* every car still in the yard is yellow; a car already scanned out at the gate turns grey */
-.gstage .gtable tbody td, .gstage .gtable tbody tr.alt td { background: var(--row-yellow); border-bottom-color: #f3e6b3; }
-.gstage .gtable tbody td.span { border-left-color: #f3e6b3; border-right-color: #f3e6b3; }
-.gstage .gtable tr.alt td.span { border-left-color: #f3e6b3; border-right-color: #f3e6b3; }
+/* groups alternate grey / yellow, each row shaded dark at the top to light at the bottom;
+   a car already scanned out at the gate keeps its group's colour, only paler */
+.gstage {
+  --row-grey: linear-gradient(180deg, #dcdce1 0%, #ebebef 55%, #f7f7f9 100%);
+  --row-yellow: linear-gradient(180deg, #ffe48f 0%, #fff1c2 55%, #fffaea 100%);
+  --row-grey-out: linear-gradient(180deg, #f1f1f4 0%, #f8f8fa 100%);
+  --row-yellow-out: linear-gradient(180deg, #fff5d4 0%, #fffcf1 100%);
+}
+.gstage .gtable tbody td { background: var(--row-grey); border-bottom-color: #e2e2e7; }
+.gstage .gtable tbody td.span { border-left-color: #e2e2e7; border-right-color: #e2e2e7; }
+.gstage .gtable tbody tr.alt td { background: var(--row-yellow); border-bottom-color: #f3e6b3; }
+.gstage .gtable tbody tr.alt td.span { border-left-color: #f3e6b3; border-right-color: #f3e6b3; }
 .gstage .gtable tr.gstart td { border-top: 1px solid var(--th-ink); }
 .gstage .gtable tbody tr:hover td { box-shadow: inset 0 0 0 9999px rgba(0, 0, 0, 0.025); }
-.gstage .gtable tr.sel td, .gstage .gtable tr.alt.sel td { background: rgba(0, 113, 227, 0.07); border-bottom-color: rgba(0, 113, 227, 0.14); }
 .gstage .gtable .vin { font-weight: 600; letter-spacing: 0.01em; }
 .gstage .gtable input[type='checkbox'] { accent-color: var(--th-blue); }
 .gstage .gtable tfoot td { background: linear-gradient(180deg, var(--th-ink) 0%, #3a3a3c 55%, #636366 100%); color: var(--th-soft); border-top: 0; font-weight: 600; padding-top: 14px; padding-bottom: 14px; }
@@ -808,12 +813,19 @@ html.lite-fx *, html.lite-fx *::before, html.lite-fx *::after {
 }
 .gstage .glane:focus { border-color: var(--th-blue); box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.18); }
 .gstage .gdone { border-radius: 980px; padding: 2px 8px; }
-/* scanned out at the gate: the row goes quiet, a charcoal rule on its left edge, a charcoal capsule */
-.gstage .gtable tr.gout td, .gstage .gtable tr.gout.alt td, .gstage .gtable tr.gout.sel td { background: var(--row-grey); color: var(--th-gray); border-bottom-color: #e6e6ea; }
+/* scanned out at the gate: the row pales, a charcoal rule on its left edge, a charcoal capsule */
+.gstage .gtable tbody tr.gout td { background: var(--row-grey-out); color: var(--th-gray); border-bottom-color: #ececf0; }
+.gstage .gtable tbody tr.gout.alt td { background: var(--row-yellow-out); border-bottom-color: #f6edcc; }
 .gstage .gtable tr.gout td:first-child { box-shadow: inset 3px 0 0 var(--th-ink); }
 .gstage .gtable tr.gout .vin { color: var(--th-label); }
-.gstage .gtable tr.gout td.span { background: var(--row-yellow); color: var(--th-ink); }
-.gstage .gtable tbody td.span.gout-all { background: var(--row-grey); color: var(--th-gray); border-left-color: #e6e6ea; border-right-color: #e6e6ea; }
+/* a group's shared cells keep the group colour until every car of it is out */
+.gstage .gtable tbody tr.gout td.span { background: var(--row-grey); color: var(--th-ink); }
+.gstage .gtable tbody tr.gout.alt td.span { background: var(--row-yellow); }
+.gstage .gtable tbody tr td.span.gout-all { background: var(--row-grey-out); color: var(--th-gray); }
+.gstage .gtable tbody tr.alt td.span.gout-all { background: var(--row-yellow-out); }
+/* a ticked row shows blue whatever its state */
+.gstage .gtable tbody tr.sel td, .gstage .gtable tbody tr.sel.alt td, .gstage .gtable tbody tr.sel.gout td, .gstage .gtable tbody tr.sel.gout.alt td,
+.gstage .gtable tbody tr.sel td.span.gout-all, .gstage .gtable tbody tr.sel.alt td.span.gout-all { background: rgba(0, 113, 227, 0.07); border-bottom-color: rgba(0, 113, 227, 0.14); }
 .gstage .gout-chip { background: var(--th-ink); box-shadow: none; padding: 4px 12px 4px 4px; }
 .gstage .gout-time { font-size: 12px; font-weight: 600; letter-spacing: -0.01em; }
 .gstage .gout-by { color: var(--th-label); font-size: 11.5px; }
