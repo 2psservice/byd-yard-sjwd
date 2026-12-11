@@ -728,7 +728,8 @@ html.lite-fx *, html.lite-fx *::before, html.lite-fx *::after {
 }
 /* stage: plan identity + figures */
 .gdoc-theater .gpane {
-  background: var(--th-ink); color: var(--th-soft); border-radius: 28px; padding: 30px 32px 28px !important;
+  background: linear-gradient(180deg, var(--th-ink) 0%, #2c2c2e 38%, #636366 78%, #8e8e93 100%);
+  color: var(--th-soft); border-radius: 28px; padding: 30px 32px 28px !important;
 }
 .gdoc-theater .gdoc-eyebrow {
   font-family: "SF Pro Display", -apple-system, "Inter", "Helvetica Neue", "Anuphan", sans-serif;
