@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X, ArrowLeftRight, Layers, Wand2 } from 'lucide-react'
 import type { Block, Unit } from '../types'
-import { CarTopView } from './CarTopView'
+import { CarHeroCard } from './CarHeroCard'
 import { StatusBadge } from './ui'
 import { ViewLegend } from './ViewLegend'
 import { blockTag, pos, unitInBlock } from '../lib/format'
@@ -314,37 +314,31 @@ function StackCard({ label, list, onPick, onFix, onClose }: {
   )
 }
 
-// ── vehicle detail card shown when a slot is clicked (BYD scan-card style) ──
+// ── vehicle detail card shown when a slot is clicked: the same hero card as the car popup's Overview
+// (model / sub model / colour / location / storage / grouping / company / PDI status / PIC / gate in / tax,
+// battery · 12V · mileage and the four tyre pressures around the car picture) ──
 function SlotDetailCard({ u, label, onClose }: { u: Unit; label: string; onClose: () => void }) {
+  const row = useTracking((s) => s.rows[u.vin])
   const ts = u.gateInAt ?? u.parkedAt ?? u.importedAt
   const days = ts ? Math.max(0, Math.floor((Date.now() - ts) / 86400000)) : null
+  // a slot whose car has no sheet row yet still shows what the yard knows of it
+  const cells: Record<string, string> = row?.cells ?? { Model: u.modelName ?? '', Color: u.color ?? '' }
+  const where = [cells['Location yard'], label].filter(Boolean).join(' · ') || label
   return createPortal(
     <div className="fixed inset-0 z-[90] flex items-center justify-center p-4" style={{ background: 'rgba(8,15,28,0.55)', backdropFilter: 'blur(3px)' }} onClick={onClose}>
-      <div className="rounded-2xl overflow-hidden pop" style={{ width: 300, maxWidth: '92vw', background: '#0c1a2e', boxShadow: '0 30px 70px -18px rgba(0,0,0,0.7)' }} onClick={(e) => e.stopPropagation()}>
-        {/* header: position + dwell days + close */}
-        <div className="flex items-center gap-2 px-4 py-2.5" style={{ background: 'linear-gradient(135deg,#0c1a2e,#1e3a5f)' }}>
-          <span className="font-extrabold text-[15px] text-white tracking-wide">{label}</span>
-          {days != null && <span className="text-[11px] font-bold px-2 py-0.5 rounded-md" style={{ background: 'rgba(255,255,255,0.14)', color: '#fff' }}>{days} Days</span>}
-          <button onClick={onClose} className="ml-auto w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: 'rgba(255,255,255,0.12)', color: '#fff' }}><X size={15} /></button>
-        </div>
-        {/* VIN + status + model */}
-        <div className="px-4 pt-3" style={{ background: '#0c1a2e' }}>
-          <div className="vin font-bold text-[16px] text-white break-all leading-tight">{u.vin}</div>
-          <div className="flex items-center gap-2 mt-1.5 min-w-0">
+      <div className="rounded-2xl overflow-hidden pop flex flex-col" data-slot-card style={{ width: 760, maxWidth: '94vw', maxHeight: '92vh', background: '#0c1a2e', boxShadow: '0 30px 70px -18px rgba(0,0,0,0.7)' }} onClick={(e) => e.stopPropagation()}>
+        {/* header: position + dwell days + VIN + status + close */}
+        <div className="flex items-center gap-3 px-4 py-3 shrink-0" style={{ background: 'linear-gradient(135deg,#0c1a2e,#1e3a5f)' }}>
+          <span className="font-extrabold text-[15px] text-white tracking-wide shrink-0">{label}</span>
+          {days != null && <span className="text-[11px] font-bold px-2 py-0.5 rounded-md shrink-0" style={{ background: 'rgba(255,255,255,0.14)', color: '#fff' }}>{days} Days</span>}
+          <span className="min-w-0 flex items-center gap-2 flex-wrap">
+            <span className="vin font-bold text-[15px] text-white break-all leading-tight">{u.vin}</span>
             <StatusBadge status={u.status} />
-            <span className="text-[12.5px] truncate" style={{ color: 'rgba(255,255,255,0.5)' }}>{u.modelName}</span>
-          </div>
-        </div>
-        {/* car .png on gradient */}
-        <div className="flex items-center justify-center pt-1 pb-3" style={{ background: 'linear-gradient(180deg,#0c1a2e,#16324e)' }}>
-          <CarTopView color={u.colorHex ?? '#cfd6dd'} width={120} />
-        </div>
-        {/* bottom strip: colour + gate-in */}
-        <div className="px-4 py-2.5 flex items-center justify-between text-[11.5px]" style={{ background: '#0a1422', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-          <span className="flex items-center gap-1.5" style={{ color: 'rgba(255,255,255,0.72)' }}>
-            <span className="w-3 h-3 rounded-full shrink-0" style={{ background: u.colorHex ?? '#888', boxShadow: '0 0 0 1px rgba(255,255,255,0.25)' }} /> {u.color}
           </span>
-          {u.gateInAt && <span style={{ color: 'rgba(255,255,255,0.5)' }}>เข้าลาน {new Date(u.gateInAt).toLocaleDateString('th-TH', { day: '2-digit', month: 'short', year: '2-digit' })}</span>}
+          <button onClick={onClose} className="ml-auto w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'rgba(255,255,255,0.12)', color: '#fff' }}><X size={15} /></button>
+        </div>
+        <div className="overflow-auto p-3">
+          <CarHeroCard cells={cells} head={u.modelName} carColor={u.colorHex ?? '#cfd6dd'} pos={where} />
         </div>
       </div>
     </div>,
