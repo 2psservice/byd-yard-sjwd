@@ -5,14 +5,15 @@ import '@fontsource/anuphan/thai-400.css'
 import '@fontsource/anuphan/thai-500.css'
 import '@fontsource/anuphan/thai-600.css'
 import '@fontsource/anuphan/thai-700.css'
-import { Layers, Upload, Printer, MapPin, Loader2, FileSpreadsheet, CheckCircle2, AlertTriangle, ListChecks, X, Save, FileText, Pencil, CalendarDays, ChevronLeft, ChevronRight, Check, History } from 'lucide-react'
+import { Layers, Upload, Printer, MapPin, Loader2, FileSpreadsheet, CheckCircle2, AlertTriangle, ListChecks, X, Save, FileText, Pencil, CalendarDays, ChevronLeft, ChevronRight, Check, History, LogOut, User as UserIcon } from 'lucide-react'
 import { useYard, useUnits } from '../store/useYard'
 import { useTracking, useTrackingRows } from '../store/useTracking'
 import { rowsForSite, rowYardName } from '../lib/siteScope'
 import { fetchTrackingRowsByVins, isConfigured } from '../lib/db'
-import { useOps, isSequenceQueue, seqRunsFor, runPurpose, type WorkQueue } from '../store/useOps'
+import { useOps, isSequenceQueue, seqRunsFor, runPurpose, SEQUENCE_DEPARTURE_SLACK_MS, type WorkQueue } from '../store/useOps'
 import { PageHead, Modal } from '../components/ui'
 import { clock } from '../lib/format'
+import { hasLeftGate, gateOutScanMs, gateInEvidenceAt, gateOutPredatesArrival } from '../lib/carStatus'
 import { parseGroupingWorkbook, siteGroupingConfig, yardLocCode, sheetNameDay, LAST_LOCATION_KEY } from '../lib/groupingImport'
 import { printGrouping, printFindCar, exportGroupingXlsx, exportFindCarXlsx, printRowFor, type GroupPrintRow, type GroupPrintMeta } from '../lib/groupingPrint'
 import { printIr, printDn, printIrPaper } from '../lib/dnir'
@@ -491,6 +492,37 @@ export function Grouping() {
   const runItemByVin = useMemo(
     () => new Map((queues.find((q) => q.id === laneRunId)?.items ?? []).map((i) => [i.vin, i])),
     [queues, laneRunId])
+  const laneRun = queues.find((q) => q.id === laneRunId)
+  /** the car has been scanned out at the gate: when, and by whom.
+   *  The delivery run's own record of the scan wins outright — its time AND its name, so the two always
+   *  belong to the same trip. Without one, the car's sheet row counts only when its gate-out is this
+   *  trip's: not older than the car's own gate-in, and on a run not older than the run / the car joining
+   *  it (the reconciler's window) — a device still holding the previous round's row must not grey a
+   *  car that came back and is waiting to be loaded. */
+  const gateOutOf = (vin: string): { at: number; by: string } | null => {
+    const row = rowByVin.get(vin), item = runItemByVin.get(vin)
+    const scanBy = (): string => {
+      const h = row?.history ?? []
+      for (let k = h.length - 1; k >= 0; k--) {
+        if (/gate\s*-?\s*out/i.test(h[k].field) || (/car status/i.test(h[k].field) && /gate\s*-?\s*out/i.test(h[k].to))) return h[k].by
+      }
+      return ''
+    }
+    const outAt = row ? gateOutScanMs(row.cells) : 0
+    const since = laneRun ? Math.min(item?.addedAt || Infinity, laneRun.createdAt || Infinity) : Infinity
+    const afterRun = !outAt || !Number.isFinite(since) || outAt >= since - SEQUENCE_DEPARTURE_SLACK_MS
+    if (item?.gatedOut) {
+      // the run's flag can be stamped by the reconciler minutes after the scan (doneAt = when it noticed):
+      // show the row's scan time when it is this run's departure — after the run began, not after the flag
+      const done = item.doneAt ?? 0
+      const rowIsThisTrip = outAt > 0 && afterRun && (!done || outAt <= done + SEQUENCE_DEPARTURE_SLACK_MS)
+      return { at: rowIsThisTrip ? outAt : done || outAt, by: item.doneBy || (rowIsThisTrip || !done ? scanBy() : '') }
+    }
+    if (!row || !hasLeftGate(row.cells)) return null
+    if (gateOutPredatesArrival(row.cells, gateInEvidenceAt(row.cells))) return null
+    if (!afterRun) return null
+    return { at: outAt, by: scanBy() }
+  }
   const printedCells = (vin: string): Record<string, string> | undefined => {
     const own = rowByVin.get(vin)?.cells
     if (own) return own
@@ -645,6 +677,7 @@ export function Grouping() {
     if (printedAt(c, 'dn', r.grouping) != null) printedDn++
     if (printedAt(c, 'ir', r.grouping) != null) printedIr++
   }
+  const gatedOutN = (sheetRows ?? []).reduce((n, r) => n + (gateOutOf(r.vin) ? 1 : 0), 0)
   const total = sheetRows?.length ?? 0
 
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -754,7 +787,7 @@ export function Grouping() {
       ) : (
         /* the plan as a document: header (what / where / status), one toolbar for every print and
            export, then the sheet. Printed papers keep the yellow Excel look — only the screen changes. */
-        <section className="panel overflow-clip gdoc-liquid" data-grouping-doc>
+        <section className="overflow-clip gdoc-theater" data-grouping-doc>
           <div className="px-5 pt-4 pb-3.5 flex items-start gap-4 flex-wrap gpane">
             <div className="min-w-0 flex-1">
               <div className="gdoc-eyebrow">ใบ Grouping to Dealer</div>
@@ -763,8 +796,10 @@ export function Grouping() {
                 <span><i>Site</i><b>{siteName || '—'}</b></span>
                 <span><i>วันที่</i><b className="tabular">{docDay || '—'}</b></span>
                 <span><i>จำนวน</i><b className="tabular">{total} คัน · {sheetMeta.groupCount} กลุ่ม</b></span>
-                <span data-printed-dn={printedDn}><i>พิมพ์ DN</i><b className="tabular" style={printedDn === total ? { color: '#16a34a' } : undefined}>{printedDn}/{total}</b></span>
-                <span data-printed-ir={printedIr}><i>พิมพ์ IR</i><b className="tabular" style={printedIr === total ? { color: '#16a34a' } : undefined}>{printedIr}/{total}</b></span>
+                <span data-printed-dn={printedDn}><i>พิมพ์ DN</i><b className="tabular" style={printedDn === total ? { color: '#30d158' } : undefined}>{printedDn}/{total}</b></span>
+                <span data-printed-ir={printedIr}><i>พิมพ์ IR</i><b className="tabular" style={printedIr === total ? { color: '#30d158' } : undefined}>{printedIr}/{total}</b></span>
+                <span data-gated-out={gatedOutN}><i>Gate out แล้ว</i><b className="tabular" style={gatedOutN && gatedOutN === total ? { color: '#30d158' } : undefined}>{gatedOutN}/{total}</b>
+                  <em className="gout-meter" aria-hidden="true"><em style={{ width: `${total ? Math.round((gatedOutN / total) * 100) : 0}%` }} /></em></span>
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -853,8 +888,8 @@ export function Grouping() {
             </div>
           </div>
 
-          {/* gglass: the sheet as a pane of Liquid Glass (preview) on the document's milky wallpaper; prints unchanged */}
-          <div className="overflow-x-auto gglass">
+          {/* gstage: the sheet as a white 28px card on the light band (prints unchanged) */}
+          <div className="overflow-x-auto gstage">
             <table className="gtable" ref={tableRef}>
               <thead>
                 <tr>
@@ -874,14 +909,20 @@ export function Grouping() {
                   <th className="c">วันที่ในการเข้ารับ</th>
                   <th>หมายเหตุ</th>
                   <th className="c">พิมพ์แล้ว</th>
+                  <th>Gate out</th>
                 </tr>
               </thead>
               <tbody>
                 {renderRows.map(({ r, n, first, span, alt }) => {
                   const on = selVins.has(r.vin)
-                  const cls = [alt ? 'alt' : '', first && n > 1 ? 'gstart' : '', on ? 'sel' : ''].filter(Boolean).join(' ') || undefined
+                  // a car already scanned out at the gate: the whole row grey, with when and by whom
+                  const out = gateOutOf(r.vin)
+                  const cls = [alt ? 'alt' : '', first && n > 1 ? 'gstart' : '', on ? 'sel' : '', out ? 'gout' : ''].filter(Boolean).join(' ') || undefined
+                  // the group's shared cells turn grey only once every car of the group is out
+                  const spanCls = first && (sheetRows ?? []).filter((x) => x.grouping === r.grouping).every((x) => gateOutOf(x.vin))
+                    ? 'c span gout-all' : 'c span'
                   return (
-                    <tr key={r.vin} className={cls}>
+                    <tr key={r.vin} className={cls} data-gate-out={out ? '1' : undefined}>
                       <td className="c">
                         <input type="checkbox" checked={on} onChange={() => toggleVin(r.vin)} aria-label={`เลือก ${r.vin}`} />
                       </td>
@@ -897,7 +938,7 @@ export function Grouping() {
                       <td className="clip" style={{ maxWidth: 260 }} title={r.deliveryLocation}>{r.deliveryLocation}</td>
                       <td className="tabular whitespace-nowrap">{r.grouping}</td>
                       {first && (
-                        <td rowSpan={span} className="c span">
+                        <td rowSpan={span} className={spanCls}>
                           <label className="inline-flex flex-col items-center gap-1" style={{ cursor: 'pointer' }}
                             title="ติ๊กทั้ง Grouping นี้เพื่อพิมพ์ DN / IR เฉพาะกลุ่ม">
                             <b className="tabular text-[13px]">{span}</b>
@@ -917,7 +958,7 @@ export function Grouping() {
                         // lanes typed before who / when was kept carry no name — say nothing rather than guess
                         const tip = [note, st ? `แก้ Lane load โดย ${st.by} · ${clock(st.at)}` : ''].filter(Boolean).join('\n') || undefined
                         return (
-                          <td rowSpan={span} className="c span">
+                          <td rowSpan={span} className={spanCls}>
                             <input
                               value={r.laneLoad}
                               onChange={(e) => setLaneEdits((p) => ({ ...p, [r.grouping]: e.target.value.toUpperCase() }))}
@@ -936,7 +977,7 @@ export function Grouping() {
                         )
                       })()}
                       {first && (
-                        <td rowSpan={span} className="c span tabular whitespace-nowrap">{r.receiveDate || sheetMeta.date}</td>
+                        <td rowSpan={span} className={`${spanCls} tabular whitespace-nowrap`}>{r.receiveDate || sheetMeta.date}</td>
                       )}
                       <td style={{ minWidth: 70 }}>{r.remark}</td>
                       {(() => {
@@ -954,6 +995,17 @@ export function Grouping() {
                           </td>
                         )
                       })()}
+                      <td className="whitespace-nowrap" data-gate-out-at={out ? out.at : undefined}>
+                        {out && (
+                          <div className="gout-cell">
+                            <span className="gout-chip">
+                              <span className="gout-ico"><LogOut size={11} strokeWidth={2.6} /></span>
+                              <span className="gout-time tabular">{out.at ? clock(out.at) : 'ออกแล้ว'}</span>
+                            </span>
+                            {out.by && <span className="gout-by"><UserIcon size={10.5} strokeWidth={2.4} />{out.by}</span>}
+                          </div>
+                        )}
+                      </td>
                     </tr>
                   )
                 })}
@@ -962,7 +1014,7 @@ export function Grouping() {
                 <tr>
                   <td colSpan={editingVins ? 8 : 7}>รวม</td>
                   <td className="c tabular">{sheetMeta.totalUnits} คัน</td>
-                  <td colSpan={5} style={{ fontWeight: 600 }}>{sheetMeta.groupCount} กลุ่ม</td>
+                  <td colSpan={6} style={{ fontWeight: 600 }}>{sheetMeta.groupCount} กลุ่ม</td>
                 </tr>
               </tfoot>
             </table>
