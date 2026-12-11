@@ -904,6 +904,9 @@ export function Grouping() {
                   // a car already scanned out at the gate: the whole row grey, with when and by whom
                   const out = gateOutOf(r.vin)
                   const cls = [alt ? 'alt' : '', first && n > 1 ? 'gstart' : '', on ? 'sel' : '', out ? 'gout' : ''].filter(Boolean).join(' ') || undefined
+                  // the group's shared cells turn grey only once every car of the group is out
+                  const spanCls = first && (sheetRows ?? []).filter((x) => x.grouping === r.grouping).every((x) => gateOutOf(x.vin))
+                    ? 'c span gout-all' : 'c span'
                   return (
                     <tr key={r.vin} className={cls} data-gate-out={out ? '1' : undefined}>
                       <td className="c">
@@ -921,7 +924,7 @@ export function Grouping() {
                       <td className="clip" style={{ maxWidth: 260 }} title={r.deliveryLocation}>{r.deliveryLocation}</td>
                       <td className="tabular whitespace-nowrap">{r.grouping}</td>
                       {first && (
-                        <td rowSpan={span} className="c span">
+                        <td rowSpan={span} className={spanCls}>
                           <label className="inline-flex flex-col items-center gap-1" style={{ cursor: 'pointer' }}
                             title="ติ๊กทั้ง Grouping นี้เพื่อพิมพ์ DN / IR เฉพาะกลุ่ม">
                             <b className="tabular text-[13px]">{span}</b>
@@ -941,7 +944,7 @@ export function Grouping() {
                         // lanes typed before who / when was kept carry no name — say nothing rather than guess
                         const tip = [note, st ? `แก้ Lane load โดย ${st.by} · ${clock(st.at)}` : ''].filter(Boolean).join('\n') || undefined
                         return (
-                          <td rowSpan={span} className="c span">
+                          <td rowSpan={span} className={spanCls}>
                             <input
                               value={r.laneLoad}
                               onChange={(e) => setLaneEdits((p) => ({ ...p, [r.grouping]: e.target.value.toUpperCase() }))}
@@ -960,7 +963,7 @@ export function Grouping() {
                         )
                       })()}
                       {first && (
-                        <td rowSpan={span} className="c span tabular whitespace-nowrap">{r.receiveDate || sheetMeta.date}</td>
+                        <td rowSpan={span} className={`${spanCls} tabular whitespace-nowrap`}>{r.receiveDate || sheetMeta.date}</td>
                       )}
                       <td style={{ minWidth: 70 }}>{r.remark}</td>
                       {(() => {
