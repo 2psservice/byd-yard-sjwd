@@ -9,8 +9,7 @@ import {
   SlidersHorizontal, Lock, Square, ImagePlus, RotateCcw,
 } from 'lucide-react'
 import { compressImage } from '../lib/photo'
-import { CarTopView } from '../components/CarTopView'
-import { CarReadings } from '../components/CarReadings'
+import { CarHeroCard, darkStatusPill } from '../components/CarHeroCard'
 import { printIr, printDn, printIrPaper, dealerCell, type DestOf } from '../lib/dnir'
 import { markPrinted } from '../lib/printMarks'
 import { latestQueueDest } from '../store/useOps'
@@ -1848,13 +1847,6 @@ function parseSheetDate(s: string): number | null {
   const y = +m[3]
   return (y < 100 ? 2000 + y : y) * 10000 + mon * 100 + +m[1]
 }
-function darkStatusPill(v: string): { color: string } {
-  const s = (v || '').toLowerCase()
-  if (s.startsWith('ok')) return { color: '#34d399' }
-  if (s.includes('repair')) return { color: '#f87171' }
-  if (s.includes('wait')) return { color: '#fbbf24' }
-  return { color: '#93c5fd' }
-}
 
 const TIMELINE_KEYS: [string, string][] = [
   ['Match Tax/Shuttle', 'Match Tax / Shuttle'], ['PDI', 'PDI'],
@@ -2031,23 +2023,6 @@ export function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }
   // ── unified "Event" log — shared with the field Check station (lib/carHistory)
   const eventLog = buildEventLog(row, allDamages, queues, vin, zoneLabel)
 
-  const heroFields: [string, string, string][] = [
-    // MODEL = the short model ("ATTO 2"); the full name with its trim is SUB MODEL below
-    ['MODEL', c['Model'] || head || '—', '#ffffff'],
-    // the car's full model with its trim ("BYD ATTO 2 (PREMIUM)") — the same value the Vehicle Label and IR print
-    ['SUB MODEL', cellByHeader(c, 'Sub-Model') || c['Model name'] || '—', '#ffffff'],
-    ['COLOR', c['Color'] || '—', '#ffffff'],
-    ['LOCATION', c['Location yard'] || '—', '#fbbf24'],
-    // STORAGE = days in the yard counted from Gate In (the workbook's meaning),
-    // not the often-empty "storage Yard" cell that used to leave this "—"
-    ['STORAGE', storageDays(c) ? `${storageDays(c)} วัน` : '—', '#7dd3fc'],
-    ['GROUPING', c['Grouping  Number'] || '—', '#7dd3fc'],
-    ['COMPANY', c['company'] || '—', '#ffffff'],
-    ['STATUS (PDI)', c['Status'] || '—', '#fbbf24'],
-    ['PIC', c['PIC (PDI)'] || '—', '#ffffff'],
-    ['GATE IN', c['Gate In (Rayong yard)'] || '—', '#ffffff'],
-    ['TAX', c['Status Tax'] || '—', '#ffffff'],
-  ]
 
   const TABS = [
     { id: 'overview' as const, label: 'Overview', icon: <Car size={14} /> },
@@ -2216,33 +2191,8 @@ export function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }
         <div className="overflow-auto p-5 flex-1" style={{ background: 'var(--app-bg)' }}>
           {tab === 'overview' && (
             <>
-              {/* hero card */}
-              <div className="rounded-2xl p-5 mb-4 relative overflow-hidden" style={{ background: 'linear-gradient(135deg,#0c1a2e,#101f36 60%,#0c1a2e)', border: '1px solid rgba(255,255,255,0.06)' }}>
-                <div className="flex items-start justify-between gap-4 flex-wrap">
-                  {/* left fields */}
-                  <div className="grid gap-y-1.5 flex-1 min-w-[260px]" style={{ gridTemplateColumns: 'auto 1fr' }}>
-                    {heroFields.map(([label, val, col]) => (
-                      <div key={label} className="contents">
-                        <div className="text-[11px] font-bold tracking-wide pr-5 py-0.5" style={{ color: 'rgba(255,255,255,0.4)' }}>{label}</div>
-                        <div className="text-[13px] font-semibold py-0.5 clip" style={{ color: col }}>{val}</div>
-                      </div>
-                    ))}
-                  </div>
-                  {/* right: status + car photo */}
-                  <div className="flex flex-col items-center gap-3 shrink-0">
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[12px] font-bold" style={{ color: pill.color, background: 'rgba(255,255,255,0.06)', border: `1px solid ${pill.color}40` }}>
-                      <span className="dot" style={{ background: pill.color }} />{(finalStatus || '').toUpperCase()}
-                    </span>
-                    {/* battery % · mileage across the top, tyre pressure beside each wheel (same as Check → ข้อมูล) */}
-                    <CarReadings cells={c} tone="dark" className="w-[300px]">
-                      <CarTopView color={carColor} width={120} />
-                    </CarReadings>
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[12px] font-semibold" style={{ color: '#86efac', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(134,239,172,0.3)' }}>
-                      <MapPin size={12} /> {pos}
-                    </span>
-                  </div>
-                </div>
-              </div>
+              {/* hero card (shared with the Yard Plan slot card) */}
+              <CarHeroCard cells={c} head={head} carColor={carColor} pos={pos} className="mb-4" />
 
               {/* full grouped fields */}
               <div className="space-y-4">
