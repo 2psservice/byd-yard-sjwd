@@ -59,8 +59,7 @@ const nameKey = (s: unknown) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]
 
 /**
  * The names a sheet may carry IN FULL for this yard (the sheet's name with its date taken off):
- * the yard's own name ("3D RINCHA 12.12.26" for 3D RINCHA), "THUNGKRAT" and "THUNGKART" both, and a
- * "<number> Rai" yard by "<number>Rai" or "<number>" ("20Rai 12.12.26" for Auto Tran 20Rai).
+ * the yard's own name ("3D RINCHA 12.12.26" for 3D RINCHA), with "THUNGKRAT" and "THUNGKART" both.
  * (admin 12/12 — the 3D yards' sheets had to be renamed "3DR …" by hand before every upload.)
  */
 function siteExactKeys(siteName: string): string[] {
@@ -69,8 +68,6 @@ function siteExactKeys(siteName: string): string[] {
   const keys = new Set([k])
   if (k.includes('thungkrat')) keys.add(k.replace('thungkrat', 'thungkart'))
   if (k.includes('thungkart')) keys.add(k.replace('thungkart', 'thungkrat'))
-  const rai = (siteName || '').match(/(\d+)\s*rai/i)
-  if (rai) { keys.add(`${+rai[1]}rai`); keys.add(String(+rai[1])) }
   return [...keys]
 }
 

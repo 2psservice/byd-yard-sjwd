@@ -30,12 +30,12 @@ describe('ชื่อ sheet ตามชื่อยาร์ดเต็ม', 
     expect(pick(['3DR 05.12.26', '3D RINCHA 12.12.26', '3DT 12.12.26'], '3D RINCHA')).toEqual(['3DR 05.12.26', '3D RINCHA 12.12.26'])
   })
 
-  it('Rayong ทั้ง 2 ยาร์ด · NYB2 · SOI 5 เหมือนเดิม · Auto Tran 20Rai อ่าน "20Rai …" ได้', () => {
+  it('Rayong ทั้ง 2 ยาร์ด · NYB2 · SOI 5 · Auto Tran เหมือนเดิม', () => {
     expect(pick(DEC12, 'Rayong yard')).toEqual(['RY 12.12.26'])
     expect(pick(DEC12, 'RAYONG #2(72Rai)')).toEqual(['RY2 12.12.26'])
     expect(pick(DEC12, 'NYB2 Phase 2')).toEqual(['NYB 12.12.26'])
     expect(pick(DEC12, 'SOI 5')).toEqual(['SOI 5 12.12.26'])
-    expect(pick(DEC12, 'Auto Tran 20Rai')).toEqual(['20Rai 12.12.26'])
+    expect(pick(DEC12, 'Auto Tran 20Rai')).toEqual([]) // แอดมิน 12/12: 20Rai ไม่ต้องใช้
     expect(pick(DEC12, 'Auto Tran 38Rai')).toEqual([])
   })
 
