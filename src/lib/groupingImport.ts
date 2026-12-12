@@ -54,19 +54,46 @@ export function yardLocPrefix(siteName: string): string {
   return s.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || s.charAt(0).toUpperCase() || 'X'
 }
 
-/** Per-site config: which workbook sheet to read + the yard-location prefix (yardLocPrefix). */
-export function siteGroupingConfig(siteName: string): { sheetKeys: string[]; prefix: string; notKeys?: string[] } {
+/** Letters and digits only, lower case: "3D RINCHA" → "3drincha", "RAYONG #2(72Rai)" → "rayong272rai". */
+const nameKey = (s: unknown) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+
+/**
+ * The names a sheet may carry IN FULL for this yard (the sheet's name with its date taken off):
+ * the yard's own name ("3D RINCHA 12.12.26" for 3D RINCHA), "THUNGKRAT" and "THUNGKART" both, and a
+ * "<number> Rai" yard by "<number>Rai" or "<number>" ("20Rai 12.12.26" for Auto Tran 20Rai).
+ * (admin 12/12 — the 3D yards' sheets had to be renamed "3DR …" by hand before every upload.)
+ */
+function siteExactKeys(siteName: string): string[] {
+  const k = nameKey(siteName)
+  if (!k) return []
+  const keys = new Set([k])
+  if (k.includes('thungkrat')) keys.add(k.replace('thungkrat', 'thungkart'))
+  if (k.includes('thungkart')) keys.add(k.replace('thungkart', 'thungkrat'))
+  const rai = (siteName || '').match(/(\d+)\s*rai/i)
+  if (rai) { keys.add(`${+rai[1]}rai`); keys.add(String(+rai[1])) }
+  return [...keys]
+}
+
+/** Per-site config: which workbook sheet to read + the yard-location prefix (yardLocPrefix).
+ *  exactKeys (a sheet named after the yard in full) are tried before the short sheetKeys. */
+export function siteGroupingConfig(siteName: string): { sheetKeys: string[]; prefix: string; notKeys?: string[]; exactKeys: string[] } {
   const n = (siteName || '').toLowerCase()
   const prefix = yardLocPrefix(siteName)
-  if (n.includes('nyb')) return { sheetKeys: ['nyb'], prefix }
+  const exactKeys = siteExactKeys(siteName)
+  if (n.includes('nyb')) return { sheetKeys: ['nyb'], prefix, exactKeys }
   // two Rayong yards (02/12): RAYONG #2 (72 Rai) reads the "RY2 …" sheet, the first Rayong yard "RY …" —
   // "ry" alone matched both, so the 72 Rai yard imported the other yard's cars
-  if (n.includes('rayong') && /#\s*2|rayong\s*2\b|72/.test(n)) return { sheetKeys: ['ry2', 'rayong2'], prefix }
-  if (n.includes('rayong')) return { sheetKeys: ['ry', 'rayong'], notKeys: ['ry2', 'rayong2'], prefix }
+  if (n.includes('rayong') && /#\s*2|rayong\s*2\b|72/.test(n)) return { sheetKeys: ['ry2', 'rayong2'], prefix, exactKeys }
+  if (n.includes('rayong')) return { sheetKeys: ['ry', 'rayong'], notKeys: ['ry2', 'rayong2'], prefix, exactKeys }
   // the Auto Tran yards are told apart by their RAI number
-  if (n.includes('38')) return { sheetKeys: ['38'], prefix }
-  if (n.includes('20')) return { sheetKeys: ['20'], prefix }
-  return { sheetKeys: [n.replace(/[^a-z0-9]/g, '').slice(0, 3)].filter(Boolean), prefix }
+  if (n.includes('38')) return { sheetKeys: ['38'], prefix, exactKeys }
+  if (n.includes('20')) return { sheetKeys: ['20'], prefix, exactKeys }
+  return { sheetKeys: [n.replace(/[^a-z0-9]/g, '').slice(0, 3)].filter(Boolean), prefix, exactKeys }
+}
+
+/** The yard part of a sheet name: its date taken off ("3D RINCHA 12.12.26" → "3drincha", "RY2 02.12.26" → "ry2"). */
+export function sheetYardKey(sheetName: string): string {
+  return nameKey(String(sheetName ?? '').replace(/(\d{1,2})[./-](\d{1,2})[./-](\d{2}|\d{4})(?!\d)/g, ' '))
 }
 
 /** Block code inside a yard location: a single or doubled letter collapses to one
@@ -139,16 +166,20 @@ const isVin = (s: string) => /^[A-Z0-9]{11,20}$/.test(s) && !/[IOQ]/.test(s)
 
 /** Every workbook sheet whose (normalised) name matches the site, for the first site key that has any.
  *  Skips the raw master "Sheet3"-style dumps by requiring a key hit. */
-function siteSheets(sheetNames: string[], keys: string[], notKeys: string[] = []): string[] {
+export function siteSheets(sheetNames: string[], keys: string[], notKeys: string[] = [], exactKeys: string[] = []): string[] {
+  // a sheet named after the yard in full ("3D RINCHA 12.12.26") is the yard's too, beside the short keys below —
+  // "ATL LCB 100Rai …" is not 3D LCB's, because the WHOLE yard part must equal the yard's name
+  const exact = (nm: string) => exactKeys.includes(sheetYardKey(nm))
   // the sheet's own yard tag is its first word ("RY2 02.12.26" → "ry2"); a key that carries a yard number
   // ("ry2") must equal that tag exactly — matching it anywhere in the name would also hit "RY 2.12.26"
   const head = (nm: string) => norm(nm.trim().split(/\s+/)[0] ?? '')
   const excluded = (nm: string) => notKeys.some((k) => head(nm) === k)
   for (const key of keys) {
-    const hits = sheetNames.filter((nm) => !excluded(nm) && (/\d/.test(key) ? head(nm) === key : norm(nm).includes(key)))
+    const hits = sheetNames.filter((nm) => exact(nm) || (!excluded(nm) && (/\d/.test(key) ? head(nm) === key : norm(nm).includes(key))))
     if (hits.length) return hits
   }
-  return []
+  // both kinds of name are candidates (an old "3DR 05.12.26" beside a new "3D RINCHA 12.12.26"), so the newest plan still wins
+  return sheetNames.filter(exact)
 }
 
 /** "08.11.26" / "8-11-2026" in a sheet name → yyyy-mm-dd · none = '' */
@@ -184,12 +215,12 @@ export async function parseGroupingWorkbook(file: File, siteName: string, sheetO
   const buf = await file.arrayBuffer()
   const wb = XLSX.read(buf, { type: 'array' })
 
-  const { sheetKeys, notKeys } = siteGroupingConfig(siteName)
+  const { sheetKeys, notKeys, exactKeys } = siteGroupingConfig(siteName)
   const titleOf = (nm: string) => {
     const a = XLSX.utils.sheet_to_json<any[]>(wb.Sheets[nm], { header: 1, defval: '', raw: false, blankrows: false })
     return String(a.find((r) => String(r?.[0] ?? '').trim())?.[0] ?? '').trim()
   }
-  const candidates = siteSheets(wb.SheetNames, sheetKeys, notKeys).map((nm) => ({ sheet: nm, title: titleOf(nm) }))
+  const candidates = siteSheets(wb.SheetNames, sheetKeys, notKeys, exactKeys).map((nm) => ({ sheet: nm, title: titleOf(nm) }))
   const sheetName = sheetOverride && wb.SheetNames.includes(sheetOverride)
     ? sheetOverride
     : pickSiteSheet(candidates)?.sheet ?? null
@@ -197,7 +228,7 @@ export async function parseGroupingWorkbook(file: File, siteName: string, sheetO
   const siblings = candidates.filter((c) => c.sheet !== sheetName)
     .map((c) => ({ sheet: c.sheet, day: titlePlanDay(c.title) || sheetNameDay(c.sheet) }))
   if (!sheetName) {
-    throw new Error(`ไม่พบ sheet สำหรับ site "${siteName}" (มองหา: ${sheetKeys.join(', ')}) — sheet ในไฟล์: ${wb.SheetNames.join(', ')}`)
+    throw new Error(`ไม่พบ sheet สำหรับ site "${siteName}" (มองหา: ${[siteName, ...sheetKeys.map((k) => k.toUpperCase())].join(', ')}) — sheet ในไฟล์: ${wb.SheetNames.join(', ')}`)
   }
 
   const aoa = XLSX.utils.sheet_to_json<any[]>(wb.Sheets[sheetName], { header: 1, defval: '', raw: false, blankrows: false })
