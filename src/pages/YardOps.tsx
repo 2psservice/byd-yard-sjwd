@@ -3966,6 +3966,16 @@ function DriverView() {
 
   // Self drive done → Gate-in at the destination and the spot the driver typed
   if (sdDone) {
+    // what the dashboard said at the arrival of THIS drive; the car's latest readings fill what it lacks
+    const arrived = selfDriveOf(sdRow?.cells)
+    const sdDoneCells: Record<string, string> = {
+      ...(sdRow?.cells ?? {}),
+      ...(arrived?.inAt ? {
+        ...(arrived.inSoc != null ? { '% SOC': String(arrived.inSoc) } : {}),
+        ...(arrived.inKm != null ? { Mileage: String(arrived.inKm) } : {}),
+        ...(arrived.inTire ? { 'Tire Pressure': arrived.inTire, 'Tire Pressure FL': '', 'Tire Pressure FR': '', 'Tire Pressure RL': '', 'Tire Pressure RR': '' } : {}),
+      } : {}),
+    }
     return (
       <SdStepPage tag="done" title="เสร็จแล้ว" from={originName} to={sdDone.destName} car={{ vin: sdDone.vin, modelName: sdCar?.modelName, colorHex: sdDone.colorHex }}
         footer={
@@ -3975,23 +3985,25 @@ function DriverView() {
             <CheckCircle2 size={20} /> เสร็จสิ้น · ขับคันต่อไป
           </button>
         }>
-      <div className="fade-up space-y-3.5 my-auto" data-selfdrive-done>
-        <div className="flex flex-col items-center text-center pt-1">
-          <div className="relative">
-            <CarTopView color={sdDone.colorHex ?? '#cfd6dd'} width={sdShort ? 44 : 112} />
-            <div className="absolute bottom-1 right-0 w-9 h-9 rounded-full flex items-center justify-center pop" style={{ background: '#7c3aed', border: '3px solid var(--app-bg)' }}>
-              <CheckCircle2 size={18} color="#fff" />
-            </div>
+      <div className={`fade-up ${sdShort ? 'space-y-2' : 'space-y-3'} my-auto`} data-selfdrive-done>
+        {/* the car as it arrived (12/12): battery and mileage above, each tyre's pressure beside its wheel —
+            the readings of this drive's arrival, or the car's latest when the gate received it first */}
+        <div className={`rounded-2xl ${sdShort ? 'pt-2 pb-1.5' : 'pt-3 pb-2'}`} data-sd-done-readings style={{ background: 'linear-gradient(135deg,#0d1726,#1b2c45)' }}>
+          <div className={`flex items-center justify-center gap-2 px-4 ${sdShort ? 'mb-1' : 'mb-2'} min-w-0`}>
+            <CheckCircle2 size={18} className="shrink-0" style={{ color: '#4ade80' }} />
+            <span className="display text-[17px] font-bold shrink-0" style={{ color: '#4ade80' }}>ถึงแล้ว</span>
+            <span className="display text-[17px] font-bold text-white truncate">{sdDone.destName}</span>
           </div>
-          <div className="display text-[24px] font-bold mt-1.5">ถึง {sdDone.destName} แล้ว!</div>
-          <div className="vin text-[12.5px] mt-0.5" style={{ color: 'var(--muted)' }}>{sdDone.vin}</div>
+          <CarReadings tone="dark" className="w-full px-4" cells={sdDoneCells}>
+            <CarTopView color={sdDone.colorHex ?? '#cfd6dd'} width={sdShort ? 40 : 68} />
+          </CarReadings>
         </div>
-        <div className="panel p-4 text-center">
+        <div className={`panel ${sdShort ? 'p-2' : 'p-3'} text-center`}>
           <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>{sdDone.gateFirst ? 'ปลายทางรับรถไปก่อนแล้ว' : 'Gate-in แล้ว · ตำแหน่งจอด'}</div>
-          <div className="display text-[34px] font-black leading-none mt-1" style={{ color: sdDone.spot ? 'var(--brand)' : '#d97706' }}>
+          <div className={`display ${sdShort ? 'text-[26px]' : 'text-[30px]'} font-black leading-none mt-1`} style={{ color: sdDone.spot ? 'var(--brand)' : '#d97706' }}>
             {sdDone.gateFirst ? 'บันทึกการถึงแล้ว' : sdDone.spot ? laneCodeOf(sdDone.spot) : 'รอจัดที่'}
           </div>
-          <div className="text-[12px] mt-1.5" style={{ color: 'var(--muted)' }}>
+          <div className="text-[12px] mt-1" style={{ color: 'var(--muted)' }}>
             {sdDone.gateFirst ? 'ข้อมูลที่ปลายทางบันทึกไว้ไม่ถูกแก้'
               : sdDone.spot ? `Block ${blockCode(sdDone.spot.block)} · ช่อง ${sdDone.spot.slot} · คันที่ ${sdDone.spot.row} · ${sdDone.destName}`
               : `ยังไม่ได้ใส่ตำแหน่ง · ย้ายจอดได้จากหน้า Driver ของ ${sdDone.destName}`}
@@ -4000,13 +4012,13 @@ function DriverView() {
         {sdDone.note && (
           <div className="rounded-xl px-3 py-2 text-[13px] font-semibold" data-sd-done-note style={{ background: '#fef2f2', color: '#b91c1c', border: '1px solid rgba(220,38,38,0.3)' }}>{sdDone.note}</div>
         )}
-        <SdDriveTimes outAt={sdDone.outAt} inAt={sdDone.inAt} />
+        <SdDriveTimes outAt={sdDone.outAt} inAt={sdDone.inAt} compact={sdShort} />
         <div className="rounded-xl grid grid-cols-2" style={{ background: 'var(--panel)', border: '1px solid var(--line)' }}>
-          <div className="py-3 text-center">
+          <div className="py-2 text-center">
             <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>วิ่งมา</div>
             <div className="text-[20px] font-black tabular" style={{ color: '#7c3aed' }}>{sdDone.driven != null ? `${sdDone.driven} km` : '—'}</div>
           </div>
-          <div className="py-3 text-center" style={{ borderLeft: '1px solid var(--line)' }}>
+          <div className="py-2 text-center" style={{ borderLeft: '1px solid var(--line)' }}>
             <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>แบตลด</div>
             <div className="text-[20px] font-black tabular">{sdDone.used != null ? `${sdDone.used}%` : '—'}</div>
           </div>
