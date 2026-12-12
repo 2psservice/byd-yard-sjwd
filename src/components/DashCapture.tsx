@@ -18,7 +18,7 @@ import { compressToDataUrl } from '../lib/photo'
 import { storePhoto } from '../lib/photoStore'
 import { readDash, readingSummary, type DashReading } from '../lib/dashRead'
 
-export function DashCapture({ photo, onPhoto, accent, missing, onRead }: {
+export function DashCapture({ photo, onPhoto, accent, missing, onRead, big, bigLabel }: {
   photo: string
   onPhoto: (photo: string) => void
   accent: string
@@ -26,6 +26,10 @@ export function DashCapture({ photo, onPhoto, accent, missing, onRead }: {
   missing?: boolean
   /** what Claude read off the photo — the form fills its EMPTY fields from it */
   onRead?: (reading: DashReading) => void
+  /** until a photo is taken, the control is ONE button that fills the space it is given (the Driver's
+   *  Self drive steps). Once there is a photo it is the usual row: thumbnail, what was read, "ถ่ายใหม่". */
+  big?: boolean
+  bigLabel?: string
 }) {
   const fileRef = useRef<HTMLInputElement | null>(null)
   const [busy, setBusy] = useState(false)
@@ -58,6 +62,29 @@ export function DashCapture({ photo, onPhoto, accent, missing, onRead }: {
   }
 
   const border = missing && !photo ? '#dc2626' : `${accent}55`
+  if (big && !photo) {
+    return (
+      <div className="flex-1 min-h-0 flex flex-col gap-2" data-dash-big>
+        <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={e => onPick(e.target.files)} />
+        <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} data-dash-big-btn
+          className="flex-1 min-h-0 w-full rounded-[28px] flex flex-col items-center justify-center gap-3 px-4 py-4 text-white transition active:scale-[0.985] overflow-hidden"
+          style={{ background: `linear-gradient(160deg, ${accent} 0%, #4c1d95 100%)`, boxShadow: `0 18px 40px -16px ${accent}`, opacity: busy ? 0.7 : 1 }}>
+          {/* what the photo should look like (the admin's own example, 11/12) — part of the one button */}
+          <span className="w-full flex flex-col items-center gap-1.5 min-h-0 shrink" data-dash-example>
+            <span className="text-[12.5px] font-bold tracking-wide" style={{ color: 'rgba(255,255,255,0.85)' }}>ตัวอย่าง · ถ่ายให้เห็นหน้าปัดแบบนี้</span>
+            <img src="/dash-example.webp" alt="ตัวอย่างรูปหน้าปัด" draggable={false}
+              className="block w-full rounded-2xl object-cover min-h-0" style={{ maxWidth: 420, aspectRatio: '900 / 340', border: '2px solid rgba(255,255,255,0.55)', boxShadow: '0 10px 24px -10px rgba(0,0,0,0.6)' }} />
+          </span>
+          <span className="rounded-full flex items-center justify-center shrink-0" style={{ width: 104, height: 104, background: 'rgba(255,255,255,0.14)', border: '2px solid rgba(255,255,255,0.3)' }}>
+            {busy ? <Loader2 size={50} className="animate-spin" /> : <Camera size={54} strokeWidth={1.6} />}
+          </span>
+          <span className="display text-[34px] font-black leading-none">{busy ? 'กำลังบันทึกรูป…' : 'ถ่ายหน้าปัด'}</span>
+          {!busy && <span className="text-[15px] font-semibold px-6 text-center leading-snug" style={{ color: 'rgba(255,255,255,0.8)' }}>{bigLabel ?? 'ให้เห็น แบต · เลขไมล์ · ลมยาง 4 ล้อ'}</span>}
+        </button>
+        {err && <div className="text-[13px] font-semibold text-center" style={{ color: '#dc2626' }}>{err}</div>}
+      </div>
+    )
+  }
   return (
     <div className="rounded-xl p-2.5 flex items-center gap-2.5" style={{ background: missing && !photo ? '#fef2f2' : `${accent}0f`, border: `1px dashed ${border}` }}>
       <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={e => onPick(e.target.files)} />
@@ -75,8 +102,8 @@ export function DashCapture({ photo, onPhoto, accent, missing, onRead }: {
               ? ai?.state === 'reading'
                 ? <span className="flex items-center gap-1.5 font-semibold" style={{ color: accent }} data-dash-ai="reading"><Loader2 size={13} className="animate-spin" /> ระบบกำลังอ่านค่าจากรูป…</span>
                 : ai?.state === 'done'
-                  ? <span data-dash-ai="done"><b style={{ color: accent }}><Sparkles size={12} className="inline -mt-0.5" /> ระบบอ่านได้:</b> <span style={{ color: 'var(--text)' }}>{ai.text}</span><br /><span style={{ color: 'var(--muted)' }}>เติมช่องที่ว่างให้แล้ว — ตรวจให้ตรงกับรูปก่อน Save</span></span>
-                  : <span style={{ color: 'var(--muted)' }}>ถ่ายแล้ว — กรอกค่าให้ตรงกับรูป แตะรูปเพื่อดูเต็มจอ</span>
+                  ? <span data-dash-ai="done"><b style={{ color: accent }}><Sparkles size={12} className="inline -mt-0.5" /> ระบบอ่านได้:</b> <span style={{ color: 'var(--text)' }}>{ai.text}</span>{!big && <><br /><span style={{ color: 'var(--muted)' }}>เติมช่องที่ว่างให้แล้ว — ตรวจให้ตรงกับรูปก่อน Save</span></>}</span>
+                  : <span style={{ color: 'var(--muted)' }}>{big ? 'ถ่ายแล้ว · แตะรูปเพื่อดูเต็มจอ' : 'ถ่ายแล้ว — กรอกค่าให้ตรงกับรูป แตะรูปเพื่อดูเต็มจอ'}</span>
               : <span style={{ color: missing ? '#dc2626' : 'var(--muted)' }}>
                   <b>ต้องถ่ายรูปหน้าปัดก่อน Save</b> — ให้เห็น SOC · ODO · ลมยาง 4 ล้อ
                 </span>}

@@ -56,7 +56,9 @@ export function SelfDriveCard({ drive: d, carColor, trips, no, open = true, onTo
     if (!d?.outAt) return null
     const end = (d.inAt ?? Date.now()) + SLACK_MS
     const cands = (trips ?? []).filter((t) => t.path.length > 1 && t.startedAt >= d.outAt! - SLACK_MS && t.startedAt <= end)
-    return cands.find((t) => (t.from ?? '') === d.from) ?? cands[0] ?? null
+    // only the drive's own trip (it starts from the yard's name). A Self drive records no GPS since 11/12, and
+    // falling back to "any trip in the window" drew an in-yard move of the same car as the road route
+    return cands.find((t) => (t.from ?? '') === d.from) ?? null
   }, [trips, d?.outAt, d?.inAt, d?.from]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return null
   const gps = trip ? tripSummary(trip) : null
@@ -153,7 +155,7 @@ export function SelfDriveCard({ drive: d, carColor, trips, no, open = true, onTo
         </div>
       ) : (
         <div className="rounded-xl py-5 text-center text-[12.5px] flex items-center justify-center gap-1.5" style={{ background: 'var(--chip)', color: 'var(--muted)' }}>
-          <Route size={14} /> ไม่มีเส้นทาง GPS ของการขับนี้ (มือถือคนขับไม่ได้ส่งตำแหน่ง)
+          <Route size={14} /> การขับนี้ไม่ได้บันทึกเส้นทาง GPS · ดูระยะทางจากเลขไมล์ด้านบน
         </div>
       )}
 

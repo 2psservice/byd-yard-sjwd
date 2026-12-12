@@ -59,8 +59,11 @@ export function DriverTripsTab({ trips, cloud, cells, carColor }: { trips: Trip[
               <span className="flex items-center gap-1 ml-2" style={{ color: 'var(--text)' }}><User size={12} style={{ color: 'var(--muted)' }} /> {t.driver || '—'}</span>
               <span className="tabular" style={{ color: 'var(--muted)' }}>{dmy(t.startedAt)} {hm(t.startedAt)}–{t.endedAt ? hm(t.endedAt) : '…'} ({dur(s.durationSec)})</span>
               <span className="flex items-center gap-1 ml-auto tabular" style={{ color: 'var(--muted)' }}>
+                {/* a drive without GPS (Self drive, 11/12): no speed or distance to show — not "0 km/h" */}
+                {t.path.length > 1 ? <>
                 <Gauge size={12} /> เฉลี่ย <b style={{ color: 'var(--text)' }}>{s.avgKmh}</b> · สูงสุด <b style={{ color: 'var(--text)' }}>{s.maxKmh}</b> km/h
                 <Route size={12} className="ml-1.5" /> {s.distanceM >= 1000 ? `${(s.distanceM / 1000).toFixed(2)} กม.` : `${s.distanceM} ม.`}
+                </> : <span data-trip-nogps>ไม่ได้บันทึก GPS</span>}
                 <MapIcon size={13} className="ml-1.5" style={{ color: isOpen ? 'var(--brand)' : 'var(--faint)' }} />
               </span>
             </button>
@@ -122,7 +125,7 @@ export function DriverTripHistory({ vin, history }: { vin: string; history?: { a
                 <div className="text-[12px] mt-0.5 flex flex-wrap gap-x-2" style={{ color: 'var(--muted)' }}>
                   <span className="flex items-center gap-1"><User size={11} /> {t.driver || '—'}</span>
                   <span className="tabular">{dmy(t.startedAt)} {hm(t.startedAt)}–{t.endedAt ? hm(t.endedAt) : '…'}</span>
-                  <span className="tabular">· {s.maxKmh} km/h สูงสุด</span>
+                  {t.path.length > 1 && <span className="tabular">· {s.maxKmh} km/h สูงสุด</span>}
                 </div>
               </div>
               <MapIcon size={15} className="mt-1 shrink-0" style={{ color: isOpen ? 'var(--brand)' : 'var(--faint)' }} />

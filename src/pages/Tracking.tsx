@@ -313,7 +313,7 @@ function CarDetail({
                         <div className="text-[11.5px] mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1" style={{ color: 'var(--muted)' }}>
                           <span className="flex items-center gap-1"><Clock size={11} /> {clock(t.startedAt)}</span>
                           <span className="flex items-center gap-1"><Navigation size={11} /> {t.from} → {t.to}</span>
-                          <span className="flex items-center gap-1"><Route size={11} /> {fmtDist(t.distanceM)}</span>
+                          <span className="flex items-center gap-1"><Route size={11} /> {t.endedAt && t.path.length < 2 ? 'ไม่ได้บันทึก GPS' : fmtDist(t.distanceM)}</span>
                           <span className="flex items-center gap-1"><Gauge size={11} /> {fmtDur(t.startedAt, t.endedAt)}</span>
                         </div>
                       </div>
