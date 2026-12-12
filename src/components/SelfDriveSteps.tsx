@@ -50,13 +50,13 @@ export function useMinuteClock(): number {
 }
 
 /** leaving time, arriving time and the minutes between — the arrival page and the done page */
-export function SdDriveTimes({ outAt, inAt, live }: { outAt?: number; inAt?: number; live?: boolean }) {
+export function SdDriveTimes({ outAt, inAt, live, compact }: { outAt?: number; inAt?: number; live?: boolean; /** a short screen: no date line */ compact?: boolean }) {
   const sameDay = !!outAt && !!inAt && dmy(outAt) === dmy(inAt)
   const cell = (k: string, big: string, small?: string, accent?: boolean) => (
     <div className="py-2 px-1 text-center min-w-0">
       <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>{k}</div>
       <div className="text-[19px] font-black tabular leading-tight" style={accent ? { color: ACCENT } : undefined}>{big}</div>
-      {small && <div className="text-[10.5px] tabular" style={{ color: 'var(--muted)' }}>{small}</div>}
+      {small && !(compact && sameDay) && <div className="text-[10.5px] tabular" style={{ color: 'var(--muted)' }}>{small}</div>}
     </div>
   )
   return (
