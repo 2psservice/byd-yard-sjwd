@@ -21,7 +21,7 @@ import { supabase } from '../lib/supabase'
 import { blockKeyOfTag, pos as posCode } from '../lib/format'
 import { clearPlacementInFlight, laneFromCloud, markPlacementInFlight } from '../lib/laneCloud'
 import type { DbDamage, DbUnit } from '../lib/database.types'
-import type { RealtimeChannel } from '@supabase/supabase-js'
+import type { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/supabase-js'
 import { setPhotoSessionToken } from '../lib/photoStore'
 import { setDashSessionToken } from '../lib/dashRead'
 import { setTtsSessionToken } from '../lib/tts'
@@ -2265,12 +2265,7 @@ export const useYard = create<YardState>()(
       // through Supabase Realtime so every admin screen moves cars without a refresh.
       subscribeRealtime: () => {
         if (!db.isConfigured() || unitsChannel) return
-        unitsChannel = supabase
-          .channel('units_changes')
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: db.unitsTable() },
-            (payload) => {
+        const onUnit = (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
               const yardRows = db.getUnitsMode() === 'yard_units'
               if (payload.eventType === 'DELETE') {
                 const vin = (payload.old as { vin?: string })?.vin
@@ -2282,7 +2277,7 @@ export const useYard = create<YardState>()(
                 set((s) => { if (!s.units[vin]) return s; const units = { ...s.units }; delete units[vin]; return { units } })
                 return
               }
-              const r = payload.new as DbUnit
+              const r = payload.new as unknown as DbUnit
               if (!r?.vin) return
               // site-scope: loadFromSupabase deliberately loads one yard, but this
               // channel received every yard's events — injecting other sites' units
@@ -2301,8 +2296,27 @@ export const useYard = create<YardState>()(
                 markAdopted(next)
                 return { units: { ...s.units, [r.vin]: next } }
               })
-            },
-          )
+        }
+        // Realtime is billed per message delivered to each device. Unfiltered,
+        // every device got every yard's position changes and threw the other
+        // yards' away (the handler above) — Nov 2026 hit 7.48M messages against
+        // the 5M Pro quota. yard_units rows belong to one yard, so ask the server
+        // for this yard's inserts / updates only. DELETE can't be filtered by a
+        // non-key column, so it stays unfiltered (rare; the handler skips other yards).
+        // Re-subscribed on every yard switch (App.tsx), so the filter follows the yard.
+        const sid = get().currentSite
+        const unitsTable = db.unitsTable()
+        let ch = supabase.channel('units_changes')
+        if (db.getUnitsMode() === 'yard_units' && sid) {
+          const filter = `site_id=eq.${sid}`
+          ch = ch
+            .on('postgres_changes', { event: 'INSERT', schema: 'public', table: unitsTable, filter }, onUnit)
+            .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: unitsTable, filter }, onUnit)
+            .on('postgres_changes', { event: 'DELETE', schema: 'public', table: unitsTable }, onUnit)
+        } else {
+          ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: unitsTable }, onUnit)
+        }
+        unitsChannel = ch
           .on(
             'postgres_changes',
             { event: '*', schema: 'public', table: 'damages' },

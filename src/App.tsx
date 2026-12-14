@@ -186,10 +186,17 @@ export default function App() {
   useEffect(() => {
     if (!loggedInUserId) return
     subscribeTracking()
-    subscribeUnits()
     startSyncBus() // broadcast bus: yard-plan blocks + ops queues + trailers
-    return () => { unsubscribeTracking(); unsubscribeUnits(); stopSyncBus() }
-  }, [loggedInUserId, subscribeTracking, subscribeUnits, unsubscribeTracking, unsubscribeUnits])
+    return () => { unsubscribeTracking(); stopSyncBus() }
+  }, [loggedInUserId, subscribeTracking, unsubscribeTracking])
+
+  // yard-position updates are filtered to the current yard on the server (billed
+  // per message), so the channel is re-opened whenever the yard changes
+  useEffect(() => {
+    if (!loggedInUserId) return
+    subscribeUnits()
+    return () => { unsubscribeUnits() }
+  }, [loggedInUserId, currentSite, subscribeUnits, unsubscribeUnits])
 
   // ── seed this device's Unit-List view (columns + filters) from the shared
   //    admin default, then restore the USER's own saved view (บันทึก) — the
