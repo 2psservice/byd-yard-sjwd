@@ -8,9 +8,9 @@ describe('ตัวย่อยาร์ดของ Location', () => {
     expect(got).toEqual({ '60 RAI': '60', '3D LCB': '3DL', '3D RINCHA': '3DR', '3D THUNGKRAT': '3DT', 'NYB2 Phase 2': 'NYB', Rayong: 'RAY', '20 Rai': '20', '38 Rai': '38', 'SOI 5': 'SOI' })
   })
   it('ใบพิมพ์ใช้ตัวย่อใหม่ · การเลือก sheet ในไฟล์ยังเหมือนเดิม', () => {
-    expect(siteGroupingConfig('3D LCB')).toEqual({ sheetKeys: ['3dl'], prefix: '3DL' })
-    expect(siteGroupingConfig('NYB2 Phase 2')).toEqual({ sheetKeys: ['nyb'], prefix: 'NYB' })
-    expect(siteGroupingConfig('Rayong')).toEqual({ sheetKeys: ['ry', 'rayong'], notKeys: ['ry2', 'rayong2'], prefix: 'RAY' })
+    expect(siteGroupingConfig('3D LCB')).toEqual({ sheetKeys: ['3dl'], prefix: '3DL', exactKeys: ['3dlcb'] })
+    expect(siteGroupingConfig('NYB2 Phase 2')).toEqual({ sheetKeys: ['nyb'], prefix: 'NYB', exactKeys: ['nyb2phase2'] })
+    expect(siteGroupingConfig('Rayong')).toEqual({ sheetKeys: ['ry', 'rayong'], notKeys: ['ry2', 'rayong2'], prefix: 'RAY', exactKeys: ['rayong'] })
     expect(siteGroupingConfig('60 RAI').prefix).toBe('60')
   })
 })
