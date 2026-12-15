@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement, act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
-/** 15/12 admin: "กด ถึงแล้ว เป็นการจบงานเลย ไม่ต้องถ่ายหน้าจอถึง … gate in ให้เลย" */
+/** 15/12 admin: "กด ถึงแล้ว เป็นการจบงานเลย ไม่ต้องถ่ายหน้าจอถึง" · "สถานะรถเมื่อถึงแล้วให้เป็น Pre Gate-in" */
 const { SdRoadPage, SD_STEPS } = await import('../src/components/SelfDriveSteps')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -28,10 +28,10 @@ describe('Self drive · ถึงแล้ว จบงาน', () => {
   it('"ถึงแล้ว" → confirm says Gate-in and the job ends · confirming calls the arrival once', async () => {
     const onArrive = vi.fn()
     await render({ onArrive })
-    expect(document.body.textContent).toContain('Gate-in ให้เลย จบงาน')
+    expect(document.body.textContent).toContain('กดแล้วจบงาน')
     expect(document.body.textContent).not.toContain('ถ่ายหน้าปัดตอนถึง')
     await act(async () => { q('[data-testid=drive-arrive]')!.click() })
-    expect(document.body.textContent).toContain('กดยืนยัน = Gate-in RAYONG #2(72Rai) · จบงาน')
+    expect(document.body.textContent).toContain('กดยืนยัน = จบงาน · รถรอ Gate-in ที่ RAYONG #2(72Rai)')
     await act(async () => { q('[data-sd-arrive-yes]')!.click() })
     expect(onArrive).toHaveBeenCalledTimes(1)
   })
@@ -40,8 +40,15 @@ describe('Self drive · ถึงแล้ว จบงาน', () => {
     await render({ busy: true, error: 'อ่านข้อมูลรถจากระบบไม่ได้ (สัญญาณไม่ดี)' })
     await act(async () => { q('[data-testid=drive-arrive]')!.click() })
     expect(q('[data-sd-arrive-yes]')!.disabled).toBe(true)
-    expect(q('[data-sd-arrive-yes]')!.textContent).toContain('กำลัง Gate-in')
+    expect(q('[data-sd-arrive-yes]')!.textContent).toContain('กำลังบันทึก')
     expect(q('[data-sd-arrive-no]')!.disabled).toBe(true)
     expect(document.querySelector('[data-sd-error]')?.textContent).toContain('สัญญาณไม่ดี')
+  })
+
+  it('an earlier error is cleared when the confirm box opens again', async () => {
+    const onClearError = vi.fn()
+    await render({ error: 'อ่านข้อมูลรถจากระบบไม่ได้', onClearError })
+    await act(async () => { q('[data-testid=drive-arrive]')!.click() })
+    expect(onClearError).toHaveBeenCalled()
   })
 })

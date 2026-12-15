@@ -4,10 +4,10 @@
  *   เริ่มขับ   → selfDriveGateOut: the Gate-out at the origin (release the slot, Gate-out stamp, close the
  *               round, Pre Gate-in at the destination) together with the departure record (driver,
  *               dashboard photo, mileage, battery) — ONE row write, the same one the gate makes.
- *   ยืนยันถึง → selfDriveArrive: the Gate-in at the destination (In Yard, Gate In date/time, inspector =
- *               the driver, "Gate In Via = Self drive"). No model / colour / cover ticks (admin 09/12). The car
- *               waits for its spot (GATE_IN), and the driver then types where it was parked, the same
- *               location form as every free drive (DriverView), at the destination's lanes.
+ *   ถึงแล้ว   → selfDriveArrived (15/12): the drive's arrival time only — the job ends there. The car stays
+ *               Pre Gate-in at the destination and that yard's gate receives it the normal way (WalkView),
+ *               then relocates it. No arrival photo, readings or spot (admin: they made every drive slow).
+ *   (selfDriveArrive, the older Gate-in by the driver, is kept for a phone that resumes an older drive.)
  *
  * Nothing here runs by itself — each function is one person's button. The destination's gate can still
  * receive the car the normal way (WalkView), and if it already did, the driver's arrival never writes
@@ -276,7 +276,34 @@ export interface ArriveResult {
 const SAME_DRIVE_MS = 2 * 60_000
 
 /**
- * ยืนยันถึง = Gate-in at the destination; the car then waits for the driver to type its spot.
+ * ถึงแล้ว (15/12) = the drive is over: only its arrival time is written. The car stays Pre Gate-in at the
+ * destination (the gate there receives it and it is relocated), its readings stay the ones of the start,
+ * and the destination's arrival lot keeps it until that Gate-in. Decided on the CLOUD's copy of the row,
+ * like the start. `outAt` = the departure this phone started; an arrival is only written for that drive.
+ */
+export async function selfDriveArrived(p: { vin: string; destId: string; driver: string; outAt?: number; at?: number }): Promise<{ ok: boolean; why?: string }> {
+  try {
+    const fresh = (await db.fetchTrackingRowsByVins([p.vin])).find((r) => r.vin === p.vin && !r.deletedAt)
+    if (fresh) useTracking.getState().adoptCloudRows([fresh]) // kept only when newer than this phone's copy
+  } catch { return { ok: false, why: 'อ่านข้อมูลรถจากระบบไม่ได้ (สัญญาณไม่ดี) — ลองอีกครั้ง' } }
+  const row = useTracking.getState().rows[p.vin]
+  if (!row) return { ok: false, why: 'ไม่พบข้อมูลรถคันนี้' }
+  const sd = selfDriveOf(row.cells)
+  if (!sd?.outAt) return { ok: false, why: 'ไม่พบการเริ่มขับของรถคันนี้' }
+  if (p.outAt && Math.abs(sd.outAt - p.outAt) > SAME_DRIVE_MS) return { ok: false, why: 'รถคันนี้ถูกเริ่มขับรอบใหม่ไปแล้ว — ปิดหน้านี้ได้' }
+  // already over: arrived (this driver pressed before), or the destination's gate received it first —
+  // nothing to write, the job is done (human data wins)
+  if (sd.inAt || (row.site === p.destId && deriveCarStatus(row.cells) !== 'Pre Gate-in')) return { ok: true }
+  if (!awaitingArrival(row.cells)) return { ok: false, why: 'การขับนี้ถูกยกเลิกแล้ว (รถถูกย้ายกลับ) — ปิดหน้านี้ได้' }
+  const at = p.at ?? Date.now()
+  // written as the destination yard (the row is that yard's while the car is on its way)
+  useTracking.getState().updateCells(p.vin, { [SD.inAt]: String(at) }, undefined, p.destId)
+  keepInLog(p.vin)
+  return { ok: true }
+}
+
+/**
+ * The older ยืนยันถึง = Gate-in at the destination; the car then waits for the driver to type its spot.
  * Decided on the CLOUD's copy of the row, like the start: the destination's gate may have received the car
  * a minute ago and this phone (on the road, off Wi-Fi) not heard of it. No answer = nothing written.
  * `outAt` = the departure this phone started; an arrival is only written for that same drive.

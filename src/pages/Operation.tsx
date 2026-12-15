@@ -181,7 +181,7 @@ export function Operation() {
         </div>
         <div className="text-[11.5px] mt-2 flex items-center gap-1.5" style={{ color: 'var(--faint)' }}>
           <CheckCircle2 size={12} /> {type === 'SELFDRIVE'
-            ? 'คนขับกด “เริ่มขับ” = ระบบ Gate-out รถออกจากยาร์ดนี้ · กด “ยืนยันถึง” = Gate-in ที่ปลายทาง + จอดช่องว่างใน WCL'
+            ? 'คนขับกด “เริ่มขับ” = ระบบ Gate-out รถออกจากยาร์ดนี้ · กด “ถึงแล้ว” = จบงาน · รถเป็น Pre Gate-in ที่ปลายทาง รอยาม Gate-in'
             : <>เมื่อกด “เสร็จ” ระบบจะ{TYPE_WRITEBACK[type]} · สร้างคิวเดิมซ้ำได้หลายครั้ง (หลาย lot)</>}
         </div>
       </div>
@@ -478,7 +478,7 @@ function QueueDetail({ q, onClose }: { q: WorkQueue; onClose: () => void }) {
           )}
           {sdQueue ? (
             <div className="text-[12px]" style={{ color: 'var(--muted)' }} data-selfdrive-howto>
-              คนขับเปิดหน้า <b>Driver</b> → แตะรถในคิวนี้ → ถ่ายหน้าปัด → <b>เริ่มขับ</b> (= Gate-out) · ถึงแล้วกด <b>ยืนยันถึง</b> (= Gate-in + จอด WCL)
+              คนขับเปิดหน้า <b>Driver</b> → แตะรถในคิวนี้ → ถ่ายหน้าปัด → <b>เริ่มขับ</b> (= Gate-out) · ถึงแล้วกด <b>ถึงแล้ว</b> (= จบงาน · รถรอ Gate-in ที่ปลายทาง)
             </div>
           ) : (
           <div className="flex items-center gap-3 text-[12px]">
