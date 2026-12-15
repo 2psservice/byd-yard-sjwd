@@ -174,6 +174,15 @@ describe('Self drive queue', () => {
     expect(r.cells.Mileage).toBe('9') // not blanked
   })
 
+  it('a second drive started with no photo does not carry the first drive\'s dashboard photo', async () => {
+    const { useTracking, move } = await setup()
+    useTracking.getState().updateCells(V, { 'Self Drive Out Photo': 'https://p/drive1.jpg', 'Self Drive In Photo': 'https://p/drive1-in.jpg' })
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: { photo: '', km: '', soc: '', tire: {} } })
+    const cells = useTracking.getState().rows[V].cells
+    expect(cells['Self Drive Out Photo'] ?? '').toBe('')
+    expect(cells['Self Drive In Photo'] ?? '').toBe('')
+  })
+
   it('15/12 "ถึงแล้ว" after the admin moved the car back (drive cancelled) → nothing written, the driver is told', async () => {
     const { useTracking, move } = await setup()
     move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
