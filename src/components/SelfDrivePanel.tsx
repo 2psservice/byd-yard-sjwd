@@ -53,29 +53,38 @@ export function SelfDrivePanel({ mode, form, onChange, to, drive, showMissing, s
   const showInputs = !strict || editOpen || (!!form.photo && missingValue) || (!!showMissing && missingValue)
   const accent = '#7c3aed'
   const set = (p: Partial<SelfDriveForm>) => onChange((f) => ({ ...f, ...p }))
-  const driven = mode === 'in' && drive?.outKm != null && kmOk(form.km) ? Math.round((+form.km - drive.outKm) * 10) / 10 : null
-  const used = mode === 'in' && drive?.outSoc != null && form.soc.trim() && socOk(form.soc) ? drive.outSoc - +form.soc : null
   const bad = (ok: boolean) => (showMissing && !ok ? { borderColor: '#dc2626', boxShadow: '0 0 0 2px rgba(220,38,38,0.15)' } : undefined)
   // a reading out of range (battery < 20 %, mileage > 35 km, soft tyre) — red, the start asks to confirm it
   const warn = { color: '#dc2626', borderColor: '#dc2626', background: 'rgba(220,38,38,0.06)' }
+  // 15/12 (admin): "Gate in ไม่ต้องถ่ายหน้าจอ" — receiving a Self drive at the gate is who drove it and when
+  // it left; no dashboard photo, mileage or battery to take
+  if (mode === 'in') {
+    return (
+      <div className="rounded-2xl p-3 space-y-2.5" data-self-drive="in"
+        style={{ background: 'rgba(124,58,237,0.07)', border: '1px solid rgba(124,58,237,0.25)' }}>
+        <div className="flex items-center gap-1.5 text-[13px] font-bold" style={{ color: accent }}>
+          <Car size={15} /> รับรถ Self drive จาก {drive?.from || '—'}
+        </div>
+        {drive && (
+          <div className="grid grid-cols-2 gap-2 text-[11.5px]">
+            {([['คนขับ', drive.driver || '—'], ['ออกเมื่อ', fmtAt(drive.outAt)]] as const).map(([k, v]) => (
+              <div key={k} className="rounded-lg px-2 py-1.5" style={{ background: 'rgba(255,255,255,0.7)' }}>
+                <div style={{ color: 'var(--muted)' }}>{k}</div>
+                <div className="font-bold text-[12.5px]">{v}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
   return (
     <div className="rounded-2xl p-3 space-y-2.5" data-self-drive={mode}
       style={{ background: 'rgba(124,58,237,0.07)', border: '1px solid rgba(124,58,237,0.25)' }}>
       <div className="flex items-center gap-1.5 text-[13px] font-bold" style={{ color: accent }}>
         <Car size={15} />
-        {mode === 'out' ? `Self drive · ขับไป ${to ?? ''}` : mode === 'in' ? `รับรถ Self drive จาก ${drive?.from || '—'}` : 'Self drive · รถขับมาเอง'}
+        {mode === 'out' ? `Self drive · ขับไป ${to ?? ''}` : 'Self drive · รถขับมาเอง'}
       </div>
-
-      {mode === 'in' && drive && (
-        <div className="grid grid-cols-3 gap-2 text-[11.5px]">
-          {([['คนขับ', drive.driver || '—'], ['ออกเมื่อ', fmtAt(drive.outAt)], ['ไมล์ตอนออก', drive.outKm != null ? `${drive.outKm} km` : '—']] as const).map(([k, v]) => (
-            <div key={k} className="rounded-lg px-2 py-1.5" style={{ background: 'rgba(255,255,255,0.7)' }}>
-              <div style={{ color: 'var(--muted)' }}>{k}</div>
-              <div className="font-bold text-[12.5px]">{v}</div>
-            </div>
-          ))}
-        </div>
-      )}
 
       {mode === 'start' && (
         <div>
@@ -92,7 +101,7 @@ export function SelfDrivePanel({ mode, form, onChange, to, drive, showMissing, s
         </div>
       )}
 
-      {mode !== 'in' && fixedDriver && (
+      {fixedDriver && (
         <div className="flex items-center gap-2 rounded-xl px-3 py-2" style={{ background: 'rgba(255,255,255,0.75)' }} data-sd-driver>
           <User size={15} style={{ color: accent }} />
           <span className="text-[11.5px] font-semibold" style={{ color: 'var(--muted)' }}>คนขับ</span>
@@ -100,7 +109,7 @@ export function SelfDrivePanel({ mode, form, onChange, to, drive, showMissing, s
           <span className="ml-auto text-[10.5px]" style={{ color: 'var(--muted)' }}>ผู้ที่ล็อกอิน</span>
         </div>
       )}
-      {mode !== 'in' && !fixedDriver && (
+      {!fixedDriver && (
         <div>
           <div className="text-[11.5px] font-semibold mb-1" style={{ color: 'var(--muted)' }}>คนขับ</div>
           <input className="input w-full text-[13px]" value={form.driver} onChange={(e) => set({ driver: e.target.value })}
@@ -172,13 +181,6 @@ export function SelfDrivePanel({ mode, form, onChange, to, drive, showMissing, s
       )}
       </>}
 
-      {driven != null && (
-        <div className="rounded-lg px-3 py-2 text-[13px] font-bold flex items-center justify-between" data-self-drive-driven
-          style={{ background: driven < 0 ? 'rgba(220,38,38,0.1)' : 'rgba(255,255,255,0.8)', color: driven < 0 ? '#dc2626' : accent }}>
-          <span>{driven < 0 ? 'เลขไมล์ตอนถึงน้อยกว่าตอนออก · ตรวจอีกครั้ง' : `วิ่งมา ${driven} km`}</span>
-          {used != null && driven >= 0 && <span className="text-[12px] font-semibold" style={{ color: 'var(--muted)' }}>แบตลด {used}%</span>}
-        </div>
-      )}
     </div>
   )
 }
