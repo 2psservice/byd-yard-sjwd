@@ -98,15 +98,18 @@ describe('Self drive plan from the Grouping page', () => {
     expect(offer?.queue.id).toBe(id)
   })
 
-  it('uploading the same plan again joins its queue: cars keep their progress, new cars are added', async () => {
+  it('uploading the same plan again joins its queue: cars keep their progress, new cars are added, dropped ones leave', async () => {
     const { ops } = await setup()
-    const a = ops.useOps.getState().createSelfDriveRun(TITLE, 'admin', 'R2', [{ vin: V, group: 'M-1' }, { vin: V2, group: 'M-1' }], { day: '2026-12-15' })
-    ops.useOps.setState((s) => ({ queues: s.queues.map((q) => (q.id === a ? { ...q, items: q.items.map((i) => (i.vin === V ? { ...i, done: true, gatedOut: true } : i)) } : q)) }))
+    const V4 = 'TESTSD00000000004', V5 = 'TESTSD00000000005'
+    const a = ops.useOps.getState().createSelfDriveRun(TITLE, 'admin', 'R2', [{ vin: V, group: 'M-1' }, { vin: V2, group: 'M-1' }, { vin: V4, group: 'M-1' }, { vin: V5, group: 'M-9' }], { day: '2026-12-15' })
+    ops.useOps.setState((s) => ({ queues: s.queues.map((q) => (q.id === a ? { ...q, items: q.items.map((i) => (i.vin === V ? { ...i, done: true, gatedOut: true } : i.vin === V4 ? { ...i, drivingBy: 'driver A', drivingAt: Date.now() } : i)) } : q)) }))
+    // the revised file: M-1 without V2 and V4, a new group M-2 — M-9 is not in it
     const b = ops.useOps.getState().createSelfDriveRun(TITLE.replace('(3)', '(4)'), 'admin', 'R2', [{ vin: V, group: 'M-1' }, { vin: V3, group: 'M-2' }], { day: '2026-12-15' })
     expect(b).toBe(a)
     const q = ops.useOps.getState().queues.filter((x) => ops.isSelfDrivePlanRun(x))
     expect(q).toHaveLength(1)
-    expect(q[0].items.map((i) => [i.vin, !!i.gatedOut])).toEqual([[V, true], [V2, false], [V3, false]])
+    // V2 (waiting, dropped from its group) leaves · V4 is being driven and stays · V5's group is not in the file and stays
+    expect(q[0].items.map((i) => [i.vin, !!i.gatedOut])).toEqual([[V, true], [V4, false], [V5, false], [V3, false]])
     // another destination or another day is another queue
     const c = ops.useOps.getState().createSelfDriveRun(TITLE.replace('15 December', '16 December'), 'admin', 'R2', [{ vin: V2, group: 'M-3' }], { day: '2026-12-16' })
     expect(c).not.toBe(a)

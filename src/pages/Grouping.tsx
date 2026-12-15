@@ -10,7 +10,7 @@ import { useYard, useUnits } from '../store/useYard'
 import { useTracking, useTrackingRows } from '../store/useTracking'
 import { rowsForSite, rowYardName } from '../lib/siteScope'
 import { fetchTrackingRowsByVins, isConfigured } from '../lib/db'
-import { useOps, isSequenceQueue, seqRunsFor, runPurpose, SEQUENCE_DEPARTURE_SLACK_MS, isGroupingRun, isSelfDrivePlanRun, selfDriveRunFor, selfDriveDest, type WorkQueue } from '../store/useOps'
+import { useOps, isSequenceQueue, seqRunsFor, runPurpose, SEQUENCE_DEPARTURE_SLACK_MS, isGroupingRun, isSelfDrivePlanRun, selfDriveRunFor, selfDriveDest, selfDriveItemState, selfDriveDestName, type WorkQueue } from '../store/useOps'
 import { PageHead, Modal } from '../components/ui'
 import { clock } from '../lib/format'
 import { hasLeftGate, gateOutScanMs, gateInEvidenceAt, gateOutPredatesArrival } from '../lib/carStatus'
@@ -394,10 +394,17 @@ export function Grouping() {
   const baseRows = usingQueue ? queueSheet!.rows : liveRows
   const sheetMeta = usingQueue ? queueSheet!.meta : meta
   const fromQueue = usingQueue
+  // ── Self drive plan (15/12): a "Plan Shuttle … self drive" file becomes a Self drive queue — the driver takes
+  // each car from its spot and drives it to the yard named in Delivery Location (no Wash, no lane) ──
+  const viewRun = usingQueue ? queues.find((q) => q.id === queueSheet!.id) : undefined
+  const fileSelfDrive = !usingQueue && !!rows && isSelfDrivePlanTitle(seqName)
+  const sdSheet = usingQueue ? !!viewRun && isSelfDrivePlanRun(viewRun) : fileSelfDrive
   const sheetRows = useMemo(() => baseRows?.map((r) => {
+    // a Self drive plan has no lane: the papers and Excel must not print the auto-numbered O1, O2 …
+    if (sdSheet) return r.laneLoad ? { ...r, laneLoad: '' } : r
     const l = laneEdits[r.grouping]
     return l != null && l !== r.laneLoad ? { ...r, laneLoad: l } : r
-  }) ?? null, [baseRows, laneEdits])
+  }) ?? null, [baseRows, laneEdits, sdSheet])
 
   const canPrint = !!sheetRows && sheetRows.length > 0 && !!sheetMeta
   const hasLaneEdits = Object.keys(laneEdits).length > 0
@@ -456,22 +463,19 @@ export function Grouping() {
   const joinRuns = useMemo(() => (usingQueue || !runName ? [] : seqRunsFor(queues, runName, currentSite ?? undefined, { purpose: filePurpose })), [usingQueue, runName, queues, currentSite, filePurpose])
   const sentOf = (q: WorkQueue) => q.items.filter((i) => i.done || i.gatedOut).length
   const joinRun = [...joinRuns].sort((a, b) => sentOf(b) - sentOf(a) || a.createdAt - b.createdAt)[0]
-  const laneRunId = usingQueue ? queueSheet!.id : joinRun?.id
 
-  // ── Self drive plan (15/12): a "Plan Shuttle … self drive" file becomes a Self drive queue — the driver takes
-  // each car from its spot and drives it to the yard named in Delivery Location (no Wash, no lane) ──
-  const viewRun = usingQueue ? queues.find((q) => q.id === queueSheet!.id) : undefined
-  const fileSelfDrive = !usingQueue && !!rows && isSelfDrivePlanTitle(seqName)
-  // the destination yard: every car of the file must name the same one of our yards
+  // the Self drive plan's destination yard: every car of the file must name the same one of our yards
   const fileSdDest = useMemo(() => {
     if (!fileSelfDrive || !rows?.length) return ''
     const ids = new Set(rows.map((r) => destPurpose(r.deliveryLocation, sites)))
     return ids.size === 1 ? [...ids][0] : ''
   }, [fileSelfDrive, rows, sites])
-  const sdSheet = usingQueue ? !!viewRun && isSelfDrivePlanRun(viewRun) : fileSelfDrive
   const sdDestId = usingQueue ? (viewRun ? selfDriveDest(viewRun) ?? '' : '') : fileSdDest
   const sdDestName = sites.find((x) => x.id === sdDestId)?.name ?? ''
   const sdJoin = !usingQueue && fileSdDest && runName ? selfDriveRunFor(queues, runName, currentSite ?? undefined, fileSdDest) : undefined
+  // the run this sheet reads progress from (gated out / printed) and saves lanes to: the one on screen, or the run
+  // the upload joins — a re-uploaded Self drive plan joins its Self drive queue
+  const laneRunId = usingQueue ? queueSheet!.id : fileSelfDrive ? sdJoin?.id : joinRun?.id
 
   // ── pick what DN / IR print: single VINs, whole groupings, or everything ──
   const [selVins, setSelVins] = useState<Set<string>>(new Set())
@@ -618,7 +622,13 @@ export function Grouping() {
     for (const q of qs) {
       if (q.kind === 'sequence' && q.items.some((i) => i.vin === r.vin)) removeVin(q.id, r.vin)
       // a Self drive plan: only a car that has not left yet — a drive already on the road stays on record
-      else if (isSelfDrivePlanRun(q) && q.items.some((i) => i.vin === r.vin && !i.done && !i.gatedOut && !i.drivingBy)) removeVin(q.id, r.vin)
+      else if (isSelfDrivePlanRun(q)) {
+        // the car's own record says where its drive is (a cancelled drive back in the yard reads 'queued' again):
+        // a drive on the road or already arrived stays on record
+        const it = q.items.find((i) => i.vin === r.vin)
+        const row = useTracking.getState().rows[r.vin]
+        if (it && selfDriveItemState(it, row?.cells, row?.site, q.site, selfDriveDestName(q)) === 'queued') removeVin(q.id, r.vin)
+      }
     }
     // the import snapshot is this device's own copy — the queue-built sheet
     // updates itself the moment the item above is gone

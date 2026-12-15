@@ -983,10 +983,15 @@ export const useOps = create<OpsState>()(
         if (!rows.length) return ''
         const target = selfDriveRunFor(get().queues, n, site, toSite)
         if (target) {
-          // the same plan again: every car keeps its own record (addedAt, done, who drove) — only the file's
-          // details are refreshed; cars the new file no longer lists stay (removing one is a person's call)
+          // the same plan again: every car keeps its own record (addedAt, done, who drove) and the file's details
+          // are refreshed. Like a delivery run (mergeSeqItems): a car of one of the file's groups that the file no
+          // longer lists leaves the queue — unless its drive has begun (the upload also cleared its number); groups
+          // the file does not have stay as they are
           const fresh = new Map(rows.map((r) => [r.vin, r]))
-          const kept = target.items.map((i) => {
+          const gk = (g?: string) => (g ?? '').toUpperCase().replace(/\s+/g, '')
+          const fileGroups = new Set(rows.map((r) => gk(r.group)).filter(Boolean))
+          const started = (i: QueueItem) => i.done || i.gatedOut || !!i.drivingBy
+          const kept = target.items.filter((i) => fresh.has(i.vin) || started(i) || !fileGroups.has(gk(i.group))).map((i) => {
             const r = fresh.get(i.vin)
             return r ? { ...i, toSite, group: r.group ?? i.group, remark: r.remark ?? i.remark, model: r.model ?? i.model, color: r.color ?? i.color } : i
           })
