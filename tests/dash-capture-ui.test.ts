@@ -103,6 +103,74 @@ describe('DashCapture', () => {
     expect(host.textContent).toContain('กรอกค่าให้ตรงกับรูป')
   })
 
+  // 15/12 "หน้านี้ช้า รอนาน" — อัปรูปกับอ่านค่าเคยทำทีละอย่าง ตอนนี้เริ่มพร้อมกัน
+  const shootSlowUpload = async (onRead: (r: unknown) => void, big = false) => {
+    compressToDataUrl.mockResolvedValue('data:image/jpeg;base64,AAAA')
+    let uploaded: (u: string) => void = () => {}
+    storePhoto.mockReturnValue(new Promise((res) => { uploaded = res }))
+    const order: string[] = []
+    const Form = () => {
+      const [photo, setPhoto] = useState('')
+      return createElement(DashCapture, { photo, big, onPhoto: (p: string) => { order.push('photo'); setPhoto(p) }, accent: '#7c3aed', onRead: (r: unknown) => { order.push('read'); onRead(r) } })
+    }
+    const host = await mount(createElement(Form))
+    const input = host.querySelector('input[type=file]') as HTMLInputElement
+    Object.defineProperty(input, 'files', { value: [new File([new Uint8Array([1])], 'dash.jpg', { type: 'image/jpeg' })] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    return { host, order, finishUpload: (u: string) => act(async () => { uploaded(u) }) }
+  }
+
+  it('อัปรูปยังไม่เสร็จ → เริ่มอ่านค่าแล้ว popup ขึ้นพร้อมรูปที่ถ่าย (หน้า Self drive ปุ่มใหญ่ด้วย)', async () => {
+    let answer: (r: unknown) => void = () => {}
+    readDash.mockReturnValue(new Promise((res) => { answer = res }))
+    const onRead = vi.fn()
+    const { order, finishUpload } = await shootSlowUpload(onRead, true)
+    expect(readDash).toHaveBeenCalledWith('data:image/jpeg;base64,AAAA')
+    const popup = document.querySelector('[data-dash-ai-popup]')
+    expect(popup?.textContent).toContain('ระบบกำลังอ่านค่า')
+    expect(popup?.querySelector('img')?.getAttribute('src')).toBe('data:image/jpeg;base64,AAAA')
+    await finishUpload('/api/photos/d/x.jpg')
+    await act(async () => { answer({ soc: 41, odoKm: 13, tire: { fl: 327, fr: 325, rl: 320, rr: 320 }, tireUnit: 'kPa' }) })
+    expect(order).toEqual(['photo', 'read']) // รูปเข้าฟอร์มก่อนค่า — ถ่ายใหม่จะไม่ล้างค่าที่อ่านได้
+    expect(document.querySelector('[data-dash-ai-popup]')).toBeNull()
+  })
+
+  it('อ่านค่าเสร็จก่อนอัปรูปเสร็จ → รอรูปเข้าฟอร์มก่อนแล้วค่อยเติมค่า', async () => {
+    readDash.mockResolvedValue({ soc: 41, odoKm: 13, tire: { fl: 327, fr: 325, rl: 320, rr: 320 }, tireUnit: 'kPa' })
+    const onRead = vi.fn()
+    const { order, finishUpload } = await shootSlowUpload(onRead)
+    expect(onRead).not.toHaveBeenCalled()
+    await finishUpload('/api/photos/d/x.jpg')
+    expect(order).toEqual(['photo', 'read'])
+  })
+
+  it('"ข้าม" กดได้หลังรูปเข้าฟอร์มแล้ว (ถ่ายใหม่จะล้างค่า ค่าที่กรอกเองต้องไม่หาย) · รูปยังถูกเก็บ ไม่เติมค่า', async () => {
+    let answer: (r: unknown) => void = () => {}
+    readDash.mockReturnValue(new Promise((res) => { answer = res }))
+    const onRead = vi.fn()
+    const { host, order, finishUpload } = await shootSlowUpload(onRead)
+    const skip = () => document.querySelector('[data-dash-ai-skip]') as HTMLButtonElement
+    expect(skip().disabled).toBe(true) // ยังบันทึกรูปอยู่
+    await finishUpload('/api/photos/d/x.jpg')
+    expect(skip().disabled).toBe(false)
+    await act(async () => { skip().click() })
+    expect(document.querySelector('[data-dash-ai-popup]')).toBeNull()
+    await act(async () => { answer({ soc: 41, odoKm: 13, tire: { fl: 327, fr: 325, rl: 320, rr: 320 }, tireUnit: 'kPa' }) })
+    expect(order).toEqual(['photo'])
+    expect(host.querySelector('img')?.getAttribute('src')).toBe('/api/photos/d/x.jpg')
+  })
+
+  it('ถ่ายใหม่ระหว่างอัปรูป → popup โชว์รูปใหม่ ไม่ใช่รูปเก่า', async () => {
+    readDash.mockReturnValue(new Promise(() => {}))
+    compressToDataUrl.mockResolvedValue('data:image/jpeg;base64,NEW')
+    storePhoto.mockReturnValue(new Promise(() => {}))
+    const host = await mount(createElement(DashCapture, { photo: '/api/photos/d/old.jpg', onPhoto: () => {}, accent: '#7c3aed', onRead: () => {} }))
+    const input = host.querySelector('input[type=file]') as HTMLInputElement
+    Object.defineProperty(input, 'files', { value: [new File([new Uint8Array([1])], 'dash.jpg', { type: 'image/jpeg' })] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(document.querySelector('[data-dash-ai-popup] img')?.getAttribute('src')).toBe('data:image/jpeg;base64,NEW')
+  })
+
   it('AI อ่านไม่ได้ / ยังไม่ตั้งค่า → รูปยังอยู่ ไม่เติมอะไร พนักงานกรอกเองเหมือนเดิม', async () => {
     readDash.mockResolvedValue(null)
     const onRead = vi.fn()

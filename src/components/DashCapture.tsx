@@ -38,28 +38,57 @@ export function DashCapture({ photo, onPhoto, accent, missing, onRead, big, bigL
   // reading the photo: 'reading' while Claude looks at it, then the summary line (or nothing)
   const [ai, setAi] = useState<{ state: 'reading' } | { state: 'done'; text: string } | { state: 'none' } | null>(null)
   const shot = useRef(0) // a retake cancels the answer for the photo before it
+  const skipped = useRef(0) // "ข้าม" — the shot whose reading is no longer wanted (its photo is still kept)
+  // the photo just taken, shown in the popup while it is still being uploaded
+  const [local, setLocal] = useState('')
 
   const onPick = async (files: FileList | null) => {
     const f = files?.[0]
     if (fileRef.current) fileRef.current.value = ''
     if (!f) return
     setBusy(true); setErr('')
-    // larger than the 900 px damage photos — the small psi digits must stay legible
     const mine = ++shot.current
     setAi(null)
     let dataUrl: string
-    try {
-      dataUrl = await compressToDataUrl(f, 1280)
-      onPhoto(await storePhoto(dataUrl))
-    } catch { setErr('อ่านไฟล์รูปไม่ได้ — ลองถ่ายใหม่'); return } finally { setBusy(false) }
-    if (!onRead) return
-    setAi({ state: 'reading' })
-    const reading = await readDash(dataUrl)
-    if (mine !== shot.current) return // retaken meanwhile
-    if (!reading) { setAi({ state: 'none' }); return }
-    onRead(reading)
-    setAi({ state: 'done', text: readingSummary(reading) })
+    // larger than the 900 px damage photos — the small psi digits must stay legible
+    try { dataUrl = await compressToDataUrl(f, 1280) } catch { setBusy(false); setErr('อ่านไฟล์รูปไม่ได้ — ลองถ่ายใหม่'); return }
+    // 15/12: the upload and the reading run at the same time (they were one after the other — a long
+    // wait on 4G). The photo is handed to the form first, so a retake's reset never wipes the new values.
+    const reading = onRead ? readDash(dataUrl) : null
+    if (reading) { setLocal(dataUrl); setAi({ state: 'reading' }) }
+    const url = await storePhoto(dataUrl) // never throws: no upload = the data-URL itself
+    if (mine === shot.current) onPhoto(url)
+    setBusy(false)
+    if (!reading) return
+    const r = await reading
+    if (mine !== shot.current || skipped.current === mine) return // retaken / skipped meanwhile
+    setLocal('')
+    if (!r) { setAi({ state: 'none' }); return }
+    onRead!(r)
+    setAi({ state: 'done', text: readingSummary(r) })
   }
+
+  /* reading the photo is a centre-screen popup (07/12): staff were pressing Save before the values
+   arrived. It closes by itself when the answer comes; "ข้าม" leaves it and types the values by hand. */
+  const popup = ai?.state === 'reading' ? createPortal(
+    <div className="fixed inset-0 z-[110] flex items-center justify-center p-6" data-dash-ai-popup
+      style={{ background: 'rgba(15,23,42,0.55)', backdropFilter: 'blur(3px)' }}>
+      <div className="panel-solid w-full max-w-xs text-center fade-up p-6" style={{ borderTop: `4px solid ${accent}` }}>
+        {(local || photo) && <img src={local || photo} alt="หน้าปัด" className="mx-auto mb-4 rounded-lg object-cover" style={{ width: 168, height: 104, border: '1px solid var(--line)' }} />}
+        <Loader2 size={34} className="animate-spin mx-auto" style={{ color: accent }} />
+        <div className="display text-[19px] font-bold mt-3" style={{ color: accent }}>ระบบกำลังอ่านค่า…</div>
+        <div className="text-[12.5px] mt-1.5 leading-relaxed" style={{ color: 'var(--muted)' }}>
+          % SOC · เลขไมล์ · ลมยาง 4 ล้อ<br />รอสักครู่ ระบบจะเติมค่าให้เอง
+        </div>
+        {/* not while the photo is still being saved: on a retake, saving it resets the values (SelfDriveSteps),
+            so anything typed after an early "ข้าม" would be wiped */}
+        <button className="btn btn-ghost w-full mt-4 py-2.5 justify-center" data-dash-ai-skip disabled={busy}
+          style={{ opacity: busy ? 0.5 : 1 }}
+          onClick={() => { skipped.current = shot.current; setLocal(''); setAi({ state: 'none' }) }}>
+          ข้าม · กรอกค่าเอง
+        </button>
+      </div>
+    </div>, document.body) : null
 
   const border = missing && !photo ? '#dc2626' : `${accent}55`
   if (big && !photo) {
@@ -82,6 +111,7 @@ export function DashCapture({ photo, onPhoto, accent, missing, onRead, big, bigL
           {!busy && <span className="text-[15px] font-semibold px-6 text-center leading-snug" style={{ color: 'rgba(255,255,255,0.8)' }}>{bigLabel ?? 'ให้เห็น แบต · เลขไมล์ · ลมยาง 4 ล้อ'}</span>}
         </button>
         {err && <div className="text-[13px] font-semibold text-center" style={{ color: '#dc2626' }}>{err}</div>}
+        {popup}
       </div>
     )
   }
@@ -113,24 +143,7 @@ export function DashCapture({ photo, onPhoto, accent, missing, onRead, big, bigL
         <Camera size={14} /> {photo ? 'ถ่ายใหม่' : 'ถ่ายหน้าปัด'}
       </button>
       {view && photo && <PhotoLightbox photos={[photo]} index={0} onClose={() => setView(false)} />}
-      {/* reading the photo is a centre-screen popup (07/12): staff were pressing Save before the values
-          arrived. It closes by itself when the answer comes; "ข้าม" leaves it and types the values by hand. */}
-      {ai?.state === 'reading' && createPortal(
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-6" data-dash-ai-popup
-          style={{ background: 'rgba(15,23,42,0.55)', backdropFilter: 'blur(3px)' }}>
-          <div className="panel-solid w-full max-w-xs text-center fade-up p-6" style={{ borderTop: `4px solid ${accent}` }}>
-            {photo && <img src={photo} alt="หน้าปัด" className="mx-auto mb-4 rounded-lg object-cover" style={{ width: 168, height: 104, border: '1px solid var(--line)' }} />}
-            <Loader2 size={34} className="animate-spin mx-auto" style={{ color: accent }} />
-            <div className="display text-[19px] font-bold mt-3" style={{ color: accent }}>ระบบกำลังอ่านค่า…</div>
-            <div className="text-[12.5px] mt-1.5 leading-relaxed" style={{ color: 'var(--muted)' }}>
-              % SOC · เลขไมล์ · ลมยาง 4 ล้อ<br />รอสักครู่ ระบบจะเติมค่าให้เอง
-            </div>
-            <button className="btn btn-ghost w-full mt-4 py-2.5 justify-center" data-dash-ai-skip
-              onClick={() => { shot.current++; setAi({ state: 'none' }) }}>
-              ข้าม · กรอกค่าเอง
-            </button>
-          </div>
-        </div>, document.body)}
+      {popup}
     </div>
   )
 }
