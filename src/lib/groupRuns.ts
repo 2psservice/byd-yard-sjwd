@@ -15,6 +15,10 @@ import type { Site } from '../types'
 import type { QueueItem, WorkQueue } from '../store/useOps'
 import { deliveryDestinationSite } from './siteScope'
 
+/** A plan file whose title says Self drive ("Plan Shuttle Rayong to Rayong2 RAYONG 2_self drive(140)- Date …"):
+ *  its cars are driven to the destination yard by a driver, not loaded on a trailer (15/12). */
+export const isSelfDrivePlanTitle = (title: string | undefined): boolean => /self[\s_-]*drive/i.test(title ?? '')
+
 /** Grouping numbers compare the way a person reads them off the DN: case and spaces don't matter. */
 export const groupNo = (s?: string): string => (s ?? '').toUpperCase().replace(/\s+/g, '')
 

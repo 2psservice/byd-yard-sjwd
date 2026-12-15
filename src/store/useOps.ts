@@ -16,7 +16,7 @@ import { PM_KEYS } from '../lib/trackingColumns'
 import type { TrackRow } from '../lib/excelTracking'
 import type { Site } from '../types'
 import { quotaSafeStorage } from '../lib/persistStorage'
-import { seqPlanKey, mergeSeqItems, withPlanDay, withPlanCounts } from '../lib/seqPlan'
+import { seqPlanKey, mergeSeqItems, withPlanDay, withPlanCounts, titlePlanDay } from '../lib/seqPlan'
 import { groupNo, destPurpose, runGroupPurpose } from '../lib/groupRuns'
 import { awaitingArrival, selfDriveLog, selfDriveOf, type SelfDrive } from '../lib/selfDrive'
 import { tripsOf } from '../lib/tripHistory'
@@ -395,6 +395,11 @@ interface OpsState {
   /** `day` (yyyy-mm-dd) = the plan's day when the file's title carries another (a title copied from an older
    *  plan): the run is filed — and matched — on it, and its name says it. */
   createSequence: (name: string, by: string, items: { vin: string; laneLoad?: string; laneBy?: string; laneAt?: number; dest?: string; group?: string; remark?: string; model?: string; color?: string }[], opts?: { day?: string }) => string
+  /** A Self drive queue from a "Plan Shuttle … self drive" file uploaded on the Grouping page (15/12): one queue
+   *  per plan day and destination yard — a re-upload of the same plan joins it (cars already on the road keep their
+   *  progress; new cars are added). Items carry `toSite` + the file's group / remark / model / color, never `dest`
+   *  or `laneLoad` (those make a Wash → lane delivery run). Returns the queue id ('' = nothing to create). */
+  createSelfDriveRun: (name: string, by: string, toSite: string, items: { vin: string; group?: string; remark?: string; model?: string; color?: string }[], opts?: { day?: string }) => string
   markAtWash: (id: string, vin: string, by?: string) => void        // driver scan #1
   markAtLane: (id: string, vin: string, by?: string) => void        // driver scan #2
   confirmSeqGateOut: (id: string, vin: string, by?: string) => void // gate-out confirmed
@@ -957,6 +962,54 @@ export const useOps = create<OpsState>()(
         pushQueue(get, id)
         return id
       },
+      createSelfDriveRun: (name, by, toSite, items, opts) => {
+        const n = opts?.day ? withPlanDay(name.trim(), opts.day) : name.trim()
+        if (!n || !toSite) return ''
+        const site = useYard.getState().currentSite ?? undefined
+        const now = Date.now()
+        const seen = new Set<string>()
+        const rows: QueueItem[] = []
+        for (const it of items) {
+          const vin = it.vin.trim().toUpperCase()
+          if (!vin || seen.has(vin)) continue
+          seen.add(vin)
+          const row: QueueItem = { vin, addedAt: now, done: false, toSite }
+          const group = it.group?.trim().toUpperCase(); if (group) row.group = group
+          const remark = it.remark?.trim(); if (remark) row.remark = remark
+          const model = it.model?.trim(); if (model) row.model = model
+          const color = it.color?.trim(); if (color) row.color = color
+          rows.push(row)
+        }
+        if (!rows.length) return ''
+        const target = selfDriveRunFor(get().queues, n, site, toSite)
+        if (target) {
+          // the same plan again: every car keeps its own record (addedAt, done, who drove) and the file's details
+          // are refreshed. Like a delivery run (mergeSeqItems): a car of one of the file's groups that the file no
+          // longer lists leaves the queue — unless its drive has begun (the upload also cleared its number); groups
+          // the file does not have stay as they are
+          const fresh = new Map(rows.map((r) => [r.vin, r]))
+          const gk = (g?: string) => (g ?? '').toUpperCase().replace(/\s+/g, '')
+          const fileGroups = new Set(rows.map((r) => gk(r.group)).filter(Boolean))
+          const started = (i: QueueItem) => i.done || i.gatedOut || !!i.drivingBy
+          const kept = target.items.filter((i) => fresh.has(i.vin) || started(i) || !fileGroups.has(gk(i.group))).map((i) => {
+            const r = fresh.get(i.vin)
+            return r ? { ...i, toSite, group: r.group ?? i.group, remark: r.remark ?? i.remark, model: r.model ?? i.model, color: r.color ?? i.color } : i
+          })
+          const have = new Set(kept.map((i) => i.vin))
+          const merged = [...kept, ...rows.filter((r) => !have.has(r.vin))]
+          set((s) => ({ queues: s.queues.map((q) => (q.id === target.id ? { ...q, name: n, site: q.site ?? site, items: merged } : q)) }))
+          pushQueue(get, target.id)
+          get().undismissPreGateIn(rows.map((r) => r.vin))
+          return target.id
+        }
+        const id = `q${++qid}${now}`
+        // stored like every Self drive queue (createTypedQueue): type SPECIAL + kind 'selfdrive:<yard>'
+        set((s) => ({ queues: [...s.queues, { id, name: n, type: 'SPECIAL', kind: `selfdrive:${toSite}`, createdAt: now, createdBy: by, items: rows, site }] }))
+        pushQueue(get, id)
+        get().undismissPreGateIn(rows.map((r) => r.vin))
+        return id
+      },
+
       // driver scan #1: slot → Wash for sale
       markAtWash: (id, vin, by) => {
         set((s) => ({
@@ -1904,6 +1957,19 @@ export function runPurpose(items: { dest?: string }[], sites: Site[]): string | 
   let best: string | null = null, top = 0
   for (const [p, c] of n) if (c > top) { best = p; top = c }
   return best
+}
+
+/** A Self drive queue made from a plan file on the Grouping page — its cars carry the file's grouping numbers. */
+export const isSelfDrivePlanRun = (q: WorkQueue): boolean => isSelfDriveQueue(q) && q.items.some((i) => !!i.group)
+
+/** The Grouping page's runs: delivery runs and Self drive plan runs. */
+export const isGroupingRun = (q: WorkQueue): boolean => q.kind === 'sequence' || isSelfDrivePlanRun(q)
+
+/** The Self drive plan run an upload joins: this yard, same destination, and the same name or the same plan day. */
+export function selfDriveRunFor(queues: WorkQueue[], name: string, site: string | undefined, toSite: string): WorkQueue | undefined {
+  const day = titlePlanDay(name)
+  return queues.find((q) => isSelfDrivePlanRun(q) && selfDriveDest(q) === toSite && (!site || !q.site || q.site === site)
+    && ((q.name ?? '').toLowerCase() === name.toLowerCase() || (!!day && titlePlanDay(q.name) === day)))
 }
 
 export const isSequenceQueue = (q: WorkQueue): boolean => {
