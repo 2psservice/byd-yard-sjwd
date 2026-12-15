@@ -185,18 +185,18 @@ export default function App() {
   // ── Supabase Realtime: live status / yard-plan / ops updates across all devices ──
   useEffect(() => {
     if (!loggedInUserId) return
-    subscribeTracking()
     startSyncBus() // broadcast bus: yard-plan blocks + ops queues + trailers
-    return () => { unsubscribeTracking(); stopSyncBus() }
-  }, [loggedInUserId, subscribeTracking, unsubscribeTracking])
+    return () => { stopSyncBus() }
+  }, [loggedInUserId])
 
-  // yard-position updates are filtered to the current yard on the server (billed
-  // per message), so the channel is re-opened whenever the yard changes
+  // yard-position AND car-status updates are filtered to the current yard on the
+  // server (billed per message), so both channels re-open whenever the yard changes
   useEffect(() => {
     if (!loggedInUserId) return
     subscribeUnits()
-    return () => { unsubscribeUnits() }
-  }, [loggedInUserId, currentSite, subscribeUnits, unsubscribeUnits])
+    subscribeTracking()
+    return () => { unsubscribeUnits(); unsubscribeTracking() }
+  }, [loggedInUserId, currentSite, subscribeUnits, unsubscribeUnits, subscribeTracking, unsubscribeTracking])
 
   // ── seed this device's Unit-List view (columns + filters) from the shared
   //    admin default, then restore the USER's own saved view (บันทึก) — the
