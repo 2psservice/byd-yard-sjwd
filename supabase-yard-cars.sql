@@ -1,0 +1,66 @@
+-- yard_cars — แถวชีตรถ "ต่อยาร์ด ต่อรอบ" แทน tracking_rows (แยกข้อมูลรายยาร์ด ขั้นที่ 3)
+-- ดู docs/site-separation-design.md §3.1 และแผน 15 ธ.ค. 2569
+--   tracking_rows มี 1 แถวต่อ VIN ทั้งบริษัท → ทุกเครื่องต้องถือ ~70k แถว (ส่วนใหญ่ Gate-out ไปแล้ว)
+--   yard_cars เก็บ 1 ระเบียนต่อ (ยาร์ด, VIN, รอบที่) · เครื่องโหลดเฉพาะระเบียน "เปิด" ของยาร์ดที่เลือก
+--   ระเบียนเปิด = departed_at ว่าง (Pre Gate-in: arrived_at ว่าง · อยู่ในยาร์ด: arrived_at มีค่า)
+--   ระเบียนปิด = departed_at มีค่า เป็นประวัติ ไม่มีใครเขียนทับ
+--
+-- ฉบับร่าง — ยังไม่ได้รันบนฐานข้อมูลจริง · ห้ามรันก่อนมีวัน cutover
+-- ไฟล์นี้สร้างตารางอย่างเดียว (รันซ้ำได้ ไม่แตะ tracking_rows/visits) · การย้ายข้อมูลใช้ scripts/migrate-yard-cars.ts
+-- (กติกาเดียวกับแอป: src/lib/yardCars.ts) · ย้อนกลับ = supabase-yard-cars-rollback.sql
+
+-- ── 1) ตาราง ───────────────────────────────────────────────────────────────────────────────
+create table if not exists public.yard_cars (
+  site_id      text not null,                 -- Site.id ของยาร์ด (ไม่ใส่ FK เหมือน visits — กัน 23503 เงียบ)
+  vin          text not null,
+  seq          integer not null default 1,    -- รอบที่ของรถ (เลขเดียวกับ visits.round)
+  cells        jsonb not null default '{}',   -- ช่องชีตของรอบนี้ (ไม่มี __trips)
+  history      jsonb not null default '[]',   -- ประวัติของรอบนี้ (+ งานร่วมของตัวรถ)
+  car_status   text,                          -- สำเนาสถานะเพื่อทำ index (แอปเขียนพร้อม cells)
+  arrived_at   timestamptz,                   -- เข้ายาร์ดนี้แล้ว (ว่าง = Pre Gate-in)
+  departed_at  timestamptz,                   -- ออกจากยาร์ดนี้แล้ว (ว่าง = ยังเปิด)
+  updated_at   timestamptz not null default now(), -- แอปเขียนเอง (last-write-wins แบบ tracking_rows) — ไม่มี trigger ทับ
+  deleted_at   timestamptz,
+  constraint yard_cars_pkey primary key (site_id, vin, seq)
+);
+
+-- ยาร์ดหนึ่งมีระเบียน "เปิด" ของรถคันหนึ่งได้ 1 ระเบียน
+create unique index if not exists yard_cars_one_open_per_site
+  on public.yard_cars (site_id, vin) where departed_at is null and deleted_at is null;
+-- รถอยู่ "ในยาร์ด" ได้ทีละยาร์ด — Pre Gate-in ของยาร์ดปลายทางอยู่พร้อมระเบียนเปิดของต้นทางได้ (shuttle / คิวรถเข้า)
+create unique index if not exists yard_cars_one_arrived_per_vin
+  on public.yard_cars (vin) where arrived_at is not null and departed_at is null and deleted_at is null;
+
+-- โหลดระเบียนเปิดของยาร์ด · ซิงก์ส่วนต่างของยาร์ด · หา VIN ข้ามยาร์ด · มุมมองรถที่ออกจากยาร์ดนี้
+create index if not exists yard_cars_site_open_idx on public.yard_cars (site_id, vin) where departed_at is null and deleted_at is null;
+create index if not exists yard_cars_site_updated_idx on public.yard_cars (site_id, updated_at);
+create index if not exists yard_cars_vin_idx on public.yard_cars (vin);
+create index if not exists yard_cars_site_departed_idx on public.yard_cars (site_id, departed_at) where departed_at is not null;
+
+-- ── 2) RLS เหมือน tracking_rows ตอนนี้ (allow-all) + นโยบาย security phase 2 ───────────────────
+alter table public.yard_cars enable row level security;
+drop policy if exists "allow all yard_cars" on public.yard_cars;
+create policy "allow all yard_cars" on public.yard_cars
+  for all to anon, authenticated using (true) with check (true);
+drop policy if exists "p2 authenticated sjwd yard_cars" on public.yard_cars;
+create policy "p2 authenticated sjwd yard_cars" on public.yard_cars
+  for all to authenticated
+  using ((auth.jwt() -> 'app_metadata' ->> 'tenant') = 'sjwd')
+  with check ((auth.jwt() -> 'app_metadata' ->> 'tenant') = 'sjwd');
+
+-- ── 3) realtime ───────────────────────────────────────────────────────────────────────────
+do $$
+begin
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'yard_cars') then
+    alter publication supabase_realtime add table public.yard_cars;
+  end if;
+end $$;
+
+-- ── 4) ตรวจ (อ่านอย่างเดียว) — คำสั่งสุดท้ายของไฟล์ (SQL Editor แสดงผลเฉพาะคำสั่งสุดท้าย) ─────────
+select site_id,
+       count(*) filter (where departed_at is null and arrived_at is not null and deleted_at is null) as in_yard,
+       count(*) filter (where departed_at is null and arrived_at is null and deleted_at is null)     as pre_gate_in,
+       count(*) filter (where departed_at is not null)                                            as departed
+from public.yard_cars
+group by site_id
+order by site_id;
