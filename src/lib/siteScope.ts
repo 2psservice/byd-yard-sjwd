@@ -8,7 +8,9 @@ import type { TrackRow } from './excelTracking'
 import { tripsOf, TRIPS_CELL, TRIP_SCOPED_KEYS, ROUND_COPIED_KEYS, LATE_COPIED_KEYS, lastValueBefore, type TripSnapshot } from './tripHistory'
 import { GATE_OUT_ORIGIN_SITE_KEY, CAR_STATUS_KEY, gateOutOriginAt, inYardAssertedAt, fmtGateOutStamp, gateOutScanMs } from './carStatus'
 
-const norm = (s?: string) => (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
+// ไม่สนช่องว่างเลย: ไฟล์นำเข้า 8 ธ.ค. เขียน "RAYONG #1 (55 Rai)" แต่ชื่อลานคือ "RAYONG #1 (55Rai)"
+// เดิมจับคู่ไม่ได้ → รถ 1,099 คัน (In Yard 734) ไม่ขึ้นที่ลานไหนเลย · ชื่อลานทั้ง 12 ลานตัดช่องว่างแล้วไม่ชนกัน
+const norm = (s?: string) => (s ?? '').toLowerCase().replace(/\s+/g, '')
 
 export const locationYard = (cells: Record<string, string>) => (cells['Location yard'] ?? '').trim()
 
