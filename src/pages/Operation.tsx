@@ -478,7 +478,7 @@ function QueueDetail({ q, onClose }: { q: WorkQueue; onClose: () => void }) {
           )}
           {sdQueue ? (
             <div className="text-[12px]" style={{ color: 'var(--muted)' }} data-selfdrive-howto>
-              คนขับเปิดหน้า <b>Driver</b> → แตะรถในคิวนี้ → ถ่ายหน้าปัด → <b>เริ่มขับ</b> (= Gate-out) · ถึงแล้วกด <b>ถึงแล้ว</b> (= จบงาน · รถรอ Gate-in ที่ปลายทาง)
+              คนขับเปิดหน้า <b>Driver</b> → สแกน VIN → <b>เริ่มขับ</b> (= Gate-out) · ถึงแล้วกด <b>ถึงแล้ว</b> (= จบงาน · รถรอ Gate-in ที่ปลายทาง)
             </div>
           ) : (
           <div className="flex items-center gap-3 text-[12px]">
