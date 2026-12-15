@@ -10,7 +10,7 @@ import { useYard, useUnits } from '../store/useYard'
 import { useTracking, useTrackingRows } from '../store/useTracking'
 import { rowsForSite, rowYardName } from '../lib/siteScope'
 import { fetchTrackingRowsByVins, isConfigured } from '../lib/db'
-import { useOps, isSequenceQueue, seqRunsFor, runPurpose, SEQUENCE_DEPARTURE_SLACK_MS, type WorkQueue } from '../store/useOps'
+import { useOps, isSequenceQueue, seqRunsFor, runPurpose, SEQUENCE_DEPARTURE_SLACK_MS, isGroupingRun, isSelfDrivePlanRun, selfDriveRunFor, selfDriveDest, type WorkQueue } from '../store/useOps'
 import { PageHead, Modal } from '../components/ui'
 import { clock } from '../lib/format'
 import { hasLeftGate, gateOutScanMs, gateInEvidenceAt, gateOutPredatesArrival } from '../lib/carStatus'
@@ -21,7 +21,7 @@ import { markPrinted, printedAt, printedValue, PRINTED_KEYS } from '../lib/print
 import { useStickyBar } from '../lib/stickyBar'
 import { laneKey, laneDuplicates, lastEditedLanes, assignLanes } from '../lib/laneLoad'
 import { seqPlanDay, titlePlanDay, withPlanDay } from '../lib/seqPlan'
-import { groupNo, destPurpose, runGroupPurpose, purposeLabel } from '../lib/groupRuns'
+import { groupNo, destPurpose, runGroupPurpose, purposeLabel, isSelfDrivePlanTitle } from '../lib/groupRuns'
 import { recordGroupingUpload, loadGroupingUploads, localGroupingUploads, type GroupingUpload } from '../lib/groupingUploads'
 import type { TrackRow } from '../lib/excelTracking'
 
@@ -62,6 +62,7 @@ export function Grouping() {
   const trackingRows = useMemo(() => rowsForSite(allTrackingRows, currentSite, sites), [allTrackingRows, currentSite, sites])
   const bulkUpdate = useTracking((s) => s.bulkUpdate)
   const createSequence = useOps((s) => s.createSequence)
+  const createSelfDriveRun = useOps((s) => s.createSelfDriveRun)
   const setLaneLoads = useOps((s) => s.setLaneLoads)
   const markSeqPrinted = useOps((s) => s.markSeqPrinted)
   const queues = useOps((s) => s.queues)
@@ -315,7 +316,7 @@ export function Grouping() {
   // days that HAVE runs show red in the picker; default = TODAY, like every other page (17/11: it used to
   // open on the newest plan day, e.g. tomorrow's 18/11 plan, so the button never showed the current date)
   const seqQueuesAll = useMemo(
-    () => queues.filter((q) => q.kind === 'sequence' && (!currentSite || !q.site || q.site === currentSite)),
+    () => queues.filter((q) => isGroupingRun(q) && (!currentSite || !q.site || q.site === currentSite)),
     [queues, currentSite])
   const dayCounts = useMemo(() => {
     const m = new Map<string, number>()
@@ -344,7 +345,7 @@ export function Grouping() {
   // plan of record.
   const queueSheet = useMemo(() => {
     const list = queues.filter((x) =>
-      x.kind === 'sequence' && x.items.length > 0 && (!currentSite || !x.site || x.site === currentSite))
+      isGroupingRun(x) && x.items.length > 0 && (!currentSite || !x.site || x.site === currentSite))
     const picked = viewQueueId ? list.find((x) => x.id === viewQueueId) : null
     if (!picked && rows) return null
     // no queue clicked → the sheet follows the day the calendar shows (newest run of that day).
@@ -367,7 +368,7 @@ export function Grouping() {
         modelName: String(any?.cells['Model name'] ?? ''),
         model: String(r?.cells['Model'] || r?.cells['Model name'] || i.model || u?.modelName || any?.cells['Model'] || any?.cells['Model name'] || ''),
         color: String(r?.cells['Color'] || i.color || u?.color || any?.cells['Color'] || ''),
-        deliveryLocation: i.dest || String(r?.cells['Dealer Location'] ?? ''),
+        deliveryLocation: i.dest || String(r?.cells['Dealer Location'] ?? '') || (i.toSite ? sites.find((s) => s.id === i.toSite)?.name ?? '' : ''),
         grouping: i.group ?? '', groupUnit: count.get(i.group ?? '') ?? 0,
         // reprinting a run days later can outlive the car's stay in the yard —
         // the live unit is gone by then, so fall back to its last-known slot
@@ -383,7 +384,7 @@ export function Grouping() {
       groupCount: count.size, locPrefix: siteGroupingConfig(siteName).prefix,
     }
     return { id: q.id, name: q.name, day: queueDay(q), rows: sheetRows, meta: m }
-  }, [rows, queues, currentSite, rowByVin, anyRowByVin, unitByVin, siteName, viewQueueId, dayFilter])
+  }, [rows, queues, currentSite, rowByVin, anyRowByVin, unitByVin, siteName, viewQueueId, dayFilter, sites])
 
   // admin's Lane load edits (grouping code → lane), shown live in the sheet and
   // carried into prints/Create even before บันทึก writes them to the queues
@@ -456,6 +457,21 @@ export function Grouping() {
   const sentOf = (q: WorkQueue) => q.items.filter((i) => i.done || i.gatedOut).length
   const joinRun = [...joinRuns].sort((a, b) => sentOf(b) - sentOf(a) || a.createdAt - b.createdAt)[0]
   const laneRunId = usingQueue ? queueSheet!.id : joinRun?.id
+
+  // ── Self drive plan (15/12): a "Plan Shuttle … self drive" file becomes a Self drive queue — the driver takes
+  // each car from its spot and drives it to the yard named in Delivery Location (no Wash, no lane) ──
+  const viewRun = usingQueue ? queues.find((q) => q.id === queueSheet!.id) : undefined
+  const fileSelfDrive = !usingQueue && !!rows && isSelfDrivePlanTitle(seqName)
+  // the destination yard: every car of the file must name the same one of our yards
+  const fileSdDest = useMemo(() => {
+    if (!fileSelfDrive || !rows?.length) return ''
+    const ids = new Set(rows.map((r) => destPurpose(r.deliveryLocation, sites)))
+    return ids.size === 1 ? [...ids][0] : ''
+  }, [fileSelfDrive, rows, sites])
+  const sdSheet = usingQueue ? !!viewRun && isSelfDrivePlanRun(viewRun) : fileSelfDrive
+  const sdDestId = usingQueue ? (viewRun ? selfDriveDest(viewRun) ?? '' : '') : fileSdDest
+  const sdDestName = sites.find((x) => x.id === sdDestId)?.name ?? ''
+  const sdJoin = !usingQueue && fileSdDest && runName ? selfDriveRunFor(queues, runName, currentSite ?? undefined, fileSdDest) : undefined
 
   // ── pick what DN / IR print: single VINs, whole groupings, or everything ──
   const [selVins, setSelVins] = useState<Set<string>>(new Set())
@@ -599,7 +615,11 @@ export function Grouping() {
     // drop it from every delivery run holding it — a car belongs to one run, and
     // with its number cleared no run can pull it back in
     const { queues: qs, removeVin } = useOps.getState()
-    for (const q of qs) if (q.kind === 'sequence' && q.items.some((i) => i.vin === r.vin)) removeVin(q.id, r.vin)
+    for (const q of qs) {
+      if (q.kind === 'sequence' && q.items.some((i) => i.vin === r.vin)) removeVin(q.id, r.vin)
+      // a Self drive plan: only a car that has not left yet — a drive already on the road stays on record
+      else if (isSelfDrivePlanRun(q) && q.items.some((i) => i.vin === r.vin && !i.done && !i.gatedOut && !i.drivingBy)) removeVin(q.id, r.vin)
+    }
     // the import snapshot is this device's own copy — the queue-built sheet
     // updates itself the moment the item above is gone
     setRows((prev) => (prev ? prev.filter((x) => x.vin !== r.vin) : prev))
@@ -624,8 +644,33 @@ export function Grouping() {
     toast('ok', changed ? 'บันทึก Lane load แล้ว · หน้างานเห็น lane ใหม่ทันที' : 'บันทึก Lane load แล้ว')
   }
 
+  const doCreateSelfDrive = () => {
+    if (!sheetRows || !sheetRows.length) return
+    if (!fileSdDest) {
+      toast('err', 'ไฟล์นี้เป็นแผน Self drive แต่ Delivery Location ไม่ตรงกับยาร์ดในระบบ (หรือมีหลายยาร์ดในไฟล์เดียว) — ตรวจไฟล์ก่อนสร้างคิว', 8000)
+      return
+    }
+    if (fileSdDest === currentSite) { toast('err', 'ยาร์ดปลายทางในไฟล์คือยาร์ดนี้เอง — เปลี่ยน Site เป็นยาร์ดต้นทางก่อนอัปโหลด', 8000); return }
+    try {
+      const before = sdJoin?.items.length ?? 0
+      const id = createSelfDriveRun(seqName.trim(), currentUser, fileSdDest,
+        sheetRows.map((r) => ({ vin: r.vin, group: r.grouping, remark: r.remark, model: r.model, color: r.color })), { day: planDay })
+      if (!id) { toast('err', 'สร้างคิว Self drive ไม่สำเร็จ'); return }
+      const run = useOps.getState().queues.find((q) => q.id === id)
+      const n = run?.items.length ?? sheetRows.length
+      toast('ok', sdJoin
+        ? `ต่อเข้าคิว Self drive เดิม "${run?.name}" · เพิ่ม ${n - before} คัน · รวม ${n} คัน`
+        : `สร้างคิว Self drive → ${sdDestName} · ${n} คัน — คนขับเห็นในหน้า Driver แล้ว`, 7000)
+      setView('operation')
+    } catch (e) {
+      console.error('[grouping] createSelfDriveRun', e)
+      toast('err', `สร้างคิว Self drive ไม่สำเร็จ: ${(e as Error)?.message ?? e}`)
+    }
+  }
+
   const doCreateSequence = () => {
     if (!sheetRows || !sheetRows.length) return
+    if (fileSelfDrive) { doCreateSelfDrive(); return }
     // never a silent return — a click on the green button must always answer
     const name = seqName.trim() || queueSheet?.name || `${siteLabel(siteName)} - Grouping to Dealer ( ${sheetRows.length} Units ) ${todayLong()}`
     if (laneCheck.dups.length && !window.confirm(
@@ -790,7 +835,9 @@ export function Grouping() {
         <section className="overflow-clip gdoc-theater" data-grouping-doc>
           <div className="px-5 pt-4 pb-3.5 flex items-start gap-4 flex-wrap gpane">
             <div className="min-w-0 flex-1">
-              <div className="gdoc-eyebrow">ใบ Grouping to Dealer</div>
+              <div className="gdoc-eyebrow">{sdSheet
+                ? <span data-sd-plan={sdDestId || 'unknown'}>แผน Self drive · ขับไปเอง → {sdDestName || <b style={{ color: '#ff6b6b' }}>ไม่พบยาร์ดปลายทางในระบบ</b>}</span>
+                : 'ใบ Grouping to Dealer'}</div>
               <h2 className="text-[16px] font-bold leading-snug mt-1" style={{ color: 'var(--text)', textWrap: 'balance' }}>{docTitle}</h2>
               <div className="gdoc-meta mt-2.5">
                 <span><i>Site</i><b>{siteName || '—'}</b></span>
@@ -811,8 +858,14 @@ export function Grouping() {
               {fromQueue ? (
                 <span className="gdoc-state ok" data-seq-state="created"
                   title="คิวงานของแผนนี้ถูกสร้างไว้แล้ว — จัดการได้ที่รายการคิวด้านล่าง">
-                  <CheckCircle2 size={15} /> สร้างคิวงานแล้ว
+                  <CheckCircle2 size={15} /> {sdSheet ? 'สร้างคิว Self drive แล้ว' : 'สร้างคิวงานแล้ว'}
                 </span>
+              ) : fileSelfDrive ? (
+                <button className="btn" onClick={doCreateSelfDrive} data-seq-state={sdJoin ? 'sd-join' : 'sd-new'} data-sd-create
+                  title={sdJoin ? `ต่อเข้าคิว Self drive เดิม "${sdJoin.name}" ไม่สร้างคิวใหม่` : 'สร้างคิว Self drive — คนขับสแกนรถแล้วเริ่มขับได้เลย ไม่ต้องเข้าล้าง / เข้าเลน'}
+                  style={{ background: '#7c3aed', color: '#fff', borderColor: 'transparent' }}>
+                  <ListChecks size={15} /> {sdJoin ? 'Update Self drive' : 'Create Self drive'}
+                </button>
               ) : (
                 <button className="btn" onClick={doCreateSequence} data-seq-state={joinRun ? 'join' : 'new'}
                   title={joinRun ? `ต่อเข้าคิวงานเดิม "${joinRun.name}" (ออกไปแล้ว ${sentOf(joinRun)} คัน) ไม่สร้างคิวใหม่${joinRuns.length > 1 ? ` · รวม ${joinRuns.length} คิวของแผนนี้เป็นคิวเดียว` : ''}` : undefined}
@@ -951,7 +1004,12 @@ export function Grouping() {
                       <td className="c whitespace-nowrap">
                         {r.yardLocation ? <span className="gloc">{r.yardLocation}</span> : <span className="gmiss">ไม่พบ</span>}
                       </td>
-                      {first && (() => {
+                      {first && sdSheet && (
+                        <td rowSpan={span} className={`${spanCls} c`} data-sd-lane>
+                          <span className="text-[11.5px] font-bold whitespace-nowrap" style={{ color: '#7c3aed' }}>ขับไปเอง</span>
+                        </td>
+                      )}
+                      {first && !sdSheet && (() => {
                         const note = laneNote(r.grouping)
                         const shared = laneCheck.sharedWith(r.grouping)
                         const st = laneCheck.stamp.get(r.grouping)
@@ -1209,7 +1267,7 @@ function SeqQueueManager({ viewingId, dayFilter, onView }: {
   const [addText, setAddText] = useState('')
 
   const allSeq = useMemo(
-    () => queues.filter((q) => q.kind === 'sequence' && (!currentSite || !q.site || q.site === currentSite)),
+    () => queues.filter((q) => isGroupingRun(q) && (!currentSite || !q.site || q.site === currentSite)),
     [queues, currentSite],
   )
   // the calendar picks the day; the list shows only that day's runs
@@ -1268,7 +1326,10 @@ function SeqQueueManager({ viewingId, dayFilter, onView }: {
                   <ListChecks size={17} />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="font-bold text-[13px] clip">{q.name}</div>
+                  <div className="font-bold text-[13px] clip">
+                    {isSelfDrivePlanRun(q) && <span className="badge mr-1.5" data-sd-run style={{ background: 'rgba(124,58,237,0.12)', color: '#7c3aed', textTransform: 'none' }}>Self drive</span>}
+                    {q.name}
+                  </div>
                   <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--muted)' }}>
                     <b style={{ color: 'var(--text)' }}>{done}/{total}</b> คัน · เหลือ <b style={{ color: '#d97706' }}>{total - done}</b>
                     {viewing && <b className="ml-1.5" style={{ color: 'var(--brand)' }}>· กำลังแสดงในใบด้านบน</b>}
