@@ -123,6 +123,27 @@ describe('Self drive queue', () => {
     expect(useTracking.getState().rows[V].cells['Self Drive In Km']).toBe('31')
   })
 
+  it('15/12 "ถึงแล้ว" = one tap: Gate-in with no arrival photo or readings · the start readings stay the car\'s', async () => {
+    const { useTracking, useYard, ops, move } = await setup()
+    const id = ops.useOps.getState().createTypedQueue('SELFDRIVE', 'Self drive → RAYONG #2(72Rai)', 'admin', 'R1', 'selfdrive:R2')
+    ops.useOps.getState().addVins(id, [V])
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
+    vi.setSystemTime(new Date('2026-12-09T03:40:00Z'))
+    const res = await move.selfDriveArrive({ vin: V, destId: 'R2', driver: 'driver A', form: { photo: '', km: '', soc: '', tire: {} } })
+    expect(res.ok).toBe(true)
+    const r = useTracking.getState().rows[V]
+    expect(r.cells['Car Status']).toBe('In Yard')
+    expect(r.cells['Gate In Via']).toBe('Self drive')
+    expect(r.cells['Self Drive In At']).toBe(String(new Date('2026-12-09T03:40:00Z').getTime()))
+    expect(r.cells['Self Drive In Photo'] ?? '').toBe('')
+    // nothing read at the arrival: the car keeps the readings taken at the start
+    expect(r.cells.Mileage).toBe('12')
+    expect(r.cells['% SOC']).toBe('80')
+    expect(r.cells['Tire Pressure RR']).toBe('30')
+    expect(useYard.getState().units[V]).toMatchObject({ site: 'R2', status: 'GATE_IN' })
+    expect(ops.selfDriveItemState(ops.useOps.getState().queues.find((x) => x.id === id)!.items[0], r.cells)).toBe('arrived')
+  })
+
   it('the gate at Rayong 2 received the car first → the driver only adds the arrival, never overwrites the gate', async () => {
     const { useTracking, move } = await setup()
     move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
