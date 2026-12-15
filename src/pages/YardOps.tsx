@@ -43,7 +43,7 @@ import { MeasurementField, TirePressureField, TIRE_WHEELS, TIRE_LABEL, joinTireP
 import { DashCapture } from '../components/DashCapture'
 import { SelfDrivePanel, blankSelfDrive, selfDriveReady, type SelfDriveForm } from '../components/SelfDrivePanel'
 import { SdDashSteps, SdDriveTimes, SdRoadPage, SdStepPage, useShortScreen } from '../components/SelfDriveSteps'
-import { arriveCells, awaitingArrival, departCells, openDriveMark, selfDriveOf, SD } from '../lib/selfDrive'
+import { arriveCells, awaitingArrival, departCells, drivenInAwaitingGate, openDriveMark, selfDriveOf, SD } from '../lib/selfDrive'
 import { FINAL_CHECK_TABS, realDefects, accessoryEntries } from '../lib/finalCheckList'
 import { yardLocCode, yardLocFull, blockCode, byYardLocation, LAST_LOCATION_KEY, parseYardLocCode } from '../lib/groupingImport'
 import { parseLane } from '../lib/laneImport'
@@ -99,7 +99,7 @@ import { DriverTripHistory } from '../components/DriverTripsTab'
 import { CAR_COVER_KEY, COVERED, UNCOVERED, type CarCover } from '../lib/carCover'
 import { CarReadings } from '../components/CarReadings'
 import { loadDriveSession, saveDriveSession, type SelfDriveTrip } from '../lib/driveSession'
-import { selfDriveStartCheck, selfDriveGateOut, selfDriveArrive, keepInLog, placeAtDestination } from '../lib/yardMove'
+import { selfDriveStartCheck, selfDriveGateOut, selfDriveArrived, keepInLog, placeAtDestination } from '../lib/yardMove'
 import { ReadingsAlert } from '../components/ReadingsAlert'
 import { v12Problem } from '../lib/voltage12'
 import { fillFromReading, readingValues } from '../lib/dashRead'
@@ -2492,7 +2492,9 @@ function WalkView() {
     const sdArriving = sdArrivingHere(trackRow)
     // a Self drive still open on this car (called off, the car is back at a gate that is not its destination):
     // no "came by itself" record either — that would blank the open drive's departure
-    const sdMode = sdArriving ? 'in' : sdOn && !awaitingArrival(trackRow.cells) ? 'start' : null
+    // …nor over a drive the driver has already ended with "ถึงแล้ว" (15/12): it waits here for this Gate-in
+    const drivenIn = drivenInAwaitingGate(trackRow.cells)
+    const sdMode = sdArriving ? 'in' : sdOn && !awaitingArrival(trackRow.cells) && !drivenIn ? 'start' : null
     if (sdMode && !selfDriveReady(sdForm, sdMode)) { setSdMissing(true); toast('err', 'Self drive: ถ่ายรูปหน้าปัดตอนถึงและใส่เลขไมล์ก่อน'); return }
     // ก่อนย้ายแถว — หลังย้ายรถเป็นของยาร์ดนี้แล้ว จะไม่นับเป็นรถที่กำลังย้ายมาอีก
     const incomingLot = incomingLotOf(trackRow.vin)
@@ -2523,7 +2525,9 @@ function WalkView() {
       }) : {}),
     })
     if (sdMode && sdForm.photo.startsWith('data:')) useTracking.getState().setCellNoHistory(trackRow.vin, SD.inPhoto, sdForm.photo)
-    if (sdMode) keepInLog(trackRow.vin)
+    // the driver's drive goes into the car's list of drives — again here: the driver's phone wrote it a moment
+    // ago, and this phone's copy of the row may not have had it when it was uploaded
+    if (sdMode || drivenIn) keepInLog(trackRow.vin)
     // register as yard unit so Driver can find it for parking assignment. ALWAYS
     // (re)register — a car that had a placeholder unit (e.g. a manual defect added
     // pre-gate-in, model '') would otherwise keep an empty model, and the parking
@@ -2930,7 +2934,11 @@ function WalkView() {
                   {/* self drive: arriving from another yard (recorded there), or came by itself (factory) */}
                   {sdArrivingHere(trackRow) ? (
                     <SelfDrivePanel mode="in" form={sdForm} onChange={setSdForm} drive={selfDriveOf(trackRow.cells)} showMissing={sdMissing} />
-                  ) : awaitingArrival(trackRow.cells) ? null : (
+                  ) : awaitingArrival(trackRow.cells) ? null : drivenInAwaitingGate(trackRow.cells) ? (
+                    <div className="text-[12.5px] font-semibold" data-sd-driven-in style={{ color: '#7c3aed' }}>
+                      Self drive จาก {selfDriveOf(trackRow.cells)?.from || '—'} · คนขับ {selfDriveOf(trackRow.cells)?.driver || '—'} กดถึงแล้ว
+                    </div>
+                  ) : (
                     <>
                       <label className="flex items-center gap-2 text-[12.5px] font-semibold cursor-pointer select-none" data-self-drive-toggle
                         style={{ color: sdOn ? '#7c3aed' : 'var(--muted)' }}>
@@ -3666,34 +3674,20 @@ function DriverView() {
     setSdForm(blankSelfDrive(driverName)); setSdMissing(false); setSdArrive(false)
     toast('ok', `Gate-out แล้ว · ขับไป ${sdHit.dest.name}`)
   }
-  // ── ยืนยันถึง = Gate-in at the destination (photo + mileage only), then the driver types the spot ──
+  // ── ถึงแล้ว = the drive is over (15/12, admin: "กดถึงแล้ว จบงานเลย … สถานะรถเมื่อถึงแล้วเป็น Pre Gate-in") ──
+  // no arrival photo, readings, spot or done page: the car stays Pre Gate-in at the destination, whose
+  // gate receives it and relocates it. The driver is back on the Driver home for the next car.
   const arriveSelfDrive = async () => {
     if (!sd || !vin || sdBusy) return
     setSdErr('')
-    const drive = sdRow ? selfDriveOf(sdRow.cells) : null
-    // the arrival needs the same six readings as the start (admin 11/12): photo, battery, mileage, four tyres
-    if (!selfDriveReady(sdForm, 'in', true)) { setSdMissing(true); sdFail('ถ่ายรูปหน้าปัดตอนถึงก่อน · ต้องมีแบต เลขไมล์ และลมยางครบ 4 ล้อ'); return }
-    const driven = drive?.outKm != null ? Math.round((Number(sdForm.km) - drive.outKm) * 10) / 10 : null
-    if (driven != null && driven < 0) { sdFail(`เลขไมล์ตอนถึง (${sdForm.km}) น้อยกว่าตอนออก (${drive!.outKm}) — ตรวจเลขไมล์อีกครั้ง`); return }
-    if (driven != null && driven < 1 && !window.confirm(`วิ่งมาไม่ถึง 1 km · ถึง ${sd.destName} แล้วจริงใช่ไหม?`)) return
     setSdBusy(true)
-    const res = await selfDriveArrive({ vin, destId: sd.destId, driver: driverName, form: sdForm, outAt: sd.outAt })
-    if (!res.ok) { setSdBusy(false); sdFail(res.why ?? 'บันทึกไม่สำเร็จ'); return }
-    setDriving(sd.queueId, vin, undefined)
-    const dest = { destId: sd.destId, destName: sd.destName }
-    if (res.gateFirst || res.spot) {
-      // the destination already received it (gateFirst) or it already has its spot — nothing to type
-      endTrip(vin, res.spot ? `${dest.destName} · ${laneCodeOf(res.spot)}` : undefined); setSdBusy(false)
-      finishSelfDrive(vin, dest, res.spot, !!res.gateFirst)
-      return
-    }
-    // the destination's lanes — this phone belongs to the origin and holds only its own layout
-    let blocks = useYard.getState().blocksBySite[dest.destId] ?? []
-    if (!blocks.length) blocks = await fetchBlocks(dest.destId).catch(() => [])
+    const res = await selfDriveArrived({ vin, destId: sd.destId, driver: driverName, outAt: sd.outAt })
     setSdBusy(false)
-    setSdPark({ vin, ...dest, blocks })
-    setSd(null); setSdArrive(false)
-    toast('ok', `Gate-in ${dest.destName} แล้ว · ใส่ตำแหน่งที่จอด`)
+    if (!res.ok) { sdFail(res.why ?? 'บันทึกไม่สำเร็จ'); return }
+    setDriving(sd.queueId, vin, undefined)
+    endTrip(vin, sd.destName)
+    toast('ok', `ถึง ${sd.destName} แล้ว · จบงาน รถรอ Gate-in ที่ปลายทาง`)
+    setSd(null); setSdArrive(false); setSdForm(blankSelfDrive(driverName)); setVin(null)
   }
   /** the drive is over: the done screen, with what the car's own record says it drove and used */
   const finishSelfDrive = (v: string, dest: { destId: string; destName: string }, spot: { block: string; slot: number; row: number } | undefined, gateFirst = false, note?: string) => {
@@ -3938,7 +3932,7 @@ function DriverView() {
   // Self drive: Gate-in done at the destination → where was it parked? (the destination's lanes)
   if (sdPark && sdCar) {
     return (
-      <SdStepPage tag="park" step={6} title="ตำแหน่งที่จอด" from={originName} to={sdPark.destName} car={sdCar}>
+      <SdStepPage tag="park" title="ตำแหน่งที่จอด" from={originName} to={sdPark.destName} car={sdCar}>
         <div className="space-y-3" data-sd-park>
           <div className="panel px-4 py-2.5 text-[13px] font-semibold flex items-center gap-2" style={{ color: 'var(--st-yard)' }}>
             <CheckCircle2 size={16} className="shrink-0" /> Gate-in {sdPark.destName} แล้ว · ใส่ตำแหน่งที่จอดของ {sdPark.destName}
@@ -4041,18 +4035,11 @@ function DriverView() {
     )
   }
   if (sd && sdCar) {
-    if (sdArrive) {
-      return (
-        <SdDashSteps mode="in" form={sdForm} onChange={setSdForm} car={sdCar} from={sd.fromLabel} to={sd.destName} driverName={driverName}
-          drive={sdRow ? selfDriveOf(sdRow.cells) : null} outAt={sd.outAt ?? sd.at} busy={sdBusy} error={sdErr}
-          onBack={() => { setSdErr(''); setSdArrive(false) }} onSubmit={() => { void arriveSelfDrive() }} />
-      )
-    }
     return (
       <>
         {/* on the road (11/12): a still page — the phone's GPS is not used, the driver can lock the screen */}
         <SdRoadPage car={sdCar} cells={sdRow?.cells} from={sd.fromLabel} to={sd.destName} driverName={driverName} outAt={sd.outAt ?? sd.at}
-          onArrive={() => setSdArrive(true)} onClose={() => setSdCancelAsk(true)} />
+          busy={sdBusy} error={sdErr} onClearError={() => setSdErr('')} onArrive={() => { void arriveSelfDrive() }} onClose={() => setSdCancelAsk(true)} />
         {/* through a portal, above the driving screen (itself a portal on <body>, z-100) */}
         {sdCancelAsk && createPortal(
           <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.55)' }} onClick={() => setSdCancelAsk(false)}>

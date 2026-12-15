@@ -2,15 +2,14 @@
  * The Driver's Self drive, one full-screen page per step (11/12) — drivers were lost in the long card:
  *   1 ถ่ายหน้าปัด (ตอนออก)   one button that fills the page
  *   2 ตรวจค่า → เริ่มขับ       battery, mileage and the four tyres — all six, or the car does not leave
- *   3 กำลังขับ                 a still page: NO GPS, no map, no timers — the phone can be locked on the road
- *   4 ถ่ายหน้าปัด (ตอนถึง)
- *   5 ตรวจค่า → ยืนยันถึง     the same six, or the arrival is not confirmed
- *   6 ตำแหน่งที่จอด
+ *   3 กำลังขับ → ถึงแล้ว      a still page: NO GPS, no map, no timers — the phone can be locked on the road.
+ *                              "ถึงแล้ว" is the end (15/12): no arrival photo, readings, spot or done page —
+ *                              the car stays Pre Gate-in at the destination, whose gate receives it
  * The pages only draw; the rules (what must be filled, Gate-out, Gate-in) stay where they were (pages/YardOps).
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRight, BatteryCharging, Check, CheckCircle2, ChevronLeft, Gauge, Lock, Navigation, User, X } from 'lucide-react'
+import { ArrowRight, BatteryCharging, Check, CheckCircle2, ChevronLeft, Gauge, Loader2, Lock, Navigation, User, X } from 'lucide-react'
 import { DashCapture } from './DashCapture'
 import { CarTopView } from './CarTopView'
 import { CarReadings } from './CarReadings'
@@ -19,7 +18,7 @@ import { kmOk, socOk, type SelfDrive } from '../lib/selfDrive'
 import { fillFromReading } from '../lib/dashRead'
 import { mileageHigh, socLow, tireLow, MILEAGE_MAX_KM, SOC_MIN } from '../lib/readingAlerts'
 
-export const SD_STEPS = 6
+export const SD_STEPS = 3
 const ACCENT = '#7c3aed'
 const HEAD_BG = 'linear-gradient(135deg,#1e1033,#3b1d6e)'
 const WHEEL_TH: Record<string, string> = { FL: 'หน้าซ้าย', FR: 'หน้าขวา', RL: 'หลังซ้าย', RR: 'หลังขวา' }
@@ -308,13 +307,19 @@ export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, d
  * Step 3: on the road. A still page — the phone's GPS is NOT used and nothing ticks, so the driver can lock
  * the screen and put the phone away; the drive is kept on the phone and this page comes back when it is opened.
  */
-export function SdRoadPage({ car, cells, from, to, driverName, outAt, onArrive, onClose }: {
+export function SdRoadPage({ car, cells, from, to, driverName, outAt, busy, error, onClearError, onArrive, onClose }: {
   car: SdCar
   cells?: Record<string, string>
   from: string
   to: string
   driverName: string
   outAt?: number
+  /** the arrival is being written */
+  busy?: boolean
+  /** the arrival did not go through — shown in the confirm box */
+  error?: string
+  /** the confirm box opens / closes: an earlier attempt's error is not shown again */
+  onClearError?: () => void
   onArrive: () => void
   onClose: () => void
 }) {
@@ -393,11 +398,11 @@ export function SdRoadPage({ car, cells, from, to, driverName, outAt, onArrive, 
       </div>
 
       <div className="shrink-0 px-4 pt-2" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 18px)' }}>
-        <button type="button" data-testid="drive-arrive" onClick={() => setAsk(true)}
+        <button type="button" data-testid="drive-arrive" onClick={() => { onClearError?.(); setAsk(true) }}
           className="w-full rounded-2xl py-3.5 flex flex-col items-center justify-center active:scale-[0.98] transition"
           style={{ background: '#16a34a', color: '#fff', boxShadow: '0 10px 28px -10px rgba(22,163,74,0.7)' }}>
           <span className="flex items-center gap-2 text-[20px] font-black"><Check size={22} strokeWidth={3} /> ถึงแล้ว</span>
-          <span className="text-[12.5px] font-semibold mt-0.5" style={{ opacity: 0.85 }}>ถึง {to} · ไปถ่ายหน้าปัดตอนถึง</span>
+          <span className="text-[12.5px] font-semibold mt-0.5" style={{ opacity: 0.85 }}>ถึง {to} · กดแล้วจบงาน</span>
         </button>
       </div>
 
@@ -410,13 +415,15 @@ export function SdRoadPage({ car, cells, from, to, driverName, outAt, onArrive, 
               <Check size={30} strokeWidth={3} style={{ color: '#16a34a' }} />
             </div>
             <div className="display text-[21px] font-bold leading-tight"><span className="block break-words">ถึง {to}</span><span className="block">แล้วใช่ไหม?</span></div>
-            <div className="text-[13px] mt-1.5" style={{ color: 'var(--muted)' }}>ขับมาแล้ว <b className="tabular" style={{ color: 'var(--text)' }}>{driveMins(outAt, Math.max(now, outAt ?? 0))}</b> · ต่อไปถ่ายหน้าปัดตอนถึง</div>
-            <button type="button" data-sd-arrive-yes onClick={() => { setAsk(false); onArrive() }}
+            <div className="text-[13px] mt-1.5" style={{ color: 'var(--muted)' }}>ขับมาแล้ว <b className="tabular" style={{ color: 'var(--text)' }}>{driveMins(outAt, Math.max(now, outAt ?? 0))}</b> </div>
+            <div className="text-[13px] mt-1 font-semibold" style={{ color: 'var(--text)' }}>กดยืนยัน = จบงาน · รถรอ Gate-in ที่ {to}</div>
+            {error && <div className="rounded-xl px-3 py-2 mt-3 text-[13px] font-semibold text-left" data-sd-error style={{ background: '#fef2f2', color: '#b91c1c', border: '1px solid rgba(220,38,38,0.3)' }}>{error}</div>}
+            <button type="button" data-sd-arrive-yes disabled={busy} onClick={onArrive}
               className="w-full h-14 rounded-2xl mt-4 text-[17px] font-black text-white flex items-center justify-center gap-2 active:scale-[0.98] transition"
-              style={{ background: '#16a34a', boxShadow: '0 10px 24px -10px rgba(22,163,74,0.7)' }}>
-              <Check size={20} strokeWidth={3} /> ใช่ · ถึงแล้ว
+              style={{ background: '#16a34a', boxShadow: '0 10px 24px -10px rgba(22,163,74,0.7)', opacity: busy ? 0.7 : 1 }}>
+              {busy ? <><Loader2 size={20} className="animate-spin" /> กำลังบันทึก…</> : <><Check size={20} strokeWidth={3} /> ใช่ · ถึงแล้ว</>}
             </button>
-            <button type="button" data-sd-arrive-no onClick={() => setAsk(false)}
+            <button type="button" data-sd-arrive-no disabled={busy} onClick={() => { onClearError?.(); setAsk(false) }}
               className="w-full h-12 rounded-2xl mt-2 text-[15px] font-bold flex items-center justify-center"
               style={{ background: 'var(--chip)', color: 'var(--text)' }}>
               ยังไม่ถึง · ขับต่อ
