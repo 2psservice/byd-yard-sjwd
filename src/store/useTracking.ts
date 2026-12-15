@@ -54,7 +54,7 @@ import { CAR_STATUS_ORDER, CAR_STATUS_KEY, CAR_STATUS_SET_AT_KEY, CAR_STATUS_SET
 import type { Site, Unit } from '../types'
 import { hasOpenBodyDefect } from '../lib/damageLabel'
 import { overlayInspection } from '../lib/inspectionStatus'
-import type { RealtimeChannel } from '@supabase/supabase-js'
+import type { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/supabase-js'
 
 // รถ 24 คันที่ 60 RAI ถูกบั๊ก "ไฟล์ประกาศ Gate-out เอง" ย้ายไปเป็น Pre Gate-in
 // ที่ 3D LCB ผิดๆ ก่อนบั๊กนั้นจะถูกแก้ — ดู repairWrongTransfer ด้านล่าง
@@ -92,6 +92,10 @@ export const cloudSyncedThisSession = () => cloudSyncedOnce
 
 /** รอ "หน้าแรกพร้อม" (รถของยาร์ดโหลดเสร็จ = unitsCloudDone) ก่อนเริ่มซิงก์ทั้งบริษัท — ไม่เกิน SYNC_AFTER_FIRST_SCREEN_MS เผื่อโหลดรถล้ม/ช้ามาก
  *  ไม่มียาร์ดที่เลือก (หน้าเลือกยาร์ดยังเปิดอยู่) หรือไม่ได้ตั้งค่าคลาวด์ → เริ่มทันทีเหมือนเดิม; เรียกซ้ำระหว่างรอ = รวมเป็นครั้งเดียว */
+/** server-side realtime filter for one yard's tracking rows (PostgREST filter syntax) */
+export function trackingRealtimeFilter(siteId: string): string {
+  return `site=eq.${siteId}`
+}
 /** syncCloud's self-heal row count runs at most this often per session (first sync always counts) */
 export const CLOUD_COUNT_INTERVAL_MS = 30 * 60_000
 export function shouldCheckCloudCount(now: number, lastAt: number): boolean {
@@ -1093,12 +1097,7 @@ export const useTracking = create<TrackingState>()(
       // refresh). last-write-wins on updatedAt also blocks the self-echo.
       subscribeRealtime: () => {
         if (!db.isConfigured() || trackingChannel) return
-        trackingChannel = supabase
-          .channel('tracking_rows_changes')
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'tracking_rows' },
-            (payload) => {
+        const onRow = (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
               if (payload.eventType === 'DELETE') {
                 const vin = (payload.old as { vin?: string })?.vin
                 // key-only / truncated DELETE — nothing to apply, but something
@@ -1141,8 +1140,24 @@ export const useTracking = create<TrackingState>()(
                 idbPut(incoming).catch(() => {})
                 return { rows: { ...s.rows, [incoming.vin]: incoming } }
               })
-            },
-          )
+        }
+        // Realtime is billed per message per device. Changes are filtered on the server
+        // to this device's yard (tracking_rows.site). Cars that LEAVE this yard (the
+        // UPDATE now names the other yard) still reach it through the unfiltered
+        // sync_bus 'status' broadcast and the company-wide minute syncCloud, as do edits
+        // to the few untagged legacy rows. DELETE carries only the key → never filtered.
+        const sid = useYard.getState().currentSite
+        let ch = supabase.channel('tracking_rows_changes')
+        if (sid) {
+          const filter = trackingRealtimeFilter(sid)
+          ch = ch
+            .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'tracking_rows', filter }, onRow)
+            .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'tracking_rows', filter }, onRow)
+            .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'tracking_rows' }, onRow)
+        } else {
+          ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: 'tracking_rows' }, onRow)
+        }
+        trackingChannel = ch
           // self-healing subscription — mirror of the units channel: reconnect
           // after a silent websocket death and run an incremental syncCloud to
           // catch up on rows changed while the socket was down
