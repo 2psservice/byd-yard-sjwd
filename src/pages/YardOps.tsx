@@ -42,7 +42,7 @@ import { MasterCombo } from '../components/MasterCombo'
 import { MeasurementField, TirePressureField, TIRE_WHEELS, TIRE_LABEL, joinTirePressure } from '../components/MeasurementField'
 import { DashCapture } from '../components/DashCapture'
 import { SelfDrivePanel, blankSelfDrive, selfDriveReady, type SelfDriveForm } from '../components/SelfDrivePanel'
-import { SdDashSteps, SdDriveTimes, SdRoadPage, SdStepPage, useShortScreen } from '../components/SelfDriveSteps'
+import { SdDriveTimes, SdRoadPage, SdStartPage, SdStepPage, useShortScreen } from '../components/SelfDriveSteps'
 import { arriveCells, awaitingArrival, departCells, drivenInAwaitingGate, openDriveMark, selfDriveOf, SD } from '../lib/selfDrive'
 import { FINAL_CHECK_TABS, realDefects, accessoryEntries } from '../lib/finalCheckList'
 import { yardLocCode, yardLocFull, blockCode, byYardLocation, LAST_LOCATION_KEY, parseYardLocCode } from '../lib/groupingImport'
@@ -3345,7 +3345,6 @@ function DriverView() {
   const [sdForm, setSdForm] = useState<SelfDriveForm>(() => blankSelfDrive(currentUser))
   const [sdMissing, setSdMissing] = useState(false)
   // readings out of range at the start (mileage over, soft tyre, low battery) — confirm before Gate-out
-  const [sdAlerts, setSdAlerts] = useState<ReadingAlert[] | null>(null)
   // arrived and Gate-in done → the driver types where the car was parked at the destination
   const [sdPark, setSdPark] = useState<{ vin: string; destId: string; destName: string; blocks: Block[] } | null>(
     () => (resume?.sdPark ? { vin: resume.vin, ...resume.sdPark, blocks: useYard.getState().blocksBySite[resume.sdPark.destId] ?? [] } : null))
@@ -3649,15 +3648,11 @@ function DriverView() {
   // the car on screen right now — an answer that comes back after the driver left the car is dropped
   const vinNowRef = useRef(vin)
   vinNowRef.current = vin
-  const startSelfDrive = async (confirmed = false) => {
+  const startSelfDrive = async () => {
     if (!unit || !sdHit || sdBusy || !currentSite) return
     setSdErr('')
-    // the dashboard photo is required, and battery, mileage and the four tyres must be there (admin 09/12)
-    if (!selfDriveReady({ ...sdForm, driver: driverName }, 'out', true)) { setSdMissing(true); toast('err', 'ถ่ายรูปหน้าปัดก่อน · ต้องมีแบต เลขไมล์ และลมยางครบ 4 ล้อ'); return }
-    // mileage over / soft tyre / low battery → the warning popup (beep + voice) must be confirmed first
-    const alerts = formAlerts({ soc: sdForm.soc, mileage: sdForm.km, tire: sdForm.tire })
-    if (alerts.length && !confirmed) { setSdAlerts(alerts); return }
-    setSdAlerts(null)
+    // 15/12 (admin): scan → เริ่มขับ. No dashboard photo and no readings at the start any more (they were
+    // required since 09/12) — the car keeps the readings it already has
     setSdBusy(true)
     const chk = await selfDriveStartCheck(unit.vin, currentSite)
     if (!chk.ok) { setSdBusy(false); sdFail(chk.why); return }
@@ -3665,7 +3660,7 @@ function DriverView() {
     if (vinNowRef.current !== unit.vin) { setSdBusy(false); return }
     const fromLabel = sites.find(x => x.id === currentSite)?.name ?? ''
     const outAt = Date.now()
-    const ok = selfDriveGateOut({ vin: unit.vin, originId: currentSite, destId: sdHit.dest.id, driver: driverName, form: sdForm, lastLocation: yardLocCode(unit) || undefined, at: outAt })
+    const ok = selfDriveGateOut({ vin: unit.vin, originId: currentSite, destId: sdHit.dest.id, driver: driverName, form: { photo: '', km: '', soc: '', tire: {} }, lastLocation: yardLocCode(unit) || undefined, at: outAt })
     setSdBusy(false)
     if (!ok) { sdFail('Gate-out ไม่สำเร็จ — ยังไม่ได้ย้ายรถ ลองใหม่หรือแจ้งแอดมิน'); return }
     setDriving(sdHit.queue.id, unit.vin, driverName)
@@ -4217,19 +4212,11 @@ function DriverView() {
         <div className="space-y-3 fade-up">
           {/* gate-in car (01/12): the parking spot is not known before the drive — ONE button, เริ่มขับ.
               Preload → Parking; the driver types the real spot when parking (จอด). */}
-{/* Self drive (11/12): the start is its own full-screen pages — photo, then values → เริ่มขับ */}
+{/* Self drive (15/12): the start is ONE full-screen page — the car, where it goes, เริ่มขับ (= Gate-out) */}
           {sdHit && sdStart && (
-            <SdDashSteps mode="out" form={{ ...sdForm, driver: driverName }} onChange={setSdForm} car={unit}
-              from={originName} to={sdHit.dest.name} driverName={driverName} busy={sdBusy} error={sdErr}
+            <SdStartPage car={unit} from={originName} to={sdHit.dest.name} driverName={driverName} busy={sdBusy} error={sdErr}
               // not while เริ่มขับ is being checked with the cloud — the Gate-out would land after the car was closed
-              onBack={() => { if (sdBusy) return; if (activeProc) setSdMin(true); else setVin(null) }} onSubmit={() => { void startSelfDrive() }}>
-              {sdAlerts && (
-                <ReadingsAlert vin={unit.vin} model={unit.modelName} alerts={sdAlerts}
-                  note={`รถคันนี้มีค่าผิดปกติ · ยืนยันว่าจะขับไป ${sdHit.dest.name} (Gate-out) หรือไม่`}
-                  confirmLabel="ยืนยัน · เริ่มขับ" cancelLabel="ยกเลิก"
-                  onConfirm={() => { void startSelfDrive(true) }} onCancel={() => setSdAlerts(null)} />
-              )}
-            </SdDashSteps>
+              onBack={() => { if (sdBusy) return; if (activeProc) setSdMin(true); else setVin(null) }} onStart={() => { void startSelfDrive() }} />
           )}
           {/* put aside for the car's station task: one card to come back to the Self drive pages */}
           {sdHit && !sdStart && unit.status !== 'ASSIGNED' && (

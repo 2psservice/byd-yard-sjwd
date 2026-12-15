@@ -35,7 +35,7 @@ describe('selfDrive', () => {
     const cells: Record<string, string> = { [SD.flag]: 'Y', [SD.inAt]: String(IN), [SD.inKm]: '31', 'Car Status': 'Pre Gate-in', 'Location yard': 'B', 'Self Drive Open': String(OUT) }
     Object.assign(cells, departCells({ from: 'A', to: 'B', driver: 'x', km: '40', soc: '', photo: 'data:image/jpeg;base64,xx', at: OUT }))
     expect(awaitingArrival(cells)).toBe(true)
-    expect(cells[SD.outPhoto]).toBeUndefined()
+    expect(cells[SD.outPhoto]).toBe('') // blank, not the phone's data: photo (that is written on its own, after)
     expect(cells['% SOC']).toBeUndefined()
   })
 

@@ -1,10 +1,11 @@
 /**
- * The Driver's Self drive, one full-screen page per step (11/12) — drivers were lost in the long card:
- *   1 ถ่ายหน้าปัด (ตอนออก)   one button that fills the page
- *   2 ตรวจค่า → เริ่มขับ       battery, mileage and the four tyres — all six, or the car does not leave
- *   3 กำลังขับ → ถึงแล้ว      a still page: NO GPS, no map, no timers — the phone can be locked on the road.
- *                              "ถึงแล้ว" is the end (15/12): no arrival photo, readings, spot or done page —
- *                              the car stays Pre Gate-in at the destination, whose gate receives it
+ * The Driver's Self drive, one full-screen page per step (11/12) — drivers were lost in the long card.
+ * 15/12 (admin): "driver สแกนเลขวิน กดเริ่มขับ ไม่ต้องถ่ายรูปหน้าจอ · กดถึงแล้ว แค่นั้นเป็นการจบงาน"
+ *   1 เริ่มขับ                 scan the VIN → one button = Gate-out. No dashboard photo, no readings.
+ *   2 กำลังขับ → ถึงแล้ว      a still page: NO GPS, no map, no timers — the phone can be locked on the road.
+ *                              "ถึงแล้ว" is the end: no arrival photo, readings, spot or done page — the car
+ *                              stays Pre Gate-in at the destination, whose gate receives it
+ * (SdDashSteps — the photo and readings pages — is no longer part of the driver's drive.)
  * The pages only draw; the rules (what must be filled, Gate-out, Gate-in) stay where they were (pages/YardOps).
  */
 import { useEffect, useState, type ReactNode } from 'react'
@@ -18,7 +19,7 @@ import { kmOk, socOk, type SelfDrive } from '../lib/selfDrive'
 import { fillFromReading } from '../lib/dashRead'
 import { mileageHigh, socLow, tireLow, MILEAGE_MAX_KM, SOC_MIN } from '../lib/readingAlerts'
 
-export const SD_STEPS = 3
+export const SD_STEPS = 2
 const ACCENT = '#7c3aed'
 const HEAD_BG = 'linear-gradient(135deg,#1e1033,#3b1d6e)'
 const WHEEL_TH: Record<string, string> = { FL: 'หน้าซ้าย', FR: 'หน้าขวา', RL: 'หลังซ้าย', RR: 'หลังขวา' }
@@ -139,6 +140,51 @@ export function SdStepPage({ step, title, from, to, car, back, onBack, children,
       )}
     </div>
   ), document.body)
+}
+
+/** Step 1 (15/12): the car scanned, where it goes, ONE button — เริ่มขับ = Gate-out at once */
+export function SdStartPage({ car, from, to, driverName, busy, error, onBack, onStart }: {
+  car: SdCar
+  from: string
+  to: string
+  driverName: string
+  busy?: boolean
+  /** why the last press did not go through (toasts sit under this page) */
+  error?: string
+  onBack: () => void
+  onStart: () => void
+}) {
+  const short = useShortScreen()
+  return (
+    <SdStepPage tag="out-start" step={1} title="เริ่มขับ" from={from} to={to} car={car} back="close" onBack={onBack}
+      footer={
+        <>
+          <button type="button" onClick={onStart} disabled={busy} data-sd-start
+            className="w-full rounded-2xl py-3 px-3 flex flex-col items-center justify-center transition active:scale-[0.98]"
+            style={{ background: ACCENT, color: '#fff', opacity: busy ? 0.6 : 1, boxShadow: `0 8px 24px -8px ${ACCENT}` }}>
+            <span className="flex items-center gap-2 text-[20px] font-black"><Navigation size={20} /> {busy ? 'กำลังตรวจสอบ…' : 'เริ่มขับ'}</span>
+            <span className="text-[12.5px] font-semibold mt-0.5 max-w-full truncate" style={{ opacity: 0.85 }}>Gate-out ไป {to}</span>
+          </button>
+          <div className="text-[11.5px] text-center mt-1.5 flex items-center justify-center gap-1.5" style={{ color: 'var(--muted)' }}>
+            <User size={12} /> คนขับ <b style={{ color: 'var(--text)' }}>{driverName}</b>
+            <span>·</span> กดเริ่มขับ = Gate-out ออกจาก {from} ทันที
+          </div>
+        </>
+      }>
+      <div className={`my-auto rounded-3xl text-white text-center ${short ? 'px-4 py-5' : 'px-5 py-8'}`} data-sd-start-card
+        style={{ background: 'radial-gradient(120% 90% at 50% 0%, #2a1a57 0%, #120d26 100%)' }}>
+        <div className="text-[12px] font-bold tracking-[0.3em]" style={{ color: '#c4b5fd' }}>ปลายทาง</div>
+        <div className={`display ${short ? 'text-[30px]' : 'text-[38px]'} font-black leading-tight mt-1 break-words`}>{to}</div>
+        <div className="text-[14px] mt-1" style={{ color: 'rgba(255,255,255,0.6)' }}>ออกจาก {from}</div>
+        <div className="text-[13px] mt-4 leading-relaxed" style={{ color: 'rgba(255,255,255,0.75)' }}>
+          ถึงปลายทางแล้วกด <b className="text-white">“ถึงแล้ว”</b> = จบงาน
+        </div>
+      </div>
+      {error && (
+        <div className="rounded-xl px-3 py-2 text-[13px] font-semibold" data-sd-error style={{ background: '#fef2f2', color: '#b91c1c', border: '1px solid rgba(220,38,38,0.3)' }}>{error}</div>
+      )}
+    </SdStepPage>
+  )
 }
 
 const fieldBox = (state: 'ok' | 'missing' | 'warn' | 'idle') => (
@@ -338,13 +384,13 @@ export function SdRoadPage({ car, cells, from, to, driverName, outAt, busy, erro
             <X size={18} />
           </button>
           <div className="min-w-0 flex-1">
-            <div className="text-[11px] font-bold tracking-wider" style={{ color: '#c4b5fd' }}>ขั้นที่ 3 / {SD_STEPS}</div>
+            <div className="text-[11px] font-bold tracking-wider" style={{ color: '#c4b5fd' }}>ขั้นที่ 2 / {SD_STEPS}</div>
             <div className="display text-[21px] font-bold leading-tight">กำลังขับ</div>
           </div>
         </div>
         <div className="flex gap-1 mt-2.5" aria-hidden>
           {Array.from({ length: SD_STEPS }, (_, i) => (
-            <span key={i} className="flex-1 rounded-full" style={{ height: 4, background: i < 3 ? '#c4b5fd' : 'rgba(255,255,255,0.16)' }} />
+            <span key={i} className="flex-1 rounded-full" style={{ height: 4, background: i < 2 ? '#c4b5fd' : 'rgba(255,255,255,0.16)' }} />
           ))}
         </div>
       </div>

@@ -108,6 +108,8 @@ export function departCells(o: { from: string; to: string; driver: string } & Da
     [SD.outAt]: String(o.at), [SD.outKm]: o.km.trim(), [SD.outSoc]: o.soc.trim(),
     // a new drive starts clean — the arrival of an earlier self drive is not this one's
     [SD.inAt]: '', [SD.inKm]: '', [SD.inSoc]: '', [SD.inPhoto]: '', [SD.inTire]: '', [SD.outTire]: '',
+    // …nor its dashboard photo: a drive started with no photo (15/12) must not show the last one's
+    [SD.outPhoto]: '',
   }
   if (o.photo && !o.photo.startsWith('data:')) c[SD.outPhoto] = o.photo
   if (o.km.trim()) c['Mileage'] = o.km.trim()
