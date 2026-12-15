@@ -6,22 +6,22 @@ import { storePhoto } from './photoStore'
 /** Read an image File, downscale to maxW, and return a compressed JPEG dataURL. */
 export function compressToDataUrl(file: File, maxW = 900): Promise<string> {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onerror = reject
-    reader.onload = () => {
-      const img = new Image()
-      img.onerror = reject
-      img.onload = () => {
+    // 15/12: decode straight from the file — turning a 4–8 MB camera photo into a base64 string
+    // first cost seconds on older phones before anything else could start
+    const src = URL.createObjectURL(file)
+    const img = new Image()
+    img.onerror = (e) => { URL.revokeObjectURL(src); reject(e) }
+    img.onload = () => {
+      try {
         const scale = Math.min(1, maxW / img.width)
         const w = Math.round(img.width * scale), h = Math.round(img.height * scale)
         const canvas = document.createElement('canvas')
         canvas.width = w; canvas.height = h
         canvas.getContext('2d')!.drawImage(img, 0, 0, w, h)
         resolve(canvas.toDataURL('image/jpeg', 0.7))
-      }
-      img.src = reader.result as string
+      } catch (e) { reject(e) } finally { URL.revokeObjectURL(src) }
     }
-    reader.readAsDataURL(file)
+    img.src = src
   })
 }
 
