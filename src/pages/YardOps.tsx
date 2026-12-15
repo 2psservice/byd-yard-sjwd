@@ -43,7 +43,7 @@ import { MeasurementField, TirePressureField, TIRE_WHEELS, TIRE_LABEL, joinTireP
 import { DashCapture } from '../components/DashCapture'
 import { SelfDrivePanel, blankSelfDrive, selfDriveReady, type SelfDriveForm } from '../components/SelfDrivePanel'
 import { SdDashSteps, SdDriveTimes, SdRoadPage, SdStepPage, useShortScreen } from '../components/SelfDriveSteps'
-import { arriveCells, awaitingArrival, departCells, openDriveMark, selfDriveOf, SD } from '../lib/selfDrive'
+import { arriveCells, awaitingArrival, departCells, drivenInAwaitingGate, openDriveMark, selfDriveOf, SD } from '../lib/selfDrive'
 import { FINAL_CHECK_TABS, realDefects, accessoryEntries } from '../lib/finalCheckList'
 import { yardLocCode, yardLocFull, blockCode, byYardLocation, LAST_LOCATION_KEY, parseYardLocCode } from '../lib/groupingImport'
 import { parseLane } from '../lib/laneImport'
@@ -2492,7 +2492,9 @@ function WalkView() {
     const sdArriving = sdArrivingHere(trackRow)
     // a Self drive still open on this car (called off, the car is back at a gate that is not its destination):
     // no "came by itself" record either — that would blank the open drive's departure
-    const sdMode = sdArriving ? 'in' : sdOn && !awaitingArrival(trackRow.cells) ? 'start' : null
+    // …nor over a drive the driver has already ended with "ถึงแล้ว" (15/12): it waits here for this Gate-in
+    const drivenIn = drivenInAwaitingGate(trackRow.cells)
+    const sdMode = sdArriving ? 'in' : sdOn && !awaitingArrival(trackRow.cells) && !drivenIn ? 'start' : null
     if (sdMode && !selfDriveReady(sdForm, sdMode)) { setSdMissing(true); toast('err', 'Self drive: ถ่ายรูปหน้าปัดตอนถึงและใส่เลขไมล์ก่อน'); return }
     // ก่อนย้ายแถว — หลังย้ายรถเป็นของยาร์ดนี้แล้ว จะไม่นับเป็นรถที่กำลังย้ายมาอีก
     const incomingLot = incomingLotOf(trackRow.vin)
@@ -2523,7 +2525,9 @@ function WalkView() {
       }) : {}),
     })
     if (sdMode && sdForm.photo.startsWith('data:')) useTracking.getState().setCellNoHistory(trackRow.vin, SD.inPhoto, sdForm.photo)
-    if (sdMode) keepInLog(trackRow.vin)
+    // the driver's drive goes into the car's list of drives — again here: the driver's phone wrote it a moment
+    // ago, and this phone's copy of the row may not have had it when it was uploaded
+    if (sdMode || drivenIn) keepInLog(trackRow.vin)
     // register as yard unit so Driver can find it for parking assignment. ALWAYS
     // (re)register — a car that had a placeholder unit (e.g. a manual defect added
     // pre-gate-in, model '') would otherwise keep an empty model, and the parking
@@ -2930,7 +2934,11 @@ function WalkView() {
                   {/* self drive: arriving from another yard (recorded there), or came by itself (factory) */}
                   {sdArrivingHere(trackRow) ? (
                     <SelfDrivePanel mode="in" form={sdForm} onChange={setSdForm} drive={selfDriveOf(trackRow.cells)} showMissing={sdMissing} />
-                  ) : awaitingArrival(trackRow.cells) ? null : (
+                  ) : awaitingArrival(trackRow.cells) ? null : drivenInAwaitingGate(trackRow.cells) ? (
+                    <div className="text-[12.5px] font-semibold" data-sd-driven-in style={{ color: '#7c3aed' }}>
+                      Self drive จาก {selfDriveOf(trackRow.cells)?.from || '—'} · คนขับ {selfDriveOf(trackRow.cells)?.driver || '—'} กดถึงแล้ว
+                    </div>
+                  ) : (
                     <>
                       <label className="flex items-center gap-2 text-[12.5px] font-semibold cursor-pointer select-none" data-self-drive-toggle
                         style={{ color: sdOn ? '#7c3aed' : 'var(--muted)' }}>

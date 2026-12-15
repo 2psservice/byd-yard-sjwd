@@ -150,12 +150,17 @@ describe('Self drive queue', () => {
     // no longer "on the road": the gate at Rayong 2 receives it as an ordinary Pre Gate-in car
     const sdLib = await import('../src/lib/selfDrive')
     expect(sdLib.awaitingArrival(r.cells)).toBe(false)
+    // …and the gate there does not offer "came by itself" over this drive
+    expect(sdLib.drivenInAwaitingGate(r.cells)).toBe(true)
 
     // pressed again (the app reopened on the road page): nothing is rewritten
     vi.setSystemTime(new Date('2026-12-09T03:50:00Z'))
     expect(await move.selfDriveArrived({ vin: V, destId: 'R2', driver: 'driver A', outAt })).toEqual({ ok: true })
     r = useTracking.getState().rows[V]
     expect(r.cells['Self Drive In At']).toBe(String(new Date('2026-12-09T03:40:00Z').getTime()))
+    // once the gate has received it, it is an ordinary In Yard car again
+    useTracking.getState().updateCells(V, { 'Car Status': 'In Yard', 'Gate In Time': String(Date.now()) }, undefined, 'R2')
+    expect(sdLib.drivenInAwaitingGate(useTracking.getState().rows[V].cells)).toBe(false)
   })
 
   it('15/12 "ถึงแล้ว" after the admin moved the car back (drive cancelled) → nothing written, the driver is told', async () => {

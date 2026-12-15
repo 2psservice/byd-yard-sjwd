@@ -161,7 +161,7 @@ export function SelfDriveCard({ drive: d, carColor, trips, no, open = true, onTo
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
         <End title={`Gate-out · ${d.from || 'ต้นทาง'}`} at={d.outAt} km={d.outKm} soc={d.outSoc} tire={d.outTire} photo={d.outPhoto} tag="out" />
-        <End title={`Gate-in · ${d.to || 'ปลายทาง'}`} at={d.inAt} km={d.inKm} soc={d.inSoc} tire={d.inTire} photo={d.inPhoto} tag="in" />
+        <End title={`ถึง · ${d.to || 'ปลายทาง'}`} at={d.inAt} km={d.inKm} soc={d.inSoc} tire={d.inTire} photo={d.inPhoto} tag="in" />
       </div>
       {zoom && (
         <div className="fixed inset-0 z-[120] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.8)' }} onClick={() => setZoom(null)}>

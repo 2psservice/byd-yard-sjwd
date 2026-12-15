@@ -70,6 +70,18 @@ export const awaitingArrival = (cells?: Record<string, string> | null): boolean 
   return sameName(cells!['Location yard'], d.to)
 }
 
+/**
+ * 15/12: the driver pressed "ถึงแล้ว" — the drive is over and the car waits at THIS round's gate (Pre Gate-in)
+ * for an ordinary Gate-in. The gate must not record a drive of its own over it ("came by itself").
+ */
+export const drivenInAwaitingGate = (cells?: Record<string, string> | null): boolean => {
+  const d = selfDriveOf(cells)
+  if (!d?.outAt || !d.inAt || d.inAt < d.outAt) return false
+  if (deriveCarStatus(cells!) !== 'Pre Gate-in') return false
+  if ((cells![SD.open] ?? '').trim() !== String(d.outAt)) return false
+  return sameName(cells!['Location yard'], d.to)
+}
+
 /** the mark put on the destination's waiting round when a self drive leaves (see awaitingArrival) */
 export const openDriveMark = (at: number): Record<string, string> => ({ [SD.open]: String(at) })
 
