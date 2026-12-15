@@ -2495,7 +2495,8 @@ function WalkView() {
     // …nor over a drive the driver has already ended with "ถึงแล้ว" (15/12): it waits here for this Gate-in
     const drivenIn = drivenInAwaitingGate(trackRow.cells)
     const sdMode = sdArriving ? 'in' : sdOn && !awaitingArrival(trackRow.cells) && !drivenIn ? 'start' : null
-    if (sdMode && !selfDriveReady(sdForm, sdMode)) { setSdMissing(true); toast('err', 'Self drive: ถ่ายรูปหน้าปัดตอนถึงและใส่เลขไมล์ก่อน'); return }
+    // receiving a Self drive needs nothing typed (15/12: no dashboard photo at Gate-in) — only "came by itself" asks
+    if (sdMode === 'start' && !selfDriveReady(sdForm, sdMode)) { setSdMissing(true); toast('err', 'Self drive: ถ่ายรูปหน้าปัดและใส่เลขไมล์ก่อน'); return }
     // ก่อนย้ายแถว — หลังย้ายรถเป็นของยาร์ดนี้แล้ว จะไม่นับเป็นรถที่กำลังย้ายมาอีก
     const incomingLot = incomingLotOf(trackRow.vin)
     const now = new Date()
