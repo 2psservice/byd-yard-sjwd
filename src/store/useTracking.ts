@@ -76,6 +76,8 @@ let trackingHadDrop = false
 // reconnect can all fire within the same second, and two runs racing would both
 // read the same `lastSync` and push the same rows twice
 let syncInFlight = false
+// last time this session ran the cloud row COUNT (self-heal check in syncCloud)
+let lastCloudCountAt = 0
 // has THIS session's syncCloud completed at least once? `lastSync` alone
 // can't answer that — it is persisted, so a fresh boot loading yesterday's
 // IndexedDB snapshot already sees a non-zero `lastSync` before the first
@@ -90,6 +92,11 @@ export const cloudSyncedThisSession = () => cloudSyncedOnce
 
 /** รอ "หน้าแรกพร้อม" (รถของยาร์ดโหลดเสร็จ = unitsCloudDone) ก่อนเริ่มซิงก์ทั้งบริษัท — ไม่เกิน SYNC_AFTER_FIRST_SCREEN_MS เผื่อโหลดรถล้ม/ช้ามาก
  *  ไม่มียาร์ดที่เลือก (หน้าเลือกยาร์ดยังเปิดอยู่) หรือไม่ได้ตั้งค่าคลาวด์ → เริ่มทันทีเหมือนเดิม; เรียกซ้ำระหว่างรอ = รวมเป็นครั้งเดียว */
+/** syncCloud's self-heal row count runs at most this often per session (first sync always counts) */
+export const CLOUD_COUNT_INTERVAL_MS = 30 * 60_000
+export function shouldCheckCloudCount(now: number, lastAt: number): boolean {
+  return lastAt === 0 || now - lastAt >= CLOUD_COUNT_INTERVAL_MS
+}
 export const SYNC_AFTER_FIRST_SCREEN_MS = 20_000
 let syncWaiting = false
 export function syncCloudWhenReady(run: () => void, siteId: string | null, waitMs = SYNC_AFTER_FIRST_SCREEN_MS): void {
@@ -949,7 +956,12 @@ export const useTracking = create<TrackingState>()(
         // counted 8 cars In Yard, another 280, in a yard really holding ~2,300.
         // One HEAD count exposes the deficit; being clearly short → full pull.
         // (Margin absorbs writes racing this check; null = can't tell → skip.)
-        if (incremental) {
+        // The count is an exact COUNT over ~62k rows (~0.7 s on the server): run on
+        // every device's minute-sync it was 63% of all database time and drained the
+        // Disk IO budget. A truncated copy is rare — checking once per session start
+        // and then every CLOUD_COUNT_INTERVAL_MS is plenty.
+        if (incremental && shouldCheckCloudCount(startedAt, lastCloudCountAt)) {
+          lastCloudCountAt = startedAt
           const cloudLive = await db.countTrackingRows().catch(() => null)
           if (cloudLive != null && cloudLive - Object.keys(local).length > 20) incremental = false
         }
