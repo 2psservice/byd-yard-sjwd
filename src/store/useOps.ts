@@ -20,6 +20,7 @@ import { seqPlanKey, mergeSeqItems, withPlanDay, withPlanCounts, titlePlanDay } 
 import { groupNo, destPurpose, runGroupPurpose } from '../lib/groupRuns'
 import { awaitingArrival, selfDriveLog, selfDriveOf, type SelfDrive } from '../lib/selfDrive'
 import { tripsOf } from '../lib/tripHistory'
+import { mergeQueueItems, sameItems } from '../lib/queueMerge'
 
 /** Process stage of one vehicle within a station queue (PDI / PM / Wash …).
  *  queued → (driver delivers) at-station → (staff records) checked → (driver returns) done. */
@@ -458,12 +459,51 @@ function applyPending(cloud: WorkQueue[]): WorkQueue[] {
  * between two lots: the first upsert's broadcast triggered a refetch while the
  * second queue was still only local, so everyone pulled a half-applied move.
  */
+/**
+ * Each queue's items as this device last saw them IN THE CLOUD (pulled, pushed, or — on boot — the persisted
+ * copy). pushQueues merges against it (lib/queueMerge): only what THIS device changed since is written, so a
+ * device holding an old copy can no longer wipe cars another device added (15/12 NYB2: 37 → 33 twice).
+ */
+const cloudBase = new Map<string, QueueItem[]>()
+export function markCloudBase(qs: WorkQueue[]) {
+  for (const q of qs) if (q?.id && Array.isArray(q.items)) cloudBase.set(q.id, q.items)
+}
+
+/** Re-read the queues being pushed and fold this device's changes onto the cloud copy. A failed read pushes
+ *  the local copy as before (offline / table missing — nothing better to go on). */
+async function mergeWithCloud(get: () => OpsState, qs: WorkQueue[]): Promise<WorkQueue[]> {
+  let cloud: WorkQueue[] | null = null
+  try { cloud = await db.fetchOpsQueues({ ids: qs.map((q) => q.id) }) } catch { cloud = null }
+  if (!cloud) return qs
+  const byId = new Map(cloud.map((q) => [q.id, q]))
+  const out = qs.map((q) => {
+    const c = byId.get(q.id)
+    if (!c) return q // not in the cloud yet: a new queue
+    const items = mergeQueueItems(cloudBase.get(q.id), q.items, c.items ?? [])
+    return sameItems(items, q.items) ? q : { ...q, items }
+  })
+  const changed = out.filter((q, k) => q !== qs[k])
+  if (changed.length) {
+    // the screen follows the merged copy — unless this device edited the queue again meanwhile
+    const now = new Map(changed.map((q) => [q.id, q]))
+    const was = new Map(qs.map((q) => [q.id, q]))
+    useOps.setState((s) => ({ queues: s.queues.map((x) => (now.has(x.id) && x === was.get(x.id) ? now.get(x.id)! : x)) }))
+  }
+  return out
+}
+
 function pushQueues(get: () => OpsState, ids: string[]) {
-  const qs = ids.map((id) => get().queues.find((x) => x.id === id)).filter((q): q is WorkQueue => !!q)
-  if (!qs.length) return
-  for (const q of qs) pendingPush.set(q.id, q)
-  Promise.all(qs.map((q) => db.upsertOpsQueue(q))).then(
+  const local = ids.map((id) => get().queues.find((x) => x.id === id)).filter((q): q is WorkQueue => !!q)
+  if (!local.length) return
+  for (const q of local) pendingPush.set(q.id, q)
+  let qs = local
+  mergeWithCloud(get, local).then((merged) => {
+    qs = merged
+    for (const [k, q] of merged.entries()) if (pendingPush.get(q.id) === local[k]) pendingPush.set(q.id, q)
+    return Promise.all(merged.map((q) => db.upsertOpsQueue(q)))
+  }).then(
     () => {
+      for (const q of qs) cloudBase.set(q.id, q.items)
       // only clear entries this push owns — a newer edit may have replaced them
       for (const q of qs) if (pendingPush.get(q.id) === q) pendingPush.delete(q.id)
       sendSync('ops')
@@ -1135,7 +1175,9 @@ export const useOps = create<OpsState>()(
           const unseen = ids.filter((id) => !have.has(id) && !got.has(id) && !tombs[id])
           const extra = unseen.length ? await db.fetchOpsQueues({ ids: unseen }) : []
           if (extra === null) return
-          const fresh = applyPending(sanitizeQueues([...changed, ...extra]))
+          const pulled = sanitizeQueues([...changed, ...extra])
+          markCloudBase(pulled)
+          const fresh = applyPending(pulled)
           for (const q of fresh) if (tombs[q.id]) db.deleteOpsQueue(q.id).catch((e) => console.error('[db] re-delete', e))
           const freshById = new Map(fresh.filter((q) => !tombs[q.id]).map((q) => [q.id, q]))
           const live = new Set(ids)
@@ -1151,7 +1193,9 @@ export const useOps = create<OpsState>()(
         if (fetched === null) return // table missing / offline — keep local state
         opsPull.lastFull = opsPull.lastPull = startedAt
         // unconfirmed local writes win over the cloud copy — see pendingPush
-        const all = applyPending(sanitizeQueues(fetched))
+        const pulledAll = sanitizeQueues(fetched)
+        markCloudBase(pulledAll)
+        const all = applyPending(pulledAll)
         const cloud = all.filter((q) => !tombs[q.id])
         // a tombstoned row still in the cloud means an earlier delete never
         // landed (timeout / offline) — finish the job instead of fighting it
@@ -1186,11 +1230,14 @@ export const useOps = create<OpsState>()(
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<OpsState>
         const deleted = p.deleted && typeof p.deleted === 'object' ? pruneTombstones(p.deleted) : {}
+        const restored = sanitizeQueues(p.queues).filter((q) => !deleted[q.id])
+        // the persisted copy is the last cloud state this device knew — the base its first pushes merge against
+        markCloudBase(restored)
         return {
           ...current, ...p,
           // drop a deleted queue on boot too — the persisted copy is exactly
           // what used to bring it back before the cloud pull had a chance
-          queues: sanitizeQueues(p.queues).filter((q) => !deleted[q.id]),
+          queues: restored,
           closed: p.closed && typeof p.closed === 'object' ? p.closed : {},
           dismissed: p.dismissed && typeof p.dismissed === 'object' ? p.dismissed : {},
           deleted,
