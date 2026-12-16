@@ -198,24 +198,44 @@ describe('Self drive queue', () => {
     const id = ops.useOps.getState().createTypedQueue('SELFDRIVE', 'Self drive → RAYONG #2(72Rai)', 'admin', 'R1', 'selfdrive:R2')
     ops.useOps.getState().addVins(id, [V])
     move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: { photo: '', km: '', soc: '', tire: {} } })
+    const outAt = Date.now()
     ops.useOps.getState().setDriving(id, V, 'driver A')
     const item = () => ops.useOps.getState().queues.find((x) => x.id === id)!.items[0]
     expect(item().drivingBy).toBe('driver A')
     vi.setSystemTime(new Date('2026-12-09T03:40:00Z'))
-    ops.useOps.getState().selfDriveDelivered(V, 'driver A')
+    ops.useOps.getState().selfDriveDelivered(V, 'R2', outAt, 'driver A')
     expect(item()).toMatchObject({ deliveredBy: 'driver A', deliveredAt: new Date('2026-12-09T03:40:00Z').getTime() })
     expect(item().drivingBy).toBeUndefined()
     // the destination's gate receiving it afterwards does not rewrite it
     vi.setSystemTime(new Date('2026-12-09T04:00:00Z'))
-    ops.useOps.getState().selfDriveDelivered(V, 'gate B')
+    ops.useOps.getState().selfDriveDelivered(V, 'R2', outAt, 'gate B')
     expect(item()).toMatchObject({ deliveredBy: 'driver A', deliveredAt: new Date('2026-12-09T03:40:00Z').getTime() })
+  })
+
+  it('16/12 an arrival stamps only THIS drive: not a queue to another yard, not an older trip of the same car', async () => {
+    const { ops } = await setup()
+    const st = ops.useOps.getState()
+    const old = st.createTypedQueue('SELFDRIVE', 'old trip → R2', 'admin', 'R1', 'selfdrive:R2')
+    st.addVins(old, [V])
+    const other = st.createTypedQueue('SELFDRIVE', 'to R1', 'admin', 'R2', 'selfdrive:R1')
+    st.addVins(other, [V])
+    const tick = (id: string, at: number) => ops.useOps.setState((s) => ({ queues: s.queues.map((q) => q.id === id ? { ...q, items: q.items.map((i) => ({ ...i, done: true, gatedOut: true, doneAt: at })) } : q) }))
+    tick(old, Date.now() - 7 * 86400_000) // last week's drive, no arrival recorded
+    tick(other, Date.now())
+    const today = st.createTypedQueue('SELFDRIVE', 'today → R2', 'admin', 'R1', 'selfdrive:R2')
+    st.addVins(today, [V]); tick(today, Date.now())
+    ops.useOps.getState().selfDriveDelivered(V, 'R2', Date.now(), 'driver A')
+    const item = (id: string) => ops.useOps.getState().queues.find((x) => x.id === id)!.items[0]
+    expect(item(today).deliveredBy).toBe('driver A')
+    expect(item(old).deliveredAt).toBeUndefined()
+    expect(item(other).deliveredAt).toBeUndefined()
   })
 
   it('16/12 a car still waiting in the queue is not marked as arrived', async () => {
     const { ops } = await setup()
     const id = ops.useOps.getState().createTypedQueue('SELFDRIVE', 'Self drive → RAYONG #2(72Rai)', 'admin', 'R1', 'selfdrive:R2')
     ops.useOps.getState().addVins(id, [V])
-    ops.useOps.getState().selfDriveDelivered(V, 'someone')
+    ops.useOps.getState().selfDriveDelivered(V, 'R2', Date.now(), 'someone')
     expect(ops.useOps.getState().queues.find((x) => x.id === id)!.items[0].deliveredAt).toBeUndefined()
   })
 

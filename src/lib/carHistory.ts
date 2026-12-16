@@ -183,7 +183,8 @@ export function buildEventLog(
   for (const q of queues) {
     const item = q.items.find((i) => i.vin === vin)
     if (!item) continue
-    if (item.deliveredAt) log.push({ at: item.deliveredAt, by: item.deliveredBy || '—', station: q.name, text: `นำรถเข้าสถานี ${q.name}${item.fromSlot ? ` (จาก ${item.fromSlot})` : ''}` })
+    // a Self drive queue's delivery is the drive's arrival at the other yard (16/12), not a station
+    if (item.deliveredAt) log.push({ at: item.deliveredAt, by: item.deliveredBy || '—', station: q.name, text: q.kind?.startsWith('selfdrive:') || item.toSite ? `Self drive ถึงปลายทาง · ${q.name}` : `นำรถเข้าสถานี ${q.name}${item.fromSlot ? ` (จาก ${item.fromSlot})` : ''}` })
     if (item.checkedAt) log.push({ at: item.checkedAt, by: item.checkedBy || '—', station: q.name, text: `ตรวจสอบที่ ${q.name} · ผล ${item.result ?? '—'}`, accent: item.result === 'NG' ? '#dc2626' : '#16a34a' })
     if (item.returnedAt) log.push({ at: item.returnedAt, by: item.returnedBy || '—', station: q.name, text: 'นำรถกลับเข้าจอด' })
     else if (item.doneAt && !item.checkedAt) {
