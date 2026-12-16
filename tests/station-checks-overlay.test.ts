@@ -26,8 +26,18 @@ describe('overlayShared — newest value wins (sheet vs station_checks)', () => 
     expect(overlayShared(r, { 'Final Status': { value: '', at: T('2026-12-06T00:00:00Z') } }).cells['Final Status']).toBe('')
     expect(overlayShared(r, { 'Final Status': { value: '', at: T('2026-12-04T00:00:00Z') } }).cells['Final Status']).toBe('OK')
   })
-  it('sheet value with no event and a different table value → table wins (sheet time unknown)', () => {
-    expect(overlayShared(row({ '% SOC': '40' }), { '% SOC': { value: '55', at: T('2026-10-01T00:00:00Z') } }).cells['% SOC']).toBe('55')
+  it('sheet value with no event → the row time stands in (imports / SQL fixes set updated_at)', () => {
+    // row.updatedAt = 1 Dec: an older table value loses, a newer one wins
+    expect(overlayShared(row({ '% SOC': '40' }), { '% SOC': { value: '55', at: T('2026-10-01T00:00:00Z') } }).cells['% SOC']).toBe('40')
+    expect(overlayShared(row({ '% SOC': '40' }), { '% SOC': { value: '55', at: T('2026-12-02T00:00:00Z') } }).cells['% SOC']).toBe('55')
+  })
+  it('a SQL fix (no history line, newer row time) beats an older table value', () => {
+    const r = { ...row({ 'Final Status': 'OK' }, [{ at: T('2026-11-01T00:00:00Z'), by: 'a', field: 'Final Status', from: '', to: 'NG' }]), updatedAt: T('2026-12-10T00:00:00Z') }
+    expect(overlayShared(r, { 'Final Status': { value: 'NG', at: T('2026-11-01T00:00:00Z') } }).cells['Final Status']).toBe('OK')
+  })
+  it('a from=to scan marker that recorded another value does not make a blank sheet "newer"', () => {
+    const r = row({ PM1: '' }, [{ at: T('2026-12-15T00:00:00Z'), by: 'a', field: 'PM1', from: '10/11/2026', to: '10/11/2026', src: 'scan' }])
+    expect(overlayShared(r, { PM1: { value: '10/11/2026', at: T('2026-11-10T00:00:00Z') } }).cells.PM1).toBe('10/11/2026')
   })
   it('table value with no time never overrides a sheet value', () => {
     expect(overlayShared(row({ '% SOC': '40' }), { '% SOC': { value: '55', at: 0 } }).cells['% SOC']).toBe('40')

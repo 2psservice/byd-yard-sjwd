@@ -66,6 +66,24 @@ function lastEvent(row: TrackRow, key: string): RowEvent | undefined {
 export const sharedEventAt = (row: TrackRow, key: string): number => lastEvent(row, key)?.at ?? 0
 
 /**
+ * "ค่าในชีตตอนนี้" ได้มาเมื่อไร — บรรทัดประวัติล่าสุดของช่องนี้ที่ to ตรงกับค่าปัจจุบัน
+ * (บรรทัด from=to ของ logScan ที่จดค่าอื่นไว้จึงไม่นับ) · ไม่มีบรรทัดตรง แต่ช่องมีค่า = ค่ามาทางอื่น
+ * (นำเข้า / แก้ด้วย SQL ซึ่งตั้ง updated_at) → ใช้เวลาแถว · ช่องว่างและไม่มีบรรทัดตรง = 0 (ให้ตารางเติม)
+ */
+export function sheetValueAt(row: TrackRow, key: string): number {
+  const cur = (row.cells[key] ?? '').trim()
+  const h = row.history
+  if (h?.length) {
+    const label = labelFor(key)
+    for (let i = h.length - 1; i >= 0; i--) {
+      const e = h[i]
+      if ((e.field === key || e.field === label) && (e.to ?? '').trim() === cur) return e.at
+    }
+  }
+  return cur ? row.updatedAt ?? 0 : 0
+}
+
+/**
  * ช่องร่วมที่เปลี่ยนไปจากครั้งก่อน (prev = ลายเซ็นที่เครื่องนี้รู้ · ไม่มี = ถือว่าทุกช่องที่มีค่า
  * เป็นของใหม่) · ช่องที่ถูกล้างเป็นว่างส่งเป็น value '' เพื่อให้ตารางตามชีต
  */
@@ -128,7 +146,7 @@ const overlayCache = new WeakMap<TrackRow, { entries: SharedEntries | undefined;
 /**
  * แถวสำหรับแสดงผล/ตัดสินใจ: ช่องร่วมเป็น "ค่าใหม่สุด" ระหว่างชีตกับตาราง (ผู้ใช้เลือก 16 ธ.ค.)
  * - ตารางเขียนหลังบรรทัดประวัติล่าสุดของช่องนั้นในชีต → ใช้ค่าตาราง (รวมค่าว่าง = ถูกล้าง)
- * - เวลาเท่ากัน → ชีต (คือการเขียนเดียวกันที่สะท้อนไปตาราง) · ชีตไม่มีประวัติ = เวลาไม่รู้ → ตารางชนะ
+ * - เวลาเท่ากัน → ชีต (คือการเขียนเดียวกันที่สะท้อนไปตาราง) · เวลาของชีต = sheetValueAt
  * - ตารางไม่รู้เวลา → ใช้เฉพาะเติมช่องที่ชีตว่าง
  * คืน object เดิมเมื่อไม่มีอะไรเปลี่ยน
  */
@@ -145,7 +163,7 @@ export function overlayShared(row: TrackRow, entries: SharedEntries | undefined)
     if (tv === sv) continue
     let take: boolean
     if (!t.at) take = !sv
-    else take = t.at > sharedEventAt(row, key)
+    else take = t.at > sheetValueAt(row, key)
     if (take) (patch ??= {})[key] = tv
   }
   const out = patch ? { ...row, cells: { ...row.cells, ...patch } } : row

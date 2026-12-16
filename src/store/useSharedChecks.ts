@@ -61,7 +61,9 @@ export async function pullSharedChanges(): Promise<void> {
   try {
     const { items, maxUpdated } = await db.fetchStationChecksSince(watermark - SKEW_MS)
     ingestShared(items.filter((i) => requested.has(i.vin)))
-    if (maxUpdated > watermark) watermark = maxUpdated
+    // updated_at มาจากนาฬิกาเครื่องที่เขียน (ตารางไม่มี trigger) — เครื่องที่นาฬิกาเดินเร็วต้องไม่ดันจุดเริ่มเลยเวลาจริงไป
+    const next = Math.min(maxUpdated, Date.now())
+    if (next > watermark) watermark = next
   } catch { /* ครั้งหน้าลองใหม่จากจุดเดิม */ }
 }
 

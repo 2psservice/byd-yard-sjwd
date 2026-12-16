@@ -1661,30 +1661,32 @@ export async function fetchStationChecksByVins(vins: string[]): Promise<StationC
   return out
 }
 
-/** ช่องร่วมที่เปลี่ยนหลังเวลา since (ms) — ดึงส่วนต่างตามรอบซิงก์ (ขั้น 1b) · คืนพร้อม updated_at ล่าสุด */
+/** ช่องร่วมที่เปลี่ยนหลังเวลา since (ms) — ดึงส่วนต่างตามรอบซิงก์ (ขั้น 1b) · คืนพร้อม updated_at ล่าสุด
+ *  ไล่หน้าแบบ keyset (updated_at, vin, key) — SQL แก้ทีละมากทำให้หลายพันช่องมีเวลาเดียวกันได้ */
 export async function fetchStationChecksSince(since: number): Promise<{ items: StationCheck[]; maxUpdated: number }> {
   if (!isConfigured()) return { items: [], maxUpdated: since }
   const items: StationCheck[] = []
   let maxUpdated = since
-  let cursor = new Date(since).toISOString()
-  // keyset ตาม updated_at (+ vin,key กันหน้าซ้ำเมื่อเวลาเท่ากัน — ใช้ gte แล้วข้ามที่เห็นแล้ว)
-  const seen = new Set<string>()
-  for (let guard = 0; guard < 50; guard++) {
-    const { data, error } = await supabase.from('station_checks').select('vin, key, value, at, by, src, site_id, updated_at')
-      .gte('updated_at', cursor).order('updated_at').order('vin').order('key').limit(1000)
+  let cur: { u: string; vin: string; key: string } | null = null
+  const sinceIso = new Date(since).toISOString()
+  for (let guard = 0; guard < 200; guard++) {
+    let q: any = supabase.from('station_checks').select('vin, key, value, at, by, src, site_id, updated_at')
+    if (!cur) q = q.gt('updated_at', sinceIso)
+    else {
+      const k = (v: string) => `"${v.replace(/"/g, '\\"')}"`
+      q = q.or(`updated_at.gt.${k(cur.u)},and(updated_at.eq.${k(cur.u)},vin.gt.${k(cur.vin)}),and(updated_at.eq.${k(cur.u)},vin.eq.${k(cur.vin)},key.gt.${k(cur.key)})`)
+    }
+    const { data, error } = await q.order('updated_at').order('vin').order('key').limit(1000)
     if (error) { console.error('[db] fetchStationChecksSince', error); throw error }
     const batch = (data ?? []) as DbStationCheck[]
-    let fresh = 0
     for (const r of batch) {
-      const id = `${r.vin}\u0000${r.key}\u0000${r.updated_at}`
-      if (seen.has(id)) continue
-      seen.add(id); fresh++
       items.push({ vin: r.vin, key: r.key, value: r.value ?? '', at: r.at ? new Date(r.at).getTime() : undefined, by: r.by ?? undefined, src: r.src ?? undefined, site: r.site_id ?? undefined })
       const u = r.updated_at ? new Date(r.updated_at).getTime() : 0
       if (u > maxUpdated) maxUpdated = u
     }
-    if (batch.length < 1000 || !fresh) break
-    cursor = batch[batch.length - 1].updated_at ?? cursor
+    if (batch.length < 1000) break
+    const last = batch[batch.length - 1]
+    cur = { u: last.updated_at ?? sinceIso, vin: last.vin, key: last.key }
   }
   return { items, maxUpdated }
 }

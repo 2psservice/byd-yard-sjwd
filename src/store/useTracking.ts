@@ -54,7 +54,7 @@ import { CAR_STATUS_ORDER, CAR_STATUS_KEY, CAR_STATUS_SET_AT_KEY, CAR_STATUS_SET
 import type { Site, Unit } from '../types'
 import { hasOpenBodyDefect } from '../lib/damageLabel'
 import { overlayInspection } from '../lib/inspectionStatus'
-import { useSharedChecks, ensureSharedFor, ingestShared, pullSharedChanges } from './useSharedChecks'
+import { useSharedChecks, ensureSharedFor, pullSharedChanges } from './useSharedChecks'
 import { overlayShared } from '../lib/stationChecks'
 import type { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/supabase-js'
 
@@ -241,10 +241,7 @@ function pushSharedCells(rows: TrackRow[]): void {
   const snapshot = new Map<string, Record<string, string>>()
   for (const r of rows) if (touched.has(r.vin)) snapshot.set(r.vin, sharedCellsOf(r))
   db.upsertStationChecks(delta)
-    .then(() => {
-      for (const [vin, sig] of snapshot) { sharedKnown.set(vin, sig); failedShared.delete(vin) }
-      ingestShared(delta) // ค่าที่เพิ่งเขียนเป็นค่าตารางล่าสุดด้วย — ไม่ต้องรอรอบดึงส่วนต่าง
-    })
+    .then(() => { for (const [vin, sig] of snapshot) { sharedKnown.set(vin, sig); failedShared.delete(vin) } })
     .catch(() => { for (const vin of touched) failedShared.add(vin) })
   if (import.meta.env.DEV) {
     const w = window as unknown as { __stationChecksSent?: { vin: string; key: string; value: string }[] }
@@ -259,7 +256,15 @@ function loadSharedForSite(siteId: string): void {
   for (const r of Object.values(useTracking.getState().rows)) {
     if (siteWorksWith(r, siteId, sites) && deriveCarStatus(r.cells) !== 'Gate-out') vins.push(r.vin)
   }
-  void ensureSharedFor(vins)
+  void ensureSharedFor(vins).then(() => loadMark(`shared-done ${vins.length}`))
+}
+/** แถวที่เพิ่งมาจากคลาวด์: ขอค่าตารางเฉพาะคันที่อยู่ยาร์ดที่เลือกและยังไม่ออก (คันที่ขอแล้วถูกข้ามใน ensureSharedFor) */
+function loadSharedForRows(rows: TrackRow[]): void {
+  const siteId = useYard.getState().currentSite
+  if (!siteId || !rows.length) return
+  const { sites } = useYard.getState()
+  const vins = rows.filter((r) => siteWorksWith(r, siteId, sites) && deriveCarStatus(r.cells) !== 'Gate-out').map((r) => r.vin)
+  if (vins.length) void ensureSharedFor(vins)
 }
 
 /** A car that no longer exists must not keep sitting in a station's work queue.
@@ -1101,7 +1106,7 @@ export const useTracking = create<TrackingState>()(
         loadMark('sync-done')
         cloudSyncedOnce = true
         void pullSharedChanges() // ช่องร่วมที่ยาร์ดอื่น/เครื่องอื่นเขียนตั้งแต่รอบก่อน
-        { const cs = useYard.getState().currentSite; if (cs) loadSharedForSite(cs) } // รถที่เพิ่งเข้ายาร์ด (ขอเฉพาะคันใหม่)
+        loadSharedForRows(pull) // รถที่เพิ่งเข้ายาร์ด/เพิ่งเปลี่ยน (ขอเฉพาะคันใหม่)
         // a full run has now seen — and cleaned — every row; don't force another
         if (!incremental) set({ sysHistoryPurged: SYS_HISTORY_PURGE_V })
         // occasionally clear tombstones older than 30 days so the table stays lean
@@ -2075,7 +2080,7 @@ export const useTracking = create<TrackingState>()(
           }
           return adopted ? { rows } : s
         })
-        if (fresh.length) { seedShared(fresh); idbBulkPut(fresh).catch(() => {}) }
+        if (fresh.length) { seedShared(fresh); idbBulkPut(fresh).catch(() => {}); loadSharedForRows(fresh) }
         return adopted
       },
 
