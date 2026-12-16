@@ -3266,15 +3266,20 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
   // on an older build (or the destination's gate) may have ended the drive without recording it on the queue.
   // Their real state is read from the cloud: once when the queue is opened, then every 2 minutes while it is open.
   const [cloudRows, setCloudRows] = useState<Map<string, { site: string | null; cells: Record<string, string> }>>(() => new Map())
-  const listRef = useRef({ queues, rowByVin })
-  listRef.current = { queues, rowByVin }
+  const listRef = useRef({ queues, rowByVin, cloudRows })
+  listRef.current = { queues, rowByVin, cloudRows }
   useEffect(() => {
     if (!openId) return
     let alive = true
     const read = async () => {
+      // not while the phone is locked / the app is in the background — the list is not being looked at
+      if (document.visibilityState === 'hidden') return
       const q = listRef.current.queues.find(x => x.id === openId)
       if (!q || !isSelfDriveQueue(q)) return
-      const vins = q.items.filter(i => i.done && !listRef.current.rowByVin.has(i.vin)).map(i => i.vin)
+      // a car already read as arrived for this drive is not read again
+      const known = listRef.current.cloudRows
+      const vins = q.items.filter(i => i.done && !listRef.current.rowByVin.has(i.vin)
+        && !(known.get(i.vin) && sdStateFromRow(i, known.get(i.vin)!.cells)?.state === 'parked')).map(i => i.vin)
       if (!vins.length) return
       const got = await fetchTrackingCellsByVins(vins)
       if (!alive || !got) return
