@@ -42,7 +42,7 @@ import { MasterCombo } from '../components/MasterCombo'
 import { MeasurementField, TirePressureField, TIRE_WHEELS, TIRE_LABEL, joinTirePressure } from '../components/MeasurementField'
 import { DashCapture } from '../components/DashCapture'
 import { SelfDrivePanel, blankSelfDrive, selfDriveReady, type SelfDriveForm } from '../components/SelfDrivePanel'
-import { SdDriveTimes, SdRoadPage, SdStartPage, SdStepPage, useShortScreen } from '../components/SelfDriveSteps'
+import { SdDriveTimes, SdRoadPage, SdStartPage, SdStepPage, driveMins, useShortScreen } from '../components/SelfDriveSteps'
 import { arriveCells, awaitingArrival, departCells, drivenInAwaitingGate, openDriveMark, selfDriveOf, SD } from '../lib/selfDrive'
 import { FINAL_CHECK_TABS, realDefects, accessoryEntries } from '../lib/finalCheckList'
 import { yardLocCode, yardLocFull, blockCode, byYardLocation, LAST_LOCATION_KEY, parseYardLocCode } from '../lib/groupingImport'
@@ -559,7 +559,7 @@ function StagePill({ stage, drivingBy, atStation }: { stage: QueueStage; driving
 
 /** A car of a Self drive queue on the Driver list (16/12): still to drive · who is driving it · left (no arrival
  *  recorded) · who drove it there */
-type SdListState = { state: 'wait' } | { state: 'driving' | 'left' | 'parked'; by?: string; at?: number }
+type SdListState = { state: 'wait' } | { state: 'driving' | 'left' | 'parked'; by?: string; at?: number; /** when it left (Gate-out) */ outAt?: number }
 const SD_LIST_KEEP_MS = 12 * 3600_000
 /** what the car's own record (read from the cloud) says about THIS queue's drive: arrived (the driver's ถึงแล้ว, or
  *  the destination's Gate-in) · still on the road · null = no drive of this queue on it (keep the queue's view) */
@@ -571,11 +571,11 @@ function sdStateFromRow(i: QueueItem, cells: Record<string, string>, destName?: 
   const yardKey = (x: string) => x.toLowerCase().replace(/\s+/g, '')
   if (destName && d.to && yardKey(d.to) !== yardKey(destName)) return null
   if (i.doneAt && d.outAt > i.doneAt + 30 * 60_000) return null
-  if (d.inAt && d.inAt >= d.outAt) return { state: 'parked', by: i.deliveredBy || d.driver, at: i.deliveredAt ?? d.inAt }
-  if (awaitingArrival(cells)) return { state: 'driving', by: i.drivingBy || d.driver, at: i.drivingAt ?? d.outAt }
+  if (d.inAt && d.inAt >= d.outAt) return { state: 'parked', by: i.deliveredBy || d.driver, at: i.deliveredAt ?? d.inAt, outAt: d.outAt }
+  if (awaitingArrival(cells)) return { state: 'driving', by: i.drivingBy || d.driver, at: i.drivingAt ?? d.outAt, outAt: d.outAt }
   // received at the other yard with no arrival on the drive (a gate on an older build)
   const inAt = Number(cells['Gate In Time']) || 0
-  if (deriveCarStatus(cells) !== 'Pre Gate-in' && inAt >= d.outAt) return { state: 'parked', by: i.deliveredBy || d.driver, at: inAt }
+  if (deriveCarStatus(cells) !== 'Pre Gate-in' && inAt >= d.outAt) return { state: 'parked', by: i.deliveredBy || d.driver, at: inAt, outAt: d.outAt }
   return null
 }
 /** someone pressed เริ่มขับ and has not arrived yet — a mark older than 12 h is a drive left open, not a drive */
@@ -583,8 +583,9 @@ const sdDriving = (i: QueueItem) => !!i.drivingBy && Date.now() - (i.drivingAt ?
   && !(i.deliveredAt && i.deliveredAt >= (i.drivingAt ?? 0))
 function SdListPill({ sd }: { sd: SdListState }) {
   const hhmm = (t?: number) => (t ? new Date(t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '')
-  const s = sd.state === 'driving' ? { text: `กำลังขับ${sd.by ? ` · ${sd.by}` : ''}`, sub: sd.at ? `ออก ${hhmm(sd.at)}` : '', bg: 'rgba(37,99,235,0.12)', fg: '#2563eb' }
-    : sd.state === 'parked' ? { text: `จอดแล้ว${sd.by ? ` · ${sd.by}` : ''}`, sub: sd.at ? `ถึง ${hhmm(sd.at)}` : '', bg: 'rgba(22,163,74,0.12)', fg: '#16a34a' }
+  // the times are on the row's own line (SdListTimes) — the pill keeps the state and the driver
+  const s = sd.state === 'driving' ? { text: `กำลังขับ${sd.by ? ` · ${sd.by}` : ''}`, sub: '', bg: 'rgba(37,99,235,0.12)', fg: '#2563eb' }
+    : sd.state === 'parked' ? { text: `จอดแล้ว${sd.by ? ` · ${sd.by}` : ''}`, sub: '', bg: 'rgba(22,163,74,0.12)', fg: '#16a34a' }
     : sd.state === 'left' ? { text: 'ออกแล้ว', sub: sd.at ? `ออก ${hhmm(sd.at)}` : '', bg: 'rgba(100,116,139,0.12)', fg: '#475569' }
     : { text: 'รอขับ', sub: '', bg: 'var(--chip)', fg: 'var(--muted)' }
   return (
@@ -592,6 +593,25 @@ function SdListPill({ sd }: { sd: SdListState }) {
       <span className="badge text-[10px] mt-0.5 inline-block max-w-[170px] clip" data-sd-pill={sd.state} style={{ background: s.bg, color: s.fg }}>{s.text}</span>
       {s.sub && <div className="text-[10px] mt-0.5 tabular" style={{ color: 'var(--muted)' }}>{s.sub}</div>}
     </>
+  )
+}
+
+/** 16/12 (admin): "สมชาย เวลาออก 10.00 เวลาจอด 10.30 เดินทาง 30 นาที" — the drive's times on a driven car's row */
+function SdListTimes({ sd, now }: { sd: SdListState; now: number }) {
+  if (sd.state !== 'driving' && sd.state !== 'parked') return null
+  const hhmm = (t?: number) => (t ? new Date(t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '—')
+  const out = sd.outAt ?? (sd.state === 'driving' ? sd.at : undefined)
+  const end = sd.state === 'parked' ? sd.at : now
+  return (
+    <div className="text-[11px] mt-1 flex items-center gap-x-2 gap-y-0.5 flex-wrap tabular" data-sd-list-times style={{ color: 'var(--muted)' }}>
+      <span>ออก <b style={{ color: 'var(--text)' }}>{hhmm(out)}</b></span>
+      {sd.state === 'parked' && <span>จอด <b style={{ color: 'var(--text)' }}>{hhmm(sd.at)}</b></span>}
+      {out && end && end >= out && (
+        <span style={{ color: sd.state === 'parked' ? '#16a34a' : '#2563eb' }} className="font-semibold">
+          {sd.state === 'parked' ? 'เดินทาง' : 'ขับมาแล้ว'} {driveMins(out, end)}
+        </span>
+      )}
+    </div>
   )
 }
 
@@ -3267,6 +3287,7 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
   const [openId, setOpenId] = useState<string | null>(null)
   const rowByVin = useMemo(() => new Map(trackingRows.map(r => [r.vin, r])), [trackingRows])
   const unitByVin = useMemo(() => new Map(units.map(u => [u.vin, u])), [units])
+  const listNow = Date.now() // "ขับมาแล้ว N นาที" of a car on the road — as of this render
   // 16/12: the cars of an open Self drive queue that have left — this yard no longer holds their rows, and a phone
   // on an older build (or the destination's gate) may have ended the drive without recording it on the queue.
   // Their real state is read from the cloud: once when the queue is opened, then every 2 minutes while it is open.
@@ -3317,10 +3338,12 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
           // way, or it arrived before the queue kept who drove it) — never called parked without that record
           // the cloud's copy only for a car not back in this yard (back here = this yard's own row decides)
           const cloud = sdq && !row ? cloudRows.get(i.vin) : undefined
+          const fromCloud = cloud ? sdStateFromRow(i, cloud.cells, sdDestName) : null
+          const cloudOut = fromCloud && fromCloud.state !== 'wait' ? fromCloud.outAt : undefined
           const sd: SdListState | undefined = !sdq ? undefined
             : toDrive(i) ? { state: 'wait' }
-            : i.deliveredAt && !sdDriving(i) ? { state: 'parked', by: i.deliveredBy, at: i.deliveredAt }
-            : (cloud && sdStateFromRow(i, cloud.cells, sdDestName))
+            : i.deliveredAt && !sdDriving(i) ? { state: 'parked', by: i.deliveredBy, at: i.deliveredAt, outAt: cloudOut ?? i.doneAt }
+            : fromCloud
               ?? (sdDriving(i) ? { state: 'driving', by: i.drivingBy, at: i.drivingAt }
                 : { state: 'left', at: i.doneAt })
           return {
@@ -3382,6 +3405,7 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
                     <div className="flex-1 min-w-0">
                       <div className="vin text-[12.5px] font-bold clip" style={{ color: item.sd.state === 'driving' ? undefined : 'var(--muted)' }}>{item.vin}</div>
                       <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>{item.model}</div>
+                      <SdListTimes sd={item.sd} now={listNow} />
                     </div>
                     <div className="text-right shrink-0">
                       <SdListPill sd={item.sd} />
