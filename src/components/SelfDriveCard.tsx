@@ -33,7 +33,7 @@ export function SelfDriveList({ cells, carColor, trips }: { cells?: Record<strin
         <div className="text-[12.5px] font-bold" style={{ color: 'var(--muted)' }}>Self drive ทั้งหมด {drives.length} ครั้ง · ล่าสุดอยู่บน</div>
       )}
       {drives.map((d, i) => (
-        <SelfDriveCard key={`${d.outAt ?? ''}|${d.inAt ?? ''}|${i}`} drive={d} carColor={carColor} trips={trips} live={awaitingArrival(cells)}
+        <SelfDriveCard key={`${d.outAt ?? ''}|${d.inAt ?? ''}|${i}`} drive={d} carColor={carColor} trips={trips} live={awaitingArrival(cells)} model={cells?.['Model name'] || cells?.['Model']}
           no={drives.length > 1 ? drives.length - i : undefined}
           open={open[i] ?? i === 0} onToggle={drives.length > 1 ? () => setOpen((o) => ({ ...o, [i]: !(o[i] ?? i === 0) })) : undefined} />
       ))}
@@ -41,8 +41,10 @@ export function SelfDriveList({ cells, carColor, trips }: { cells?: Record<strin
   )
 }
 
-export function SelfDriveCard({ drive: d, carColor, trips, no, open = true, onToggle, live = true }: {
+export function SelfDriveCard({ drive: d, carColor, trips, no, open = true, onToggle, live = true, model }: {
   drive: SelfDrive | null; carColor?: string; trips?: Trip[]
+  /** the car's model — its tyre range (WI-OP-02: DOLPHIN 280–310 kPa, the others 300–350) */
+  model?: string
   /** the car is on the road right now (a drive with no arrival that is NOT live was cancelled / received another way) */
   live?: boolean
   /** "ครั้งที่ N" when the car has more than one */
@@ -74,7 +76,7 @@ export function SelfDriveCard({ drive: d, carColor, trips, no, open = true, onTo
       {at ? (
         <div className="flex flex-col md:flex-row gap-3 p-3 pt-2">
           <CarReadings tone="dark" className="w-full md:w-[270px] shrink-0"
-            cells={{ '% SOC': soc != null ? String(soc) : '', Mileage: km != null ? String(km) : '', 'Tire Pressure': tire ?? '' }}>
+            cells={{ '% SOC': soc != null ? String(soc) : '', Mileage: km != null ? String(km) : '', 'Tire Pressure': tire ?? '', 'Model name': model ?? '' }}>
             <CarTopView color={carColor} width={78} />
           </CarReadings>
           <div className="flex-1 min-w-0 flex flex-col">
