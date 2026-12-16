@@ -11,7 +11,7 @@ import {
   CheckCircle2, XCircle, AlertTriangle, Navigation, Clock,
   User, RefreshCw, Plus, Trash2,
   ArrowRight, Zap, Hand, X, Camera, Pencil, Gauge, Route, Crosshair,
-  LogOut, MapPin, ClipboardList, ListChecks, Copy, Check, Images, Sparkles, Download, BatteryCharging, CalendarDays, ChevronRight,
+  LogOut, MapPin, ClipboardList, ListChecks, Copy, Check, Images, Sparkles, Download, BatteryCharging, CalendarDays, ChevronRight, BarChart3,
 } from 'lucide-react'
 import { dateKey as dayKeyOf } from '../lib/dayKey'
 import { seqPlanDay } from '../lib/seqPlan'
@@ -42,7 +42,8 @@ import { MasterCombo } from '../components/MasterCombo'
 import { MeasurementField, TirePressureField, TIRE_WHEELS, TIRE_LABEL, joinTirePressure } from '../components/MeasurementField'
 import { DashCapture } from '../components/DashCapture'
 import { SelfDrivePanel, blankSelfDrive, selfDriveReady, type SelfDriveForm } from '../components/SelfDrivePanel'
-import { SdDriveTimes, SdRoadPage, SdStartPage, SdStepPage, useShortScreen } from '../components/SelfDriveSteps'
+import { SdDriveTimes, SdRoadPage, SdStartPage, SdStepPage, driveMins, useShortScreen } from '../components/SelfDriveSteps'
+import { sdRunStats, type SdListState } from '../lib/selfDriveStats'
 import { arriveCells, awaitingArrival, departCells, drivenInAwaitingGate, openDriveMark, selfDriveOf, SD } from '../lib/selfDrive'
 import { FINAL_CHECK_TABS, realDefects, accessoryEntries } from '../lib/finalCheckList'
 import { yardLocCode, yardLocFull, blockCode, byYardLocation, LAST_LOCATION_KEY, parseYardLocCode } from '../lib/groupingImport'
@@ -559,7 +560,6 @@ function StagePill({ stage, drivingBy, atStation }: { stage: QueueStage; driving
 
 /** A car of a Self drive queue on the Driver list (16/12): still to drive · who is driving it · left (no arrival
  *  recorded) · who drove it there */
-type SdListState = { state: 'wait' } | { state: 'driving' | 'left' | 'parked'; by?: string; at?: number }
 const SD_LIST_KEEP_MS = 12 * 3600_000
 /** what the car's own record (read from the cloud) says about THIS queue's drive: arrived (the driver's ถึงแล้ว, or
  *  the destination's Gate-in) · still on the road · null = no drive of this queue on it (keep the queue's view) */
@@ -570,12 +570,13 @@ function sdStateFromRow(i: QueueItem, cells: Record<string, string>, destName?: 
   // ticked at its Gate-out — a later drive of the same car (another queue, another yard) overwrites those cells
   const yardKey = (x: string) => x.toLowerCase().replace(/\s+/g, '')
   if (destName && d.to && yardKey(d.to) !== yardKey(destName)) return null
-  if (i.doneAt && d.outAt > i.doneAt + 30 * 60_000) return null
-  if (d.inAt && d.inAt >= d.outAt) return { state: 'parked', by: i.deliveredBy || d.driver, at: i.deliveredAt ?? d.inAt }
-  if (awaitingArrival(cells)) return { state: 'driving', by: i.drivingBy || d.driver, at: i.drivingAt ?? d.outAt }
+  // (a drive started again after a cancelled one: its start is the item's drivingAt, not the first Gate-out)
+  if (i.doneAt && d.outAt > Math.max(i.doneAt, i.drivingAt ?? 0) + 30 * 60_000) return null
+  if (d.inAt && d.inAt >= d.outAt) return { state: 'parked', by: i.deliveredBy || d.driver, at: i.deliveredAt ?? d.inAt, outAt: d.outAt }
+  if (awaitingArrival(cells)) return { state: 'driving', by: i.drivingBy || d.driver, at: i.drivingAt ?? d.outAt, outAt: d.outAt }
   // received at the other yard with no arrival on the drive (a gate on an older build)
   const inAt = Number(cells['Gate In Time']) || 0
-  if (deriveCarStatus(cells) !== 'Pre Gate-in' && inAt >= d.outAt) return { state: 'parked', by: i.deliveredBy || d.driver, at: inAt }
+  if (deriveCarStatus(cells) !== 'Pre Gate-in' && inAt >= d.outAt) return { state: 'parked', by: i.deliveredBy || d.driver, at: inAt, outAt: d.outAt }
   return null
 }
 /** someone pressed เริ่มขับ and has not arrived yet — a mark older than 12 h is a drive left open, not a drive */
@@ -583,8 +584,9 @@ const sdDriving = (i: QueueItem) => !!i.drivingBy && Date.now() - (i.drivingAt ?
   && !(i.deliveredAt && i.deliveredAt >= (i.drivingAt ?? 0))
 function SdListPill({ sd }: { sd: SdListState }) {
   const hhmm = (t?: number) => (t ? new Date(t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '')
-  const s = sd.state === 'driving' ? { text: `กำลังขับ${sd.by ? ` · ${sd.by}` : ''}`, sub: sd.at ? `ออก ${hhmm(sd.at)}` : '', bg: 'rgba(37,99,235,0.12)', fg: '#2563eb' }
-    : sd.state === 'parked' ? { text: `จอดแล้ว${sd.by ? ` · ${sd.by}` : ''}`, sub: sd.at ? `ถึง ${hhmm(sd.at)}` : '', bg: 'rgba(22,163,74,0.12)', fg: '#16a34a' }
+  // the times are on the row's own line (SdListTimes) — the pill keeps the state and the driver
+  const s = sd.state === 'driving' ? { text: `กำลังขับ${sd.by ? ` · ${sd.by}` : ''}`, sub: '', bg: 'rgba(37,99,235,0.12)', fg: '#2563eb' }
+    : sd.state === 'parked' ? { text: `จอดแล้ว${sd.by ? ` · ${sd.by}` : ''}`, sub: '', bg: 'rgba(22,163,74,0.12)', fg: '#16a34a' }
     : sd.state === 'left' ? { text: 'ออกแล้ว', sub: sd.at ? `ออก ${hhmm(sd.at)}` : '', bg: 'rgba(100,116,139,0.12)', fg: '#475569' }
     : { text: 'รอขับ', sub: '', bg: 'var(--chip)', fg: 'var(--muted)' }
   return (
@@ -593,6 +595,79 @@ function SdListPill({ sd }: { sd: SdListState }) {
       {s.sub && <div className="text-[10px] mt-0.5 tabular" style={{ color: 'var(--muted)' }}>{s.sub}</div>}
     </>
   )
+}
+
+/** 16/12 (admin): "สมชาย เวลาออก 10.00 เวลาจอด 10.30 เดินทาง 30 นาที" — the drive's times on a driven car's row */
+function SdListTimes({ sd, now }: { sd: SdListState; now: number }) {
+  if (sd.state !== 'driving' && sd.state !== 'parked') return null
+  const hhmm = (t?: number) => (t ? new Date(t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '—')
+  const out = sd.outAt ?? (sd.state === 'driving' ? sd.at : undefined)
+  const end = sd.state === 'parked' ? sd.at : now
+  return (
+    <div className="text-[11px] mt-1 flex items-center gap-x-2 gap-y-0.5 flex-wrap tabular" data-sd-list-times style={{ color: 'var(--muted)' }}>
+      <span>ออก <b style={{ color: 'var(--text)' }}>{hhmm(out)}</b></span>
+      {sd.state === 'parked' && <span>จอด <b style={{ color: 'var(--text)' }}>{hhmm(sd.at)}</b></span>}
+      {out && end && end >= out && (
+        <span style={{ color: sd.state === 'parked' ? '#16a34a' : '#2563eb' }} className="font-semibold">
+          {sd.state === 'parked' ? 'เดินทาง' : 'ขับมาแล้ว'} {driveMins(out, end)}
+        </span>
+      )}
+    </div>
+  )
+}
+
+function SdRunSummary({ name, total, states, onClose }: { name: string; total: number; states: SdListState[]; onClose: () => void }) {
+  const now = Date.now()
+  const st = sdRunStats(states, now)
+  const hhmm = (t?: number | null) => (t ? new Date(t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '—')
+  // "" today · "พรุ่งนี้" · "16 ธ.ค." further away
+  const dayLabel = (t: number) => {
+    const days = Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86400_000)
+    return days <= 0 ? '' : days === 1 ? 'พรุ่งนี้' : new Date(t).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })
+  }
+  const pace = (n: number) => (n < 10 ? (Math.round(n * 10) / 10).toString() : String(Math.round(n)))
+  const tile = (label: string, value: string, unit: string, sub: string, color: string, tag: string) => (
+    <div className="rounded-2xl p-3.5" data-sd-summary={tag} style={{ background: 'var(--chip)' }}>
+      <div className="text-[11.5px] font-semibold" style={{ color: 'var(--muted)' }}>{label}</div>
+      <div className="flex items-baseline gap-1 mt-1"><span className="display text-[30px] font-black tabular leading-none" style={{ color }}>{value}</span><span className="text-[13px] font-bold" style={{ color: 'var(--muted)' }}>{unit}</span></div>
+      <div className="text-[11px] mt-1" style={{ color: 'var(--muted)' }}>{sub}</div>
+    </div>
+  )
+  return createPortal(
+    <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-4" style={{ background: 'rgba(15,23,42,0.55)' }}
+      onClick={e => { e.stopPropagation(); onClose() }} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') onClose() }}>
+      <div className="panel-solid w-full max-w-sm p-5 space-y-3 pop" data-sd-summary-popup onClick={e => e.stopPropagation()}>
+        <div>
+          <div className="flex items-center gap-2 text-[16px] font-bold"><BarChart3 size={18} style={{ color: '#7c3aed' }} /> สรุปงาน Self drive</div>
+          <div className="text-[11.5px] mt-0.5 clip" style={{ color: 'var(--muted)' }}>{name}</div>
+        </div>
+        <div className="grid grid-cols-2 gap-2.5">
+          {tile('Product ต่อชั่วโมง', st.perHour != null ? pace(st.perHour) : '—', 'U/Hrs', st.firstOut ? `ออก ${st.leftCount} คัน ตั้งแต่ ${hhmm(st.firstOut)}` : 'ยังไม่มีรถออก', '#7c3aed', 'rate')}
+          {tile('เฉลี่ย 1 คันใช้เวลา', st.avgDriveMin != null ? String(st.avgDriveMin) : '—', 'นาที', st.parked ? `ออก → จอด · จาก ${st.parked} คันที่จอดแล้ว` : 'ยังไม่มีคันที่จอด', '#16a34a', 'avg')}
+        </div>
+        <div className="rounded-2xl p-3.5 flex items-center gap-3" data-sd-summary="complete" style={{ background: 'linear-gradient(135deg,#1e1033,#3b1d6e)', color: '#fff' }}>
+          <div className="flex-1 min-w-0">
+            <div className="text-[11.5px] font-semibold" style={{ color: '#c4b5fd' }}>Complete (คาดว่าเสร็จ)</div>
+            <div className="display text-[30px] font-black tabular leading-none mt-1">
+              {st.remaining === 0 ? 'ครบแล้ว' : st.doneAt ? hhmm(st.doneAt) : '—'}
+              {st.doneAt && st.remaining > 0 && dayLabel(st.doneAt) && <span className="text-[13px] font-bold ml-1.5" style={{ color: '#c4b5fd' }}>{dayLabel(st.doneAt)}</span>}
+            </div>
+            <div className="text-[11px] mt-1" style={{ color: 'rgba(255,255,255,0.65)' }}>
+              {st.remaining === 0 ? 'ออกครบทุกคันแล้ว' : st.perHour ? `เหลือ ${st.remaining} คัน ÷ ${pace(st.perHour)} คัน/ชม.` : 'ต้องมีรถออกอย่างน้อย 10 นาที ถึงคำนวณได้'}
+            </div>
+          </div>
+        </div>
+        <div className="grid grid-cols-4 gap-1.5 text-center text-[11px]">
+          {([['ทั้งหมด', total, 'var(--text)'], ['เหลือ', st.remaining, '#d97706'], ['กำลังขับ', st.driving, '#2563eb'], ['จอดแล้ว', st.parked, '#16a34a']] as const).map(([k, v, c]) => (
+            <div key={k} className="rounded-xl py-2" style={{ background: 'var(--chip)' }}>
+              <div className="text-[16px] font-black tabular" style={{ color: c }}>{v}</div>
+              <div style={{ color: 'var(--muted)' }}>{k}</div>
+            </div>
+          ))}
+        </div>
+        <button className="btn w-full h-11 justify-center text-[14px] font-semibold" onClick={onClose}>ปิด</button>
+      </div>
+    </div>, document.body)
 }
 
 /** "07/08 14:32" — when a station check was recorded (queue-item timestamp) */
@@ -3267,6 +3342,8 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
   const [openId, setOpenId] = useState<string | null>(null)
   const rowByVin = useMemo(() => new Map(trackingRows.map(r => [r.vin, r])), [trackingRows])
   const unitByVin = useMemo(() => new Map(units.map(u => [u.vin, u])), [units])
+  const listNow = Date.now() // "ขับมาแล้ว N นาที" of a car on the road — as of this render
+  const [summaryId, setSummaryId] = useState<string | null>(null)
   // 16/12: the cars of an open Self drive queue that have left — this yard no longer holds their rows, and a phone
   // on an older build (or the destination's gate) may have ended the drive without recording it on the queue.
   // Their real state is read from the cloud: once when the queue is opened, then every 2 minutes while it is open.
@@ -3317,10 +3394,12 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
           // way, or it arrived before the queue kept who drove it) — never called parked without that record
           // the cloud's copy only for a car not back in this yard (back here = this yard's own row decides)
           const cloud = sdq && !row ? cloudRows.get(i.vin) : undefined
+          const fromCloud = cloud ? sdStateFromRow(i, cloud.cells, sdDestName) : null
+          const cloudOut = fromCloud && fromCloud.state !== 'wait' ? fromCloud.outAt : undefined
           const sd: SdListState | undefined = !sdq ? undefined
             : toDrive(i) ? { state: 'wait' }
-            : i.deliveredAt && !sdDriving(i) ? { state: 'parked', by: i.deliveredBy, at: i.deliveredAt }
-            : (cloud && sdStateFromRow(i, cloud.cells, sdDestName))
+            : i.deliveredAt && !sdDriving(i) ? { state: 'parked', by: i.deliveredBy, at: i.deliveredAt, outAt: cloudOut ?? i.drivingAt ?? i.doneAt }
+            : fromCloud
               ?? (sdDriving(i) ? { state: 'driving', by: i.drivingBy, at: i.drivingAt }
                 : { state: 'left', at: i.doneAt })
           return {
@@ -3343,7 +3422,7 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
           <div key={q.id} className="panel overflow-hidden">
             <div className="w-full px-4 py-3 flex items-center gap-3 cursor-pointer" role="button" tabIndex={0}
               onClick={() => setOpenId(isOpen ? null : q.id)}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') setOpenId(isOpen ? null : q.id) }}>
+              onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) setOpenId(isOpen ? null : q.id) }}>
               <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0" style={{ background: 'var(--chip)', color: 'var(--st-yard)' }}>
                 <ClipboardList size={17} />
               </div>
@@ -3364,6 +3443,7 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
                     {sdCount('left') > 0 && <span style={{ color: '#475569' }}>● ออกแล้ว {sdCount('left')}</span>}
                   </div>
                 )}
+
               </div>
               {onExport && (
                 <button title="Export Excel" onClick={e => { e.stopPropagation(); onExport(q) }}
@@ -3372,8 +3452,22 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
                   <Download size={16} />
                 </button>
               )}
-              <ChevronLeft size={16} style={{ color: 'var(--muted)', transform: isOpen ? 'rotate(90deg)' : 'rotate(-90deg)', transition: 'transform .15s' }} />
+              <div className="shrink-0 flex flex-col items-end gap-2">
+                <ChevronLeft size={16} style={{ color: 'var(--muted)', transform: isOpen ? 'rotate(90deg)' : 'rotate(-90deg)', transition: 'transform .15s' }} />
+                {/* 16/12 (admin): the run's pace — cars per hour, time per car, when it will be done */}
+                {sdq && total > 0 && (
+                  <button type="button" data-sd-summary-btn onClick={e => { e.stopPropagation(); setSummaryId(q.id) }}
+                    className="px-3 py-1.5 rounded-lg text-[12px] font-bold flex items-center gap-1 active:scale-95 transition"
+                    style={{ background: 'rgba(124,58,237,0.1)', color: '#7c3aed' }}>
+                    <BarChart3 size={13} /> สรุป
+                  </button>
+                )}
+              </div>
             </div>
+            {/* outside the header: a click or key in the popup must not open / close the card */}
+            {sdq && summaryId === q.id && (
+              <SdRunSummary name={q.name} total={total} states={cars.map(c => c.sd).filter((x): x is SdListState => !!x)} onClose={() => setSummaryId(null)} />
+            )}
             {isOpen && (cars.length > 0 ? (
               <div className="border-t hairline max-h-[60vh] overflow-y-auto divide-y" style={{ borderColor: 'var(--line)' }}>
                 {cars.map(item => item.sd && item.sd.state !== 'wait' ? (
@@ -3382,6 +3476,7 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
                     <div className="flex-1 min-w-0">
                       <div className="vin text-[12.5px] font-bold clip" style={{ color: item.sd.state === 'driving' ? undefined : 'var(--muted)' }}>{item.vin}</div>
                       <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>{item.model}</div>
+                      <SdListTimes sd={item.sd} now={listNow} />
                     </div>
                     <div className="text-right shrink-0">
                       <SdListPill sd={item.sd} />
@@ -4326,7 +4421,7 @@ function DriverView() {
               Preload → Parking; the driver types the real spot when parking (จอด). */}
 {/* Self drive (15/12): the start is ONE full-screen page — the car, where it goes, เริ่มขับ (= Gate-out) */}
           {sdHit && sdStart && (
-            <SdStartPage car={unit} from={originName} to={sdHit.dest.name} driverName={driverName} busy={sdBusy} error={sdErr}
+            <SdStartPage car={unit} cells={sdRow?.cells} from={originName} to={sdHit.dest.name} driverName={driverName} busy={sdBusy} error={sdErr}
               // not while เริ่มขับ is being checked with the cloud — the Gate-out would land after the car was closed
               onBack={() => { if (sdBusy) return; if (activeProc) setSdMin(true); else setVin(null) }} onStart={() => { void startSelfDrive() }} />
           )}

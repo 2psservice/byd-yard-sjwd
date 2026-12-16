@@ -143,8 +143,10 @@ export function SdStepPage({ step, title, from, to, car, back, onBack, children,
 }
 
 /** Step 1 (15/12): the car scanned, where it goes, ONE button — เริ่มขับ = Gate-out at once */
-export function SdStartPage({ car, from, to, driverName, busy, error, onBack, onStart }: {
+export function SdStartPage({ car, cells, from, to, driverName, busy, error, onBack, onStart }: {
   car: SdCar
+  /** the car's sheet row: its latest battery, mileage and tyres beside the picture (16/12) */
+  cells?: Record<string, string>
   from: string
   to: string
   driverName: string
@@ -165,20 +167,31 @@ export function SdStartPage({ car, from, to, driverName, busy, error, onBack, on
             <span className="flex items-center gap-2 text-[20px] font-black"><Navigation size={20} /> {busy ? 'กำลังตรวจสอบ…' : 'เริ่มขับ'}</span>
             <span className="text-[12.5px] font-semibold mt-0.5 max-w-full truncate" style={{ opacity: 0.85 }}>Gate-out ไป {to}</span>
           </button>
-          <div className="text-[11.5px] text-center mt-1.5 flex items-center justify-center gap-1.5" style={{ color: 'var(--muted)' }}>
-            <User size={12} /> คนขับ <b style={{ color: 'var(--text)' }}>{driverName}</b>
-            <span>·</span> กดเริ่มขับ = Gate-out ออกจาก {from} ทันที
-          </div>
         </>
       }>
-      <div className={`my-auto rounded-3xl text-white text-center ${short ? 'px-4 py-5' : 'px-5 py-8'}`} data-sd-start-card
-        style={{ background: 'radial-gradient(120% 90% at 50% 0%, #2a1a57 0%, #120d26 100%)' }}>
-        <div className="text-[12px] font-bold tracking-[0.3em]" style={{ color: '#c4b5fd' }}>ปลายทาง</div>
-        <div className={`display ${short ? 'text-[30px]' : 'text-[38px]'} font-black leading-tight mt-1 break-words`}>{to}</div>
-        <div className="text-[14px] mt-1" style={{ color: 'rgba(255,255,255,0.6)' }}>ออกจาก {from}</div>
-        <div className="text-[13px] mt-4 leading-relaxed" style={{ color: 'rgba(255,255,255,0.75)' }}>
-          ถึงปลายทางแล้วกด <b className="text-white">“ถึงแล้ว”</b> = จบงาน
+      {/* 16/12 (admin): the car itself, where it goes from and to, and who drives it — one look before Gate-out */}
+      <div className={`my-auto rounded-3xl text-white ${short ? 'pt-2 pb-2' : 'pt-3 pb-3'}`} data-sd-start-card
+        style={{ background: 'linear-gradient(135deg,#0d1726,#1b2c45)' }}>
+        <CarReadings tone="dark" className="w-full px-4" cells={cells}>
+          <CarTopView color={car.colorHex ?? '#cfd6dd'} width={short ? 46 : 80} />
+        </CarReadings>
+        <div className="mx-4 mt-2 pt-2 min-w-0" style={{ borderTop: '1px solid rgba(255,255,255,0.09)' }}>
+          <div className="vin font-bold text-[14px] tracking-wide truncate">{car.vin}</div>
+          <div className="text-[11.5px] truncate" style={{ color: 'rgba(255,255,255,0.6)' }}>{[car.modelName, car.color].filter(Boolean).join(' · ') || '—'}</div>
         </div>
+        <div className={`mx-4 ${short ? 'mt-2' : 'mt-3'} grid gap-1.5`} data-sd-start-route>
+          {([['ต้นทาง', from, 'rgba(255,255,255,0.85)'], ['ปลายทาง', to, '#4ade80'], ['ผู้ขับ', driverName, '#ddd6fe']] as const).map(([k, v, c]) => (
+            <div key={k} className="flex items-center gap-3 rounded-xl px-3 py-2" style={{ background: 'rgba(255,255,255,0.06)' }}>
+              <span className="text-[12px] font-semibold shrink-0 w-[58px]" style={{ color: 'rgba(255,255,255,0.55)' }}>{k}</span>
+              <span className={`${k === 'ปลายทาง' ? 'text-[17px] font-black' : 'text-[15px] font-bold'} min-w-0 truncate`} style={{ color: c }}>{v || '—'}</span>
+            </div>
+          ))}
+        </div>
+        {!short && (
+          <div className="text-[12px] mt-2.5 px-4 text-center leading-relaxed" style={{ color: 'rgba(255,255,255,0.6)' }}>
+            กดเริ่มขับ = Gate-out ออกจาก {from} ทันที<br />ถึงปลายทางแล้วกด <b className="text-white">“ถึงแล้ว”</b> = จบงาน
+          </div>
+        )}
       </div>
       {error && (
         <div className="rounded-xl px-3 py-2 text-[13px] font-semibold" data-sd-error style={{ background: '#fef2f2', color: '#b91c1c', border: '1px solid rgba(220,38,38,0.3)' }}>{error}</div>
