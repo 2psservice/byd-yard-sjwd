@@ -193,6 +193,32 @@ describe('Self drive queue', () => {
     expect(useTracking.getState().rows[V].cells['Self Drive In At'] ?? '').toBe('')
   })
 
+  it('16/12 the queue records who drove the car when it arrives · the Driver list shows "จอดแล้ว · <driver>"', async () => {
+    const { ops, move } = await setup()
+    const id = ops.useOps.getState().createTypedQueue('SELFDRIVE', 'Self drive → RAYONG #2(72Rai)', 'admin', 'R1', 'selfdrive:R2')
+    ops.useOps.getState().addVins(id, [V])
+    move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: { photo: '', km: '', soc: '', tire: {} } })
+    ops.useOps.getState().setDriving(id, V, 'driver A')
+    const item = () => ops.useOps.getState().queues.find((x) => x.id === id)!.items[0]
+    expect(item().drivingBy).toBe('driver A')
+    vi.setSystemTime(new Date('2026-12-09T03:40:00Z'))
+    ops.useOps.getState().selfDriveDelivered(V, 'driver A')
+    expect(item()).toMatchObject({ deliveredBy: 'driver A', deliveredAt: new Date('2026-12-09T03:40:00Z').getTime() })
+    expect(item().drivingBy).toBeUndefined()
+    // the destination's gate receiving it afterwards does not rewrite it
+    vi.setSystemTime(new Date('2026-12-09T04:00:00Z'))
+    ops.useOps.getState().selfDriveDelivered(V, 'gate B')
+    expect(item()).toMatchObject({ deliveredBy: 'driver A', deliveredAt: new Date('2026-12-09T03:40:00Z').getTime() })
+  })
+
+  it('16/12 a car still waiting in the queue is not marked as arrived', async () => {
+    const { ops } = await setup()
+    const id = ops.useOps.getState().createTypedQueue('SELFDRIVE', 'Self drive → RAYONG #2(72Rai)', 'admin', 'R1', 'selfdrive:R2')
+    ops.useOps.getState().addVins(id, [V])
+    ops.useOps.getState().selfDriveDelivered(V, 'someone')
+    expect(ops.useOps.getState().queues.find((x) => x.id === id)!.items[0].deliveredAt).toBeUndefined()
+  })
+
   it('the gate at Rayong 2 received the car first → the driver only adds the arrival, never overwrites the gate', async () => {
     const { useTracking, move } = await setup()
     move.selfDriveGateOut({ vin: V, originId: 'R1', destId: 'R2', driver: 'driver A', form: form('12', '80') })
