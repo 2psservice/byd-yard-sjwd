@@ -21,7 +21,7 @@ import { isAtLanePos, planLaneUpdates, recordableDrafts, laneEntryKind } from '.
 import { useTracking, useTrackingRows } from '../store/useTracking'
 import { overlayInspection } from '../lib/inspectionStatus'
 import { isDamaged, deriveCarStatus, hasLeftGate, IN_YARD_STATUSES, CAR_STATUS_META, GATE_OUT_ORIGIN_SITE_KEY, GATE_OUT_ORIGIN_AT_KEY, returningGateOut, fmtGateOutStamp, gateScannedThisRound } from '../lib/carStatus'
-import { useOps, useActiveQueues, useSiteQueues, activeProcess, itemPendingIn, stageOf, isSequenceQueue, isPreGateInQueue, seqStageOf, isQueueComplete, isEmptyQueue, isStationWorkComplete, queueTypeOf, stampStationDate, stationProgress, drivingNow, gateInArrived, gateInPendingItems, isIncomingLotItem, isSelfDriveQueue, selfDriveDest, selfDriveItemState, selfDriveToDrive, selfDriveOffer } from '../store/useOps'
+import { useOps, useActiveQueues, useSiteQueues, activeProcess, itemPendingIn, stageOf, isSequenceQueue, isPreGateInQueue, seqStageOf, isQueueComplete, isEmptyQueue, isStationWorkComplete, queueTypeOf, stampStationDate, stationProgress, drivingNow, gateInArrived, gateInPendingItems, isIncomingLotItem, isSelfDriveQueue, selfDriveDest, selfDriveDestName, selfDriveItemState, selfDriveToDrive, selfDriveOffer } from '../store/useOps'
 import type { WorkQueue, QueueItem, QueueType, QueueStage } from '../store/useOps'
 import { CarTopView } from '../components/CarTopView'
 import { LogoMark } from '../components/Logo'
@@ -49,7 +49,7 @@ import { yardLocCode, yardLocFull, blockCode, byYardLocation, LAST_LOCATION_KEY,
 import { parseLane } from '../lib/laneImport'
 import { LOCATION_KEY, VIN_PHOTO_CELL, DASH_PHOTO_CELL } from '../lib/trackingColumns'
 import { blockTag, blockKeyOfTag, resolveBlockByName } from '../lib/format'
-import { fetchUnitsByVins, fetchUnitsInLane, fetchTrackingRowsByVin, fetchTrackingRowsByVins, isConfigured, logScanSession, updatePlacementIfUnchanged, fetchBlocks } from '../lib/db'
+import { fetchUnitsByVins, fetchUnitsInLane, fetchTrackingRowsByVin, fetchTrackingRowsByVins, fetchTrackingCellsByVins, isConfigured, logScanSession, updatePlacementIfUnchanged, fetchBlocks } from '../lib/db'
 import { refreshUnitFocus } from '../lib/unitFocus'
 import { laneFromCloudStrict } from '../lib/laneCloud'
 import { createScanDecoder, decodeImageFile, type ScanDecoder, IS_IOS, sampleFrame, BLANK_RANGE, nextScanStep, grabLuma, type FramePath, type ScanFault } from '../lib/scanDecoder'
@@ -561,6 +561,23 @@ function StagePill({ stage, drivingBy, atStation }: { stage: QueueStage; driving
  *  recorded) · who drove it there */
 type SdListState = { state: 'wait' } | { state: 'driving' | 'left' | 'parked'; by?: string; at?: number }
 const SD_LIST_KEEP_MS = 12 * 3600_000
+/** what the car's own record (read from the cloud) says about THIS queue's drive: arrived (the driver's ถึงแล้ว, or
+ *  the destination's Gate-in) · still on the road · null = no drive of this queue on it (keep the queue's view) */
+function sdStateFromRow(i: QueueItem, cells: Record<string, string>, destName?: string): SdListState | null {
+  const d = selfDriveOf(cells)
+  if (!d?.outAt || d.outAt < (i.addedAt ?? 0) - 60_000) return null
+  // the drive on the car's record must be THIS queue's: to this queue's yard, and started before the item was
+  // ticked at its Gate-out — a later drive of the same car (another queue, another yard) overwrites those cells
+  const yardKey = (x: string) => x.toLowerCase().replace(/\s+/g, '')
+  if (destName && d.to && yardKey(d.to) !== yardKey(destName)) return null
+  if (i.doneAt && d.outAt > i.doneAt + 30 * 60_000) return null
+  if (d.inAt && d.inAt >= d.outAt) return { state: 'parked', by: i.deliveredBy || d.driver, at: i.deliveredAt ?? d.inAt }
+  if (awaitingArrival(cells)) return { state: 'driving', by: i.drivingBy || d.driver, at: i.drivingAt ?? d.outAt }
+  // received at the other yard with no arrival on the drive (a gate on an older build)
+  const inAt = Number(cells['Gate In Time']) || 0
+  if (deriveCarStatus(cells) !== 'Pre Gate-in' && inAt >= d.outAt) return { state: 'parked', by: i.deliveredBy || d.driver, at: inAt }
+  return null
+}
 /** someone pressed เริ่มขับ and has not arrived yet — a mark older than 12 h is a drive left open, not a drive */
 const sdDriving = (i: QueueItem) => !!i.drivingBy && Date.now() - (i.drivingAt ?? 0) < SD_LIST_KEEP_MS
   && !(i.deliveredAt && i.deliveredAt >= (i.drivingAt ?? 0))
@@ -3250,6 +3267,36 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
   const [openId, setOpenId] = useState<string | null>(null)
   const rowByVin = useMemo(() => new Map(trackingRows.map(r => [r.vin, r])), [trackingRows])
   const unitByVin = useMemo(() => new Map(units.map(u => [u.vin, u])), [units])
+  // 16/12: the cars of an open Self drive queue that have left — this yard no longer holds their rows, and a phone
+  // on an older build (or the destination's gate) may have ended the drive without recording it on the queue.
+  // Their real state is read from the cloud: once when the queue is opened, then every 2 minutes while it is open.
+  const [cloudRows, setCloudRows] = useState<Map<string, { site: string | null; cells: Record<string, string> }>>(() => new Map())
+  const lastReadAt = useRef(new Map<string, number>())
+  const listRef = useRef({ queues, rowByVin, cloudRows })
+  listRef.current = { queues, rowByVin, cloudRows }
+  useEffect(() => {
+    if (!openId) return
+    let alive = true
+    const read = async () => {
+      // not while the phone is locked / the app is in the background — the list is not being looked at
+      if (document.visibilityState === 'hidden') return
+      const q = listRef.current.queues.find(x => x.id === openId)
+      if (!q || !isSelfDriveQueue(q)) return
+      // a car already read as arrived for this drive is not read again
+      const known = listRef.current.cloudRows
+      const vins = q.items.filter(i => i.done && !listRef.current.rowByVin.has(i.vin)
+        && !(known.get(i.vin) && sdStateFromRow(i, known.get(i.vin)!.cells, selfDriveDestName(q))?.state === 'parked')).map(i => i.vin)
+      if (!vins.length) return
+      const got = await fetchTrackingCellsByVins(vins)
+      if (!alive || !got) return
+      setCloudRows(m => { const n = new Map(m); for (const r of got) n.set(r.vin, { site: r.site, cells: r.cells }); return n })
+    }
+    // reopening the same card within a minute shows what was read then
+    const last = lastReadAt.current.get(openId) ?? 0
+    if (Date.now() - last > 60_000) { lastReadAt.current.set(openId, Date.now()); void read() }
+    const t = setInterval(() => { lastReadAt.current.set(openId, Date.now()); void read() }, 120_000)
+    return () => { alive = false; clearInterval(t) }
+  }, [openId])
   if (!queues.length) return null
   return (
     <div className="space-y-2.5 fade-up">
@@ -3260,6 +3307,7 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
         // a Self drive queue keeps EVERY car on the list (16/12, admin): still to drive, who is driving it now,
         // and who drove it there ("จอดแล้ว") — the others list only what is still to do
         const toDrive = (i: QueueItem) => !i.done || selfDriveToDrive(q, i, rowByVin.get(i.vin))
+        const sdDestName = sdq ? selfDriveDestName(q) : undefined
         const sdOrder = { driving: 0, wait: 1, left: 2, parked: 3 } as const
         const cars = q.items.filter(i => sdq || itemPendingIn(q, i)).map(i => {
           const u = unitByVin.get(i.vin)
@@ -3267,11 +3315,14 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
           // read from the queue item alone — once a car has left, this yard holds neither its row nor its unit.
           // "ออกแล้ว" = left with no arrival recorded here (the driver closed the driving screen, it went another
           // way, or it arrived before the queue kept who drove it) — never called parked without that record
+          // the cloud's copy only for a car not back in this yard (back here = this yard's own row decides)
+          const cloud = sdq && !row ? cloudRows.get(i.vin) : undefined
           const sd: SdListState | undefined = !sdq ? undefined
             : toDrive(i) ? { state: 'wait' }
-            : sdDriving(i) ? { state: 'driving', by: i.drivingBy, at: i.drivingAt }
-            : i.deliveredAt ? { state: 'parked', by: i.deliveredBy, at: i.deliveredAt }
-            : { state: 'left', at: i.doneAt }
+            : i.deliveredAt && !sdDriving(i) ? { state: 'parked', by: i.deliveredBy, at: i.deliveredAt }
+            : (cloud && sdStateFromRow(i, cloud.cells, sdDestName))
+              ?? (sdDriving(i) ? { state: 'driving', by: i.drivingBy, at: i.drivingAt }
+                : { state: 'left', at: i.doneAt })
           return {
             vin: i.vin,
             model: u?.modelName ?? row?.cells['Model name'] ?? row?.cells['Model'] ?? i.model ?? '—',

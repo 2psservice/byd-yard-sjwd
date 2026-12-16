@@ -1592,6 +1592,21 @@ export async function insertTrackingRowsIfAbsent(rows: TrackRow[]): Promise<Set<
 }
 
 /** แถวรถตามรายการ VIN ทั้งชุด (รวมแถวที่ถูกลบ — ผู้เรียกดู deletedAt เอง) ทีละ 200 · ล้มเหลว = โยน */
+/** The cars' cells and yard only (no history) — the Driver list reads where a Self drive queue's cars are now
+ *  (16/12). One light read by primary key per 200 VINs; null = could not read (keep what the list shows). */
+export async function fetchTrackingCellsByVins(vins: string[]): Promise<{ vin: string; site: string | null; cells: Record<string, string> }[] | null> {
+  if (!isConfigured() || !vins.length) return []
+  const out: { vin: string; site: string | null; cells: Record<string, string> }[] = []
+  try {
+    for (let i = 0; i < vins.length; i += 200) {
+      const { data, error } = await supabase.from('tracking_rows').select('vin, site, cells').in('vin', vins.slice(i, i + 200)).is('deleted_at', null)
+      if (error) { console.error('[db] fetchTrackingCellsByVins', error); return null }
+      out.push(...((data ?? []) as { vin: string; site: string | null; cells: Record<string, string> | null }[]).map((r) => ({ vin: r.vin, site: r.site, cells: r.cells ?? {} })))
+    }
+  } catch { return null }
+  return out
+}
+
 export async function fetchTrackingRowsByVins(vins: string[]): Promise<TrackRow[]> {
   if (!isConfigured() || !vins.length) return []
   const out: TrackRow[] = []
