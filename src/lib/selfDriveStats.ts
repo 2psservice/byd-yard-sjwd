@@ -41,7 +41,7 @@ export function sdRunStats(states: SdListState[], now: number) {
   const perDriver: { name: string; rounds: number; avgMin: number; cycleMin: number | null }[] = []
   const cycleDrivers: number[] = []
   let returnCount = 0
-  for (const { name, drives: list } of byDriver.values()) {
+  const samples = [...byDriver.values()].map(({ name, drives: list }) => {
     const drives = list.filter(d => d.out).sort((a, b) => a.out! - b.out!)
     const gaps: number[] = []
     const cycles: number[] = []
@@ -52,6 +52,15 @@ export function sdRunStats(states: SdListState[], now: number) {
       const cycle = drives[k].out! - prev.out!
       if (cycle > 0 && cycle <= RETURN_MAX_MS) cycles.push(cycle)
     }
+    return { name, gaps, cycles }
+  })
+  // a drive in between that this list holds no driver for ("ออกแล้ว": its arrival never recorded) joins two rounds
+  // into one sample — over twice the run's usual (median) value it is two rounds, not a slow one, and is left out
+  const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : 0 }
+  const gapLimit = 2 * median(samples.flatMap(x => x.gaps)), cycleLimit = 2 * median(samples.flatMap(x => x.cycles))
+  for (const { name, gaps: allGaps, cycles: allCycles } of samples) {
+    const gaps = allGaps.filter(g => g <= gapLimit)
+    const cycles = allCycles.filter(c => c <= cycleLimit)
     const cycleMin = cycles.length ? cycles.reduce((a, b) => a + b, 0) / cycles.length / 60_000 : null
     if (cycleMin != null) cycleDrivers.push(cycleMin)
     if (!gaps.length) continue

@@ -64,4 +64,17 @@ describe('sdRunStats', () => {
     expect(s.avgCycleMin).toBe(49)
     expect(s.cycleDrivers).toBe(2)
   })
+
+  it('a drive in between with no driver on it (arrival never recorded) does not count as one slow round', () => {
+    const s = sdRunStats([
+      { state: 'parked', by: 'A', outAt: now - 200 * M, at: now - 190 * M },
+      { state: 'parked', by: 'A', outAt: now - 170 * M, at: now - 160 * M }, // back 20 · cycle 30
+      { state: 'parked', by: 'A', outAt: now - 140 * M, at: now - 130 * M }, // back 20 · cycle 30
+      { state: 'left', at: now - 110 * M },                                  // A's, not recorded
+      { state: 'parked', by: 'A', outAt: now - 40 * M, at: now - 30 * M },   // 90 / 100: two rounds — left out
+      { state: 'driving', by: 'A', at: now - 10 * M },                       // back 20 · cycle 30
+    ], now)
+    expect(s.avgReturnMin).toBe(20)
+    expect(s.avgCycleMin).toBe(30)
+  })
 })

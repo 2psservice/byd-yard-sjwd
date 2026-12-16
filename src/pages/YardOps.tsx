@@ -671,7 +671,7 @@ function SdRunSummary({ name, total, states, onClose }: { name: string; total: n
                 <ChevronLeft size={13} style={{ transform: showDrivers ? 'rotate(90deg)' : 'rotate(-90deg)' }} />
               </button>
               {showDrivers && (
-                <div className="mt-1.5 max-h-[32vh] overflow-y-auto rounded-xl divide-y" data-sd-summary-drivers style={{ background: 'var(--panel)', borderColor: 'var(--line)' }}>
+                <div className="mt-1.5 max-h-[32vh] overflow-y-auto rounded-xl divide-y divide-[var(--line)]" data-sd-summary-drivers style={{ background: 'var(--panel)' }}>
                   <div className="flex items-center gap-2 px-3 py-1.5 text-[10.5px] font-bold sticky top-0" style={{ color: 'var(--muted)', background: 'var(--panel)' }}>
                     <span className="flex-1">คนขับ</span><span className="shrink-0">รอบ</span>
                     <span className="shrink-0 w-[58px] text-right">กลับมา</span><span className="shrink-0 w-[58px] text-right">Cycle</span>
