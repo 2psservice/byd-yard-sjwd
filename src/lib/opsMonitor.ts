@@ -139,7 +139,8 @@ export function staffCards(queues: WorkQueue[], jobs: MonitorJob[], dayStart: nu
         c.events.push({ at, vin: i.vin, type, text })
         if (at > c.lastAt) c.lastAt = at
       }
-      add(i.deliveredBy, i.deliveredAt, `ส่งเข้า ${st}${i.fromSlot ? ` จาก ${i.fromSlot}` : ''}`)
+      // a Self drive queue's delivery is the drive's arrival at the other yard (16/12), not a station
+      add(i.deliveredBy, i.deliveredAt, type === 'SELFDRIVE' ? 'Self drive ถึงปลายทาง' : `ส่งเข้า ${st}${i.fromSlot ? ` จาก ${i.fromSlot}` : ''}`)
       add(i.checkedBy, i.checkedAt, `ตรวจ ${st} ${i.result ?? ''}`.trim())
       add(i.returnedBy, i.returnedAt, `จอดกลับหลัง ${st}`)
     }

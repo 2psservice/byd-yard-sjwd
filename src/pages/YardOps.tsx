@@ -557,6 +557,27 @@ function StagePill({ stage, drivingBy, atStation }: { stage: QueueStage; driving
   )
 }
 
+/** A car of a Self drive queue on the Driver list (16/12): still to drive · who is driving it · left (no arrival
+ *  recorded) · who drove it there */
+type SdListState = { state: 'wait' } | { state: 'driving' | 'left' | 'parked'; by?: string; at?: number }
+const SD_LIST_KEEP_MS = 12 * 3600_000
+/** someone pressed เริ่มขับ and has not arrived yet — a mark older than 12 h is a drive left open, not a drive */
+const sdDriving = (i: QueueItem) => !!i.drivingBy && Date.now() - (i.drivingAt ?? 0) < SD_LIST_KEEP_MS
+  && !(i.deliveredAt && i.deliveredAt >= (i.drivingAt ?? 0))
+function SdListPill({ sd }: { sd: SdListState }) {
+  const hhmm = (t?: number) => (t ? new Date(t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '')
+  const s = sd.state === 'driving' ? { text: `กำลังขับ${sd.by ? ` · ${sd.by}` : ''}`, sub: sd.at ? `ออก ${hhmm(sd.at)}` : '', bg: 'rgba(37,99,235,0.12)', fg: '#2563eb' }
+    : sd.state === 'parked' ? { text: `จอดแล้ว${sd.by ? ` · ${sd.by}` : ''}`, sub: sd.at ? `ถึง ${hhmm(sd.at)}` : '', bg: 'rgba(22,163,74,0.12)', fg: '#16a34a' }
+    : sd.state === 'left' ? { text: 'ออกแล้ว', sub: sd.at ? `ออก ${hhmm(sd.at)}` : '', bg: 'rgba(100,116,139,0.12)', fg: '#475569' }
+    : { text: 'รอขับ', sub: '', bg: 'var(--chip)', fg: 'var(--muted)' }
+  return (
+    <>
+      <span className="badge text-[10px] mt-0.5 inline-block max-w-[170px] clip" data-sd-pill={sd.state} style={{ background: s.bg, color: s.fg }}>{s.text}</span>
+      {s.sub && <div className="text-[10px] mt-0.5 tabular" style={{ color: 'var(--muted)' }}>{s.sub}</div>}
+    </>
+  )
+}
+
 /** "07/08 14:32" — when a station check was recorded (queue-item timestamp) */
 const fmtCheckedAt = (ts?: number): string => {
   if (!ts) return ''
@@ -2529,6 +2550,8 @@ function WalkView() {
     // the driver's drive goes into the car's list of drives — again here: the driver's phone wrote it a moment
     // ago, and this phone's copy of the row may not have had it when it was uploaded
     if (sdMode || drivenIn) keepInLog(trackRow.vin)
+    // the Self drive queue at the origin: this drive is over (the driver may not have pressed ถึงแล้ว)
+    if ((sdArriving || drivenIn) && currentSite) useOps.getState().selfDriveDelivered(trackRow.vin, currentSite, selfDriveOf(trackRow.cells)?.outAt, selfDriveOf(trackRow.cells)?.driver)
     // register as yard unit so Driver can find it for parking assignment. ALWAYS
     // (re)register — a car that had a placeholder unit (e.g. a manual defect added
     // pre-gate-in, model '') would otherwise keep an empty model, and the parking
@@ -3226,6 +3249,7 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
 }) {
   const [openId, setOpenId] = useState<string | null>(null)
   const rowByVin = useMemo(() => new Map(trackingRows.map(r => [r.vin, r])), [trackingRows])
+  const unitByVin = useMemo(() => new Map(units.map(u => [u.vin, u])), [units])
   if (!queues.length) return null
   return (
     <div className="space-y-2.5 fade-up">
@@ -3233,21 +3257,37 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
       {queues.map(q => {
         const sdq = isSelfDriveQueue(q)
         const isOpen = q.id === openId
-        const cars = q.items.filter(i => sdq ? (!i.done || selfDriveToDrive(q, i, rowByVin.get(i.vin))) : itemPendingIn(q, i)).map(i => {
-          const u = units.find(x => x.vin === i.vin)
+        // a Self drive queue keeps EVERY car on the list (16/12, admin): still to drive, who is driving it now,
+        // and who drove it there ("จอดแล้ว") — the others list only what is still to do
+        const toDrive = (i: QueueItem) => !i.done || selfDriveToDrive(q, i, rowByVin.get(i.vin))
+        const sdOrder = { driving: 0, wait: 1, left: 2, parked: 3 } as const
+        const cars = q.items.filter(i => sdq || itemPendingIn(q, i)).map(i => {
+          const u = unitByVin.get(i.vin)
           const row = rowByVin.get(i.vin)
+          // read from the queue item alone — once a car has left, this yard holds neither its row nor its unit.
+          // "ออกแล้ว" = left with no arrival recorded here (the driver closed the driving screen, it went another
+          // way, or it arrived before the queue kept who drove it) — never called parked without that record
+          const sd: SdListState | undefined = !sdq ? undefined
+            : toDrive(i) ? { state: 'wait' }
+            : sdDriving(i) ? { state: 'driving', by: i.drivingBy, at: i.drivingAt }
+            : i.deliveredAt ? { state: 'parked', by: i.deliveredBy, at: i.deliveredAt }
+            : { state: 'left', at: i.doneAt }
           return {
             vin: i.vin,
-            model: u?.modelName ?? row?.cells['Model name'] ?? row?.cells['Model'] ?? '—',
+            model: u?.modelName ?? row?.cells['Model name'] ?? row?.cells['Model'] ?? i.model ?? '—',
             location: yardLocCode(u) || '—',
             stage: stageOf(i),
             drivingBy: drivingNow(i),
             checkedBy: i.checkedBy ?? i.doneBy,
             checkedAt: i.checkedAt ?? i.doneAt,
+            sd,
           }
-        }).sort((a, b) => byYardLocation(a.location, b.location))
+        }).sort((a, b) => a.sd && b.sd && a.sd.state !== b.sd.state ? sdOrder[a.sd.state] - sdOrder[b.sd.state]
+          : a.sd?.state === 'parked' && b.sd?.state === 'parked' ? (b.sd.at ?? 0) - (a.sd.at ?? 0)
+          : byYardLocation(a.location, b.location))
+        const sdCount = (st: SdListState['state']) => cars.filter(c => c.sd?.state === st).length
         // a Self drive queue counts what is left to DRIVE (a cancelled drive is to be driven again)
-        const { done, total } = sdq ? { done: q.items.length - cars.length, total: q.items.length } : stationProgress(q)
+        const { done, total } = sdq ? { done: q.items.length - sdCount('wait'), total: q.items.length } : stationProgress(q)
         return (
           <div key={q.id} className="panel overflow-hidden">
             <div className="w-full px-4 py-3 flex items-center gap-3 cursor-pointer" role="button" tabIndex={0}
@@ -3266,6 +3306,13 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
                     ? <span style={{ color: '#d97706' }}>ยังไม่มีรถในคิว</span>
                     : <span><b style={{ color: 'var(--text)' }}>{done}/{total}</b> คัน · เหลือ <b style={{ color: total - done > 0 ? '#d97706' : '#16a34a' }}>{total - done}</b></span>}
                 </div>
+                {sdq && total > 0 && (
+                  <div className="text-[11px] mt-1 flex items-center gap-3 flex-wrap font-semibold" data-sd-list-counts>
+                    <span style={{ color: '#2563eb' }}>● กำลังขับ {sdCount('driving')}</span>
+                    <span style={{ color: '#16a34a' }}>● จอดแล้ว {sdCount('parked')}</span>
+                    {sdCount('left') > 0 && <span style={{ color: '#475569' }}>● ออกแล้ว {sdCount('left')}</span>}
+                  </div>
+                )}
               </div>
               {onExport && (
                 <button title="Export Excel" onClick={e => { e.stopPropagation(); onExport(q) }}
@@ -3278,7 +3325,18 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
             </div>
             {isOpen && (cars.length > 0 ? (
               <div className="border-t hairline max-h-[60vh] overflow-y-auto divide-y" style={{ borderColor: 'var(--line)' }}>
-                {cars.map(item => (
+                {cars.map(item => item.sd && item.sd.state !== 'wait' ? (
+                  // on the road or already there: nothing for this phone to do with it — shown, not a button
+                  <div key={item.vin} className="flex items-center gap-3 px-4 py-2.5 w-full" data-sd-list-row={item.sd.state}>
+                    <div className="flex-1 min-w-0">
+                      <div className="vin text-[12.5px] font-bold clip" style={{ color: item.sd.state === 'driving' ? undefined : 'var(--muted)' }}>{item.vin}</div>
+                      <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>{item.model}</div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <SdListPill sd={item.sd} />
+                    </div>
+                  </div>
+                ) : (
                   <button key={item.vin} onClick={() => onPick(item.vin)}
                     className="flex items-center gap-3 px-4 py-2.5 w-full text-left transition active:bg-chip">
                     <div className="flex-1 min-w-0">
@@ -3287,7 +3345,7 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
                     </div>
                     <div className="text-right shrink-0">
                       <div className="tabular text-[12px] font-bold">{item.location}</div>
-                      <StagePill stage={item.stage} drivingBy={item.drivingBy} atStation="Parking" />
+                      {item.sd ? <SdListPill sd={item.sd} /> : <StagePill stage={item.stage} drivingBy={item.drivingBy} atStation="Parking" />}
                       {item.stage === 'checked' && <CheckedByLine by={item.checkedBy} at={item.checkedAt} />}
                     </div>
                   </button>
@@ -3314,7 +3372,7 @@ function DriverView() {
   const { assign, confirmParked, resetParking, toast, currentUser, policies, groupModelsInRow, laneDepth, planMode, startTrip, endTrip, sites, currentSite, loadFromSupabase } =
     useYardPick('assign', 'confirmParked', 'resetParking', 'toast', 'currentUser', 'policies', 'groupModelsInRow', 'laneDepth', 'planMode', 'startTrip', 'endTrip', 'sites', 'currentSite', 'loadFromSupabase')
   const blocks = useBlocks()
-  const { deliverToStation, returnToSlot, markAtWash, markAtLane, setDriving } = useOps()
+  const { deliverToStation, returnToSlot, markAtWash, markAtLane, setDriving, selfDriveDelivered } = useOps()
   const { block: blockGate, modal: gateModal } = useNotGatedIn()
   useEffect(() => { loadFromIdb() }, [loadFromIdb])
   // ── resume a drive after the phone dropped the app (04/12): drivers lock the screen while driving, and
@@ -3497,7 +3555,9 @@ function DriverView() {
       let byVin: Map<string, TrackRow> | null = null
       const rowOf = (vin: string) => (byVin ??= new Map(trackingRows.map(r => [r.vin, r]))).get(vin)
       return queues.filter(q => !isSequenceQueue(q) && !isPreGateInQueue(q) && !isEmptyQueue(q) && (isSelfDriveQueue(q)
-        ? q.items.some(i => !i.done || selfDriveToDrive(q, i, rowOf(i.vin)))
+        // …and while a car of it is on the road, or left / arrived within the last 12 h (16/12: the driven cars stay
+        // on the list with who drove them, so the queue does not vanish the moment the last car leaves)
+        ? q.items.some(i => !i.done || sdDriving(i) || Date.now() - Math.max(i.deliveredAt ?? 0, i.doneAt ?? 0) < SD_LIST_KEEP_MS || selfDriveToDrive(q, i, rowOf(i.vin)))
         : !isQueueComplete(q) && !isStationWorkComplete(q)))
     },
     [queues, trackingRows],
@@ -3680,7 +3740,7 @@ function DriverView() {
     const res = await selfDriveArrived({ vin, destId: sd.destId, driver: driverName, outAt: sd.outAt })
     setSdBusy(false)
     if (!res.ok) { sdFail(res.why ?? 'บันทึกไม่สำเร็จ'); return }
-    setDriving(sd.queueId, vin, undefined)
+    selfDriveDelivered(vin, sd.destId, sd.outAt, driverName)
     endTrip(vin, sd.destName)
     toast('ok', `ถึง ${sd.destName} แล้ว · จบงาน รถรอ Gate-in ที่ปลายทาง`)
     setSd(null); setSdArrive(false); setSdForm(blankSelfDrive(driverName)); setVin(null)

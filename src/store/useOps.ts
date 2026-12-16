@@ -389,6 +389,10 @@ interface OpsState {
   /** Driver picked the car up and is on the move — broadcast so every other
    *  phone sees who has it. Pass `by = undefined` to clear (drive cancelled). */
   setDriving: (id: string, vin: string, by?: string) => void
+  /** A Self drive is over (the driver's "ถึงแล้ว", or the destination's gate received the car): every Self drive
+   *  queue holding the car records who drove it and when it arrived (deliveredBy / deliveredAt) and nobody is
+   *  driving it any more — the Driver list shows it as "จอดแล้ว · <driver>" (16/12). */
+  selfDriveDelivered: (vin: string, destId: string, outAt: number | undefined, by?: string) => void
   deliverToStation: (id: string, vin: string, fromSlot?: string, by?: string) => void
   recordCheck: (id: string, vin: string, result: 'OK' | 'NG', by?: string) => void
   returnToSlot: (id: string, vin: string, by?: string) => void
@@ -910,6 +914,31 @@ export const useOps = create<OpsState>()(
           ),
         }))
         pushQueue(get, id)
+      },
+
+      selfDriveDelivered: (vin, destId, outAt, by) => {
+        const at = Date.now()
+        const ids: string[] = []
+        // THIS drive only: a queue driving to the yard that received the car, an item that left with this drive
+        // (ticked at its Gate-out, or someone is driving it) and is not recorded as arrived after it yet — an
+        // older trip of the same car, or another queue holding it, is left as it is
+        const SLACK = 10 * 60_000
+        const thisDrive = (i: QueueItem) => !!i.drivingBy || (i.done && (i.doneAt ?? 0) >= (outAt ?? 0) - SLACK)
+        set((s) => ({
+          queues: s.queues.map((q) => {
+            if (!isSelfDriveQueue(q) || selfDriveDest(q) !== destId) return q
+            let hit = false
+            const items = q.items.map((i) => {
+              if (i.vin !== vin || !thisDrive(i) || (i.deliveredAt && i.deliveredAt >= (outAt ?? 0) && !i.drivingBy)) return i
+              hit = true
+              return { ...i, deliveredBy: by || i.drivingBy || i.deliveredBy, deliveredAt: at, drivingBy: undefined, drivingAt: undefined }
+            })
+            if (!hit) return q
+            ids.push(q.id)
+            return { ...q, items }
+          }),
+        }))
+        if (ids.length) pushQueues(get, ids)
       },
 
       deliverToStation: (id, vin, fromSlot, by) => {
