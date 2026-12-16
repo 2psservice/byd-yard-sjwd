@@ -570,7 +570,8 @@ function sdStateFromRow(i: QueueItem, cells: Record<string, string>, destName?: 
   // ticked at its Gate-out — a later drive of the same car (another queue, another yard) overwrites those cells
   const yardKey = (x: string) => x.toLowerCase().replace(/\s+/g, '')
   if (destName && d.to && yardKey(d.to) !== yardKey(destName)) return null
-  if (i.doneAt && d.outAt > i.doneAt + 30 * 60_000) return null
+  // (a drive started again after a cancelled one: its start is the item's drivingAt, not the first Gate-out)
+  if (i.doneAt && d.outAt > Math.max(i.doneAt, i.drivingAt ?? 0) + 30 * 60_000) return null
   if (d.inAt && d.inAt >= d.outAt) return { state: 'parked', by: i.deliveredBy || d.driver, at: i.deliveredAt ?? d.inAt, outAt: d.outAt }
   if (awaitingArrival(cells)) return { state: 'driving', by: i.drivingBy || d.driver, at: i.drivingAt ?? d.outAt, outAt: d.outAt }
   // received at the other yard with no arrival on the drive (a gate on an older build)
@@ -619,7 +620,12 @@ function SdRunSummary({ name, total, states, onClose }: { name: string; total: n
   const now = Date.now()
   const st = sdRunStats(states, now)
   const hhmm = (t?: number | null) => (t ? new Date(t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '—')
-  const sameDay = (t: number) => new Date(t).toDateString() === new Date(now).toDateString()
+  // "" today · "พรุ่งนี้" · "16 ธ.ค." further away
+  const dayLabel = (t: number) => {
+    const days = Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86400_000)
+    return days <= 0 ? '' : days === 1 ? 'พรุ่งนี้' : new Date(t).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })
+  }
+  const pace = (n: number) => (n < 10 ? (Math.round(n * 10) / 10).toString() : String(Math.round(n)))
   const tile = (label: string, value: string, unit: string, sub: string, color: string, tag: string) => (
     <div className="rounded-2xl p-3.5" data-sd-summary={tag} style={{ background: 'var(--chip)' }}>
       <div className="text-[11.5px] font-semibold" style={{ color: 'var(--muted)' }}>{label}</div>
@@ -628,14 +634,15 @@ function SdRunSummary({ name, total, states, onClose }: { name: string; total: n
     </div>
   )
   return createPortal(
-    <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-4" style={{ background: 'rgba(15,23,42,0.55)' }} onClick={onClose}>
+    <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-4" style={{ background: 'rgba(15,23,42,0.55)' }}
+      onClick={e => { e.stopPropagation(); onClose() }} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') onClose() }}>
       <div className="panel-solid w-full max-w-sm p-5 space-y-3 pop" data-sd-summary-popup onClick={e => e.stopPropagation()}>
         <div>
           <div className="flex items-center gap-2 text-[16px] font-bold"><BarChart3 size={18} style={{ color: '#7c3aed' }} /> สรุปงาน Self drive</div>
           <div className="text-[11.5px] mt-0.5 clip" style={{ color: 'var(--muted)' }}>{name}</div>
         </div>
         <div className="grid grid-cols-2 gap-2.5">
-          {tile('Product ต่อชั่วโมง', st.perHour != null ? String(Math.round(st.perHour)) : '—', 'U/Hrs', st.firstOut ? `ออก ${st.leftCount} คัน ตั้งแต่ ${hhmm(st.firstOut)}` : 'ยังไม่มีรถออก', '#7c3aed', 'rate')}
+          {tile('Product ต่อชั่วโมง', st.perHour != null ? pace(st.perHour) : '—', 'U/Hrs', st.firstOut ? `ออก ${st.leftCount} คัน ตั้งแต่ ${hhmm(st.firstOut)}` : 'ยังไม่มีรถออก', '#7c3aed', 'rate')}
           {tile('เฉลี่ย 1 คันใช้เวลา', st.avgDriveMin != null ? String(st.avgDriveMin) : '—', 'นาที', st.parked ? `ออก → จอด · จาก ${st.parked} คันที่จอดแล้ว` : 'ยังไม่มีคันที่จอด', '#16a34a', 'avg')}
         </div>
         <div className="rounded-2xl p-3.5 flex items-center gap-3" data-sd-summary="complete" style={{ background: 'linear-gradient(135deg,#1e1033,#3b1d6e)', color: '#fff' }}>
@@ -643,10 +650,10 @@ function SdRunSummary({ name, total, states, onClose }: { name: string; total: n
             <div className="text-[11.5px] font-semibold" style={{ color: '#c4b5fd' }}>Complete (คาดว่าเสร็จ)</div>
             <div className="display text-[30px] font-black tabular leading-none mt-1">
               {st.remaining === 0 ? 'ครบแล้ว' : st.doneAt ? hhmm(st.doneAt) : '—'}
-              {st.doneAt && st.remaining > 0 && !sameDay(st.doneAt) && <span className="text-[13px] font-bold ml-1.5" style={{ color: '#c4b5fd' }}>พรุ่งนี้</span>}
+              {st.doneAt && st.remaining > 0 && dayLabel(st.doneAt) && <span className="text-[13px] font-bold ml-1.5" style={{ color: '#c4b5fd' }}>{dayLabel(st.doneAt)}</span>}
             </div>
             <div className="text-[11px] mt-1" style={{ color: 'rgba(255,255,255,0.65)' }}>
-              {st.remaining === 0 ? 'ออกครบทุกคันแล้ว' : st.perHour ? `เหลือ ${st.remaining} คัน ÷ ${Math.round(st.perHour)} คัน/ชม.` : 'ต้องมีรถออกอย่างน้อย 10 นาที ถึงคำนวณได้'}
+              {st.remaining === 0 ? 'ออกครบทุกคันแล้ว' : st.perHour ? `เหลือ ${st.remaining} คัน ÷ ${pace(st.perHour)} คัน/ชม.` : 'ต้องมีรถออกอย่างน้อย 10 นาที ถึงคำนวณได้'}
             </div>
           </div>
         </div>
@@ -3391,7 +3398,7 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
           const cloudOut = fromCloud && fromCloud.state !== 'wait' ? fromCloud.outAt : undefined
           const sd: SdListState | undefined = !sdq ? undefined
             : toDrive(i) ? { state: 'wait' }
-            : i.deliveredAt && !sdDriving(i) ? { state: 'parked', by: i.deliveredBy, at: i.deliveredAt, outAt: cloudOut ?? i.doneAt }
+            : i.deliveredAt && !sdDriving(i) ? { state: 'parked', by: i.deliveredBy, at: i.deliveredAt, outAt: cloudOut ?? i.drivingAt ?? i.doneAt }
             : fromCloud
               ?? (sdDriving(i) ? { state: 'driving', by: i.drivingBy, at: i.drivingAt }
                 : { state: 'left', at: i.doneAt })
@@ -3415,7 +3422,7 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
           <div key={q.id} className="panel overflow-hidden">
             <div className="w-full px-4 py-3 flex items-center gap-3 cursor-pointer" role="button" tabIndex={0}
               onClick={() => setOpenId(isOpen ? null : q.id)}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') setOpenId(isOpen ? null : q.id) }}>
+              onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) setOpenId(isOpen ? null : q.id) }}>
               <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0" style={{ background: 'var(--chip)', color: 'var(--st-yard)' }}>
                 <ClipboardList size={17} />
               </div>
@@ -3436,9 +3443,7 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
                     {sdCount('left') > 0 && <span style={{ color: '#475569' }}>● ออกแล้ว {sdCount('left')}</span>}
                   </div>
                 )}
-                {sdq && summaryId === q.id && (
-                  <SdRunSummary name={q.name} total={total} states={cars.map(c => c.sd).filter((x): x is SdListState => !!x)} onClose={() => setSummaryId(null)} />
-                )}
+
               </div>
               {onExport && (
                 <button title="Export Excel" onClick={e => { e.stopPropagation(); onExport(q) }}
@@ -3459,6 +3464,10 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
                 )}
               </div>
             </div>
+            {/* outside the header: a click or key in the popup must not open / close the card */}
+            {sdq && summaryId === q.id && (
+              <SdRunSummary name={q.name} total={total} states={cars.map(c => c.sd).filter((x): x is SdListState => !!x)} onClose={() => setSummaryId(null)} />
+            )}
             {isOpen && (cars.length > 0 ? (
               <div className="border-t hairline max-h-[60vh] overflow-y-auto divide-y" style={{ borderColor: 'var(--line)' }}>
                 {cars.map(item => item.sd && item.sd.state !== 'wait' ? (

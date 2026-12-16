@@ -931,7 +931,8 @@ export const useOps = create<OpsState>()(
             const items = q.items.map((i) => {
               if (i.vin !== vin || !thisDrive(i) || (i.deliveredAt && i.deliveredAt >= (outAt ?? 0) && !i.drivingBy)) return i
               hit = true
-              return { ...i, deliveredBy: by || i.drivingBy || i.deliveredBy, deliveredAt: at, drivingBy: undefined, drivingAt: undefined }
+              // drivingAt stays: it is when this drive started (the list's "ออก hh:mm"); drivingBy alone means on the road
+              return { ...i, deliveredBy: by || i.drivingBy || i.deliveredBy, deliveredAt: at, drivingBy: undefined }
             })
             if (!hit) return q
             ids.push(q.id)

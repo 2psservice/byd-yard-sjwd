@@ -13,12 +13,14 @@ export function sdRunStats(states: SdListState[], now: number) {
   const outOf = (s: Exclude<SdListState, { state: 'wait' }>) => s.outAt ?? (s.state === 'parked' ? undefined : s.at)
   const outs = left.map(outOf).filter((t): t is number => !!t && t <= now)
   const firstOut = outs.length ? Math.min(...outs) : undefined
-  const hours = firstOut ? (now - firstOut) / 3600_000 : 0
+  const remaining = states.filter(s => s.state === 'wait').length
+  // the pace of the work: up to now while cars are still to go, up to the last car out once every car has left
+  const end = remaining === 0 && outs.length ? Math.max(...outs) : now
+  const hours = firstOut ? (end - firstOut) / 3600_000 : 0
   // under 10 minutes of work is too little to call a pace
   const perHour = hours >= 1 / 6 ? outs.length / hours : null
   const drives = left.filter(s => s.state === 'parked').map(s => (s.at && outOf(s) ? s.at - outOf(s)! : 0)).filter(ms => ms > 0)
   const avgDriveMin = drives.length ? Math.round(drives.reduce((a, b) => a + b, 0) / drives.length / 60_000) : null
-  const remaining = states.filter(s => s.state === 'wait').length
   const doneAt = perHour && perHour > 0 ? now + (remaining / perHour) * 3600_000 : null
   return { leftCount: left.length, firstOut, perHour, avgDriveMin, remaining, doneAt, parked: states.filter(s => s.state === 'parked').length, driving: states.filter(s => s.state === 'driving').length }
 }

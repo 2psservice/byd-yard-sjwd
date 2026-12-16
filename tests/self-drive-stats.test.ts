@@ -37,4 +37,11 @@ describe('sdRunStats', () => {
     expect(s.avgDriveMin).toBe(20)
     expect(s.leftCount).toBe(3)
   })
+
+  it('a finished run keeps its pace: up to the last car out, not up to when the popup is opened', () => {
+    const states: SdListState[] = Array.from({ length: 50 }, (_, k) => ({ state: 'parked', by: 'A', outAt: now - 7 * 3600_000 + k * 1.2 * M, at: now - 6 * 3600_000 }))
+    const s = sdRunStats(states, now)
+    expect(s.remaining).toBe(0)
+    expect(Math.round(s.perHour!)).toBe(51) // 50 cars between the first and the last out (58.8 min)
+  })
 })
