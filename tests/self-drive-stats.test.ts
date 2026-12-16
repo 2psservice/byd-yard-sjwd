@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest'
+import { sdRunStats, type SdListState } from '../src/lib/selfDriveStats'
+
+/** 16/12 admin: สรุป — Product ต่อชั่วโมง · เฉลี่ย 1 คันใช้เวลา · Complete จากยอดที่เหลือกับ Product */
+const M = 60_000
+const now = new Date('2026-12-16T05:00:00Z').getTime() // 12:00 Bangkok
+
+describe('sdRunStats', () => {
+  it('100 cars left in 2 hours = 50 U/Hrs · 30 min drive · 100 to go = complete in 2 h', () => {
+    const states: SdListState[] = []
+    for (let k = 0; k < 100; k++) {
+      const out = now - 120 * M + k * 1.2 * M
+      states.push(k < 40 ? { state: 'parked', by: 'A', outAt: out, at: out + 30 * M } : { state: 'driving', by: 'B', at: out })
+    }
+    for (let k = 0; k < 100; k++) states.push({ state: 'wait' })
+    const s = sdRunStats(states, now)
+    expect(Math.round(s.perHour!)).toBe(50)
+    expect(s.avgDriveMin).toBe(30)
+    expect(s.remaining).toBe(100)
+    expect(s.doneAt).toBe(now + 2 * 3600_000)
+    expect(s.parked).toBe(40)
+    expect(s.driving).toBe(60)
+  })
+
+  it('nothing left yet, or under 10 minutes of work → no pace, no complete time', () => {
+    expect(sdRunStats([{ state: 'wait' }, { state: 'wait' }], now)).toMatchObject({ perHour: null, doneAt: null, avgDriveMin: null, remaining: 2 })
+    expect(sdRunStats([{ state: 'driving', at: now - 5 * M }, { state: 'wait' }], now).perHour).toBeNull()
+  })
+
+  it('a parked car with no time out does not count in the average · a "left" car counts in the pace', () => {
+    const s = sdRunStats([
+      { state: 'parked', at: now - 10 * M },
+      { state: 'parked', outAt: now - 60 * M, at: now - 40 * M },
+      { state: 'left', at: now - 30 * M },
+      { state: 'wait' },
+    ], now)
+    expect(s.avgDriveMin).toBe(20)
+    expect(s.leftCount).toBe(3)
+  })
+})
