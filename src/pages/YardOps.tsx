@@ -11,7 +11,7 @@ import {
   CheckCircle2, XCircle, AlertTriangle, Navigation, Clock,
   User, RefreshCw, Plus, Trash2,
   ArrowRight, Zap, Hand, X, Camera, Pencil, Gauge, Route, Crosshair,
-  LogOut, MapPin, ClipboardList, ListChecks, Copy, Check, Images, Sparkles, Download, BatteryCharging, CalendarDays, ChevronRight, BarChart3,
+  LogOut, MapPin, ClipboardList, ListChecks, Copy, Check, Images, Sparkles, Download, BatteryCharging, CalendarDays, ChevronRight, BarChart3, Loader2,
 } from 'lucide-react'
 import { dateKey as dayKeyOf } from '../lib/dayKey'
 import { seqPlanDay } from '../lib/seqPlan'
@@ -616,7 +616,7 @@ function SdListTimes({ sd, now }: { sd: SdListState; now: number }) {
   )
 }
 
-function SdRunSummary({ name, total, states, onClose }: { name: string; total: number; states: SdListState[]; onClose: () => void }) {
+function SdRunSummary({ name, total, states, loading, onClose }: { name: string; total: number; states: SdListState[]; loading?: boolean; onClose: () => void }) {
   const now = Date.now()
   const [showDrivers, setShowDrivers] = useState(false)
   const st = sdRunStats(states, now)
@@ -642,6 +642,11 @@ function SdRunSummary({ name, total, states, onClose }: { name: string; total: n
           <div className="flex items-center gap-2 text-[16px] font-bold"><BarChart3 size={18} style={{ color: '#7c3aed' }} /> สรุปงาน Self drive</div>
           <div className="text-[11.5px] mt-0.5 clip" style={{ color: 'var(--muted)' }}>{name}</div>
         </div>
+        {loading && (
+          <div className="rounded-xl px-3 py-2 text-[12px] font-semibold flex items-center gap-2" data-sd-summary-loading style={{ background: 'rgba(37,99,235,0.08)', color: '#2563eb' }}>
+            <Loader2 size={14} className="animate-spin" /> กำลังอ่านข้อมูลล่าสุดของรถที่ออกไปแล้ว… ตัวเลขจะอัปเดตเอง
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-2.5">
           {tile('Product ต่อชั่วโมง', st.perHour != null ? pace(st.perHour) : '—', 'U/Hrs', st.firstOut ? `ออก ${st.leftCount} คัน ตั้งแต่ ${hhmm(st.firstOut)}` : 'ยังไม่มีรถออก', '#7c3aed', 'rate')}
           {tile('เฉลี่ย 1 คันใช้เวลา', st.avgDriveMin != null ? String(st.avgDriveMin) : '—', 'นาที', st.parked ? `ออก → จอด · จาก ${st.parked} คันที่จอดแล้ว` : 'ยังไม่มีคันที่จอด', '#16a34a', 'avg')}
@@ -3388,6 +3393,8 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
   const unitByVin = useMemo(() => new Map(units.map(u => [u.vin, u])), [units])
   const listNow = Date.now() // "ขับมาแล้ว N นาที" of a car on the road — as of this render
   const [summaryId, setSummaryId] = useState<string | null>(null)
+  // queues whose cars have been read from the cloud at least once (the popup says so until then)
+  const [readDone, setReadDone] = useState<Set<string>>(() => new Set())
   // 16/12: the cars of an open Self drive queue that have left — this yard no longer holds their rows, and a phone
   // on an older build (or the destination's gate) may have ended the drive without recording it on the queue.
   // Their real state is read from the cloud: once when the queue is opened, then every 2 minutes while it is open.
@@ -3396,28 +3403,34 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
   const listRef = useRef({ queues, rowByVin, cloudRows })
   listRef.current = { queues, rowByVin, cloudRows }
   useEffect(() => {
-    if (!openId) return
-    let alive = true
+    // the สรุป popup needs the same data as the open card (16/12: opened on a closed card it counted only the
+    // cars this phone itself saw arrive — 2 drivers out of 21)
+    const readId = summaryId ?? openId
+    if (!readId) return
     const read = async () => {
       // not while the phone is locked / the app is in the background — the list is not being looked at
       if (document.visibilityState === 'hidden') return
-      const q = listRef.current.queues.find(x => x.id === openId)
+      const q = listRef.current.queues.find(x => x.id === readId)
       if (!q || !isSelfDriveQueue(q)) return
       // a car already read as arrived for this drive is not read again
       const known = listRef.current.cloudRows
       const vins = q.items.filter(i => i.done && !listRef.current.rowByVin.has(i.vin)
         && !(known.get(i.vin) && sdStateFromRow(i, known.get(i.vin)!.cells, selfDriveDestName(q))?.state === 'parked')).map(i => i.vin)
-      if (!vins.length) return
+      const done = () => setReadDone(d => (d.has(readId) ? d : new Set(d).add(readId)))
+      if (!vins.length) { done(); return }
       const got = await fetchTrackingCellsByVins(vins)
-      if (!alive || !got) return
+      // kept even when the card / popup closed meanwhile: the rows are per car, and the next open within a
+      // minute (no new read) must not be left without them
+      if (!got) { lastReadAt.current.delete(readId); return }
+      done()
       setCloudRows(m => { const n = new Map(m); for (const r of got) n.set(r.vin, { site: r.site, cells: r.cells }); return n })
     }
     // reopening the same card within a minute shows what was read then
-    const last = lastReadAt.current.get(openId) ?? 0
-    if (Date.now() - last > 60_000) { lastReadAt.current.set(openId, Date.now()); void read() }
-    const t = setInterval(() => { lastReadAt.current.set(openId, Date.now()); void read() }, 120_000)
-    return () => { alive = false; clearInterval(t) }
-  }, [openId])
+    const last = lastReadAt.current.get(readId) ?? 0
+    if (Date.now() - last > 60_000) { lastReadAt.current.set(readId, Date.now()); void read() }
+    const t = setInterval(() => { lastReadAt.current.set(readId, Date.now()); void read() }, 120_000)
+    return () => clearInterval(t)
+  }, [summaryId ?? openId])
   if (!queues.length) return null
   return (
     <div className="space-y-2.5 fade-up">
@@ -3510,7 +3523,7 @@ function AllQueuesBrowser({ queues, units, trackingRows, onPick, onExport }: {
             </div>
             {/* outside the header: a click or key in the popup must not open / close the card */}
             {sdq && summaryId === q.id && (
-              <SdRunSummary name={q.name} total={total} states={cars.map(c => c.sd).filter((x): x is SdListState => !!x)} onClose={() => setSummaryId(null)} />
+              <SdRunSummary name={q.name} total={total} loading={!readDone.has(q.id) && q.items.some(i => i.done && !rowByVin.has(i.vin))} states={cars.map(c => c.sd).filter((x): x is SdListState => !!x)} onClose={() => setSummaryId(null)} />
             )}
             {isOpen && (cars.length > 0 ? (
               <div className="border-t hairline max-h-[60vh] overflow-y-auto divide-y" style={{ borderColor: 'var(--line)' }}>
