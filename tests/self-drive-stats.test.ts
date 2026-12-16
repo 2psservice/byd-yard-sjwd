@@ -44,4 +44,18 @@ describe('sdRunStats', () => {
     expect(s.remaining).toBe(0)
     expect(Math.round(s.perHour!)).toBe(51) // 50 cars between the first and the last out (58.8 min)
   })
+
+  it('parked → next start, per driver: 20 and 25 min = 22.5 → 23 · a 4 h gap (break) is left out', () => {
+    const s = sdRunStats([
+      { state: 'parked', by: 'A', outAt: now - 180 * M, at: now - 165 * M },
+      { state: 'parked', by: 'A', outAt: now - 145 * M, at: now - 130 * M }, // back after 20
+      { state: 'driving', by: 'A', at: now - 105 * M },                     // back after 25
+      { state: 'parked', by: 'B', outAt: now - 300 * M, at: now - 290 * M },
+      { state: 'driving', by: 'B', at: now - 50 * M },                      // 240 min later: a break
+      { state: 'left', at: now - 10 * M },                                  // no driver: not counted
+    ], now)
+    expect(s.avgReturnMin).toBe(23)
+    expect(s.returnCount).toBe(2)
+    expect(s.drivers).toBe(2)
+  })
 })

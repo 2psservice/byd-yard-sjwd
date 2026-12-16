@@ -645,6 +645,19 @@ function SdRunSummary({ name, total, states, onClose }: { name: string; total: n
           {tile('Product ต่อชั่วโมง', st.perHour != null ? pace(st.perHour) : '—', 'U/Hrs', st.firstOut ? `ออก ${st.leftCount} คัน ตั้งแต่ ${hhmm(st.firstOut)}` : 'ยังไม่มีรถออก', '#7c3aed', 'rate')}
           {tile('เฉลี่ย 1 คันใช้เวลา', st.avgDriveMin != null ? String(st.avgDriveMin) : '—', 'นาที', st.parked ? `ออก → จอด · จาก ${st.parked} คันที่จอดแล้ว` : 'ยังไม่มีคันที่จอด', '#16a34a', 'avg')}
         </div>
+        {/* 16/12 (admin): after parking, how long until the driver starts the next car (the way back) */}
+        <div className="rounded-2xl p-3.5" data-sd-summary="return" style={{ background: 'var(--chip)' }}>
+          <div className="text-[11.5px] font-semibold" style={{ color: 'var(--muted)' }}>จอดแล้ว → กลับมาเริ่มขับคันใหม่</div>
+          <div className="flex items-end justify-between gap-3 mt-1">
+            <div className="flex items-baseline gap-1"><span className="display text-[30px] font-black tabular leading-none" style={{ color: '#2563eb' }}>{st.avgReturnMin ?? '—'}</span><span className="text-[13px] font-bold" style={{ color: 'var(--muted)' }}>นาที</span></div>
+            {st.avgReturnMin != null && st.avgDriveMin != null && (
+              <div className="text-right text-[11.5px] leading-tight" style={{ color: 'var(--muted)' }}>1 รอบ ไป-กลับ<br /><b className="text-[15px] tabular" style={{ color: 'var(--text)' }}>{st.avgDriveMin + st.avgReturnMin} นาที</b></div>
+            )}
+          </div>
+          <div className="text-[11px] mt-1" style={{ color: 'var(--muted)' }}>
+            {st.returnCount ? `เฉลี่ยจาก ${st.returnCount} รอบ · คนขับ ${st.drivers} คน` : 'ยังไม่มีคนขับที่จอดแล้วกลับมาขับคันต่อไป'}
+          </div>
+        </div>
         <div className="rounded-2xl p-3.5 flex items-center gap-3" data-sd-summary="complete" style={{ background: 'linear-gradient(135deg,#1e1033,#3b1d6e)', color: '#fff' }}>
           <div className="flex-1 min-w-0">
             <div className="text-[11.5px] font-semibold" style={{ color: '#c4b5fd' }}>Complete (คาดว่าเสร็จ)</div>
