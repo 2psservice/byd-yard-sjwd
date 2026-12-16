@@ -45,29 +45,20 @@ describe('sdRunStats', () => {
     expect(Math.round(s.perHour!)).toBe(51) // 50 cars between the first and the last out (58.8 min)
   })
 
-  it('parked → next start, per driver: median of 20 and 25 min = 22.5 → 23 · a 4 h gap (break) is left out', () => {
+  it('every driver averaged on their own, then the drivers averaged: A (20, 25 → 22.5) and C (40) → 31 · a 4 h gap is left out', () => {
     const s = sdRunStats([
       { state: 'parked', by: 'A', outAt: now - 180 * M, at: now - 165 * M },
       { state: 'parked', by: 'A', outAt: now - 145 * M, at: now - 130 * M }, // back after 20
       { state: 'driving', by: 'A', at: now - 105 * M },                     // back after 25
+      { state: 'parked', by: 'C', outAt: now - 120 * M, at: now - 100 * M },
+      { state: 'driving', by: 'c ', at: now - 60 * M },                     // back after 40 (same driver, other spelling)
       { state: 'parked', by: 'B', outAt: now - 300 * M, at: now - 290 * M },
       { state: 'driving', by: 'B', at: now - 50 * M },                      // 240 min later: a break
       { state: 'left', at: now - 10 * M },                                  // no driver: not counted
     ], now)
-    expect(s.avgReturnMin).toBe(23)
-    expect(s.returnCount).toBe(2)
-    expect(s.drivers).toBe(1) // only A has a way back counted (B's gap was a break)
-  })
-
-  it('one long gap (a drive in between never recorded) does not pull the figure up · names match whatever the spacing', () => {
-    const s = sdRunStats([
-      { state: 'parked', by: 'สม ชาย', outAt: now - 200 * M, at: now - 190 * M },
-      { state: 'parked', by: 'สม  ชาย', outAt: now - 170 * M, at: now - 160 * M }, // 20
-      { state: 'parked', by: 'สม ชาย', outAt: now - 140 * M, at: now - 130 * M },  // 20
-      { state: 'parked', by: 'สม ชาย', outAt: now - 40 * M, at: now - 30 * M },    // 90: one car in between not recorded
-      { state: 'driving', by: 'สม ชาย ', at: now - 10 * M },                         // 20
-    ], now)
-    expect(s.avgReturnMin).toBe(20)
-    expect(s.drivers).toBe(1)
+    expect(s.avgReturnMin).toBe(31) // (22.5 + 40) / 2 = 31.25
+    expect(s.returnCount).toBe(3)
+    expect(s.drivers).toBe(2)
+    expect(s.perDriver).toEqual([{ name: 'C', rounds: 1, avgMin: 40 }, { name: 'A', rounds: 2, avgMin: 23 }])
   })
 })

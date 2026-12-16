@@ -27,36 +27,37 @@ export function sdRunStats(states: SdListState[], now: number) {
   const doneAt = perHour && perHour > 0 ? now + (remaining / perHour) * 3600_000 : null
   // 16/12 (admin): "หลังจากจอดแล้ว มาเริ่มขับใหม่ ใช้เวลากี่นาที" — per driver, from parking one car to starting the
   // next (the way back to the origin yard and taking the next car). A gap over 3 h is a break or another shift.
-  const byDriver = new Map<string, { out?: number; parked?: number }[]>()
+  const byDriver = new Map<string, { name: string; drives: { out?: number; parked?: number }[] }>()
   for (const s of left) {
-    const who = (s.by ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
-    if (!who || (s.state !== 'parked' && s.state !== 'driving')) continue
-    const list = byDriver.get(who) ?? []
-    list.push({ out: outOf(s), parked: s.state === 'parked' ? s.at : undefined })
-    byDriver.set(who, list)
+    const name = (s.by ?? '').trim()
+    const key = name.toLowerCase().replace(/\s+/g, ' ')
+    if (!key || (s.state !== 'parked' && s.state !== 'driving')) continue
+    const d = byDriver.get(key) ?? { name, drives: [] }
+    d.drives.push({ out: outOf(s), parked: s.state === 'parked' ? s.at : undefined })
+    byDriver.set(key, d)
   }
-  const returns: number[] = []
-  let withReturns = 0
-  for (const list of byDriver.values()) {
-    const before = returns.length
+  // 16/12 (admin): "ให้คิดทุกคน แล้วมาเฉลี่ย" — each driver's own average first, then the average of the drivers
+  const perDriver: { name: string; rounds: number; avgMin: number }[] = []
+  let returnCount = 0
+  for (const { name, drives: list } of byDriver.values()) {
     const drives = list.filter(d => d.out).sort((a, b) => a.out! - b.out!)
+    const gaps: number[] = []
     for (let k = 1; k < drives.length; k++) {
       const prev = drives[k - 1]
       const gap = prev.parked ? drives[k].out! - prev.parked : 0
-      if (gap > 0 && gap <= RETURN_MAX_MS) returns.push(gap)
+      if (gap > 0 && gap <= RETURN_MAX_MS) gaps.push(gap)
     }
-    if (returns.length > before) withReturns++
+    if (!gaps.length) continue
+    returnCount += gaps.length
+    perDriver.push({ name, rounds: gaps.length, avgMin: gaps.reduce((a, b) => a + b, 0) / gaps.length / 60_000 })
   }
-  // the median, not the mean: a drive in between whose arrival was never recorded ("ออกแล้ว", no driver on it)
-  // pairs a parking with the start after next — one such long gap must not pull the figure up
-  const sorted = [...returns].sort((a, b) => a - b)
-  const mid = sorted.length >> 1
-  const median = sorted.length ? (sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2) : 0
-  const avgReturnMin = returns.length ? Math.round(median / 60_000) : null
+  perDriver.sort((a, b) => b.avgMin - a.avgMin) // the slowest way back first
+  const avgReturnMin = perDriver.length ? Math.round(perDriver.reduce((a, d) => a + d.avgMin, 0) / perDriver.length) : null
   return {
     leftCount: left.length, firstOut, perHour, avgDriveMin, remaining, doneAt,
     parked: states.filter(s => s.state === 'parked').length, driving: states.filter(s => s.state === 'driving').length,
-    avgReturnMin, returnCount: returns.length, drivers: withReturns,
+    avgReturnMin, returnCount, drivers: perDriver.length,
+    perDriver: perDriver.map(d => ({ ...d, avgMin: Math.round(d.avgMin) })),
   }
 }
 

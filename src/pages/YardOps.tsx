@@ -618,6 +618,7 @@ function SdListTimes({ sd, now }: { sd: SdListState; now: number }) {
 
 function SdRunSummary({ name, total, states, onClose }: { name: string; total: number; states: SdListState[]; onClose: () => void }) {
   const now = Date.now()
+  const [showDrivers, setShowDrivers] = useState(false)
   const st = sdRunStats(states, now)
   const hhmm = (t?: number | null) => (t ? new Date(t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '—')
   // "" today · "พรุ่งนี้" · "16 ธ.ค." further away
@@ -636,7 +637,7 @@ function SdRunSummary({ name, total, states, onClose }: { name: string; total: n
   return createPortal(
     <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-4" style={{ background: 'rgba(15,23,42,0.55)' }}
       onClick={e => { e.stopPropagation(); onClose() }} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') onClose() }}>
-      <div className="panel-solid w-full max-w-sm p-5 space-y-3 pop" data-sd-summary-popup onClick={e => e.stopPropagation()}>
+      <div className="panel-solid w-full max-w-sm p-5 space-y-3 pop max-h-[92dvh] overflow-y-auto" data-sd-summary-popup onClick={e => e.stopPropagation()}>
         <div>
           <div className="flex items-center gap-2 text-[16px] font-bold"><BarChart3 size={18} style={{ color: '#7c3aed' }} /> สรุปงาน Self drive</div>
           <div className="text-[11.5px] mt-0.5 clip" style={{ color: 'var(--muted)' }}>{name}</div>
@@ -655,8 +656,28 @@ function SdRunSummary({ name, total, states, onClose }: { name: string; total: n
             )}
           </div>
           <div className="text-[11px] mt-1" style={{ color: 'var(--muted)' }}>
-            {st.returnCount ? `คิดจาก ${st.returnCount} รอบ · คนขับ ${st.drivers} คน (ค่ากลาง)` : 'ยังไม่มีคนขับที่จอดแล้วกลับมาขับคันต่อไป'}
+            {st.returnCount ? `เฉลี่ยรายคน แล้วเฉลี่ยรวม ${st.drivers} คน · ${st.returnCount} รอบ` : 'ยังไม่มีคนขับที่จอดแล้วกลับมาขับคันต่อไป'}
           </div>
+          {st.perDriver.length > 0 && (
+            <>
+              <button type="button" data-sd-summary-drivers-btn onClick={() => setShowDrivers(v => !v)}
+                className="mt-2 text-[12px] font-bold flex items-center gap-1" style={{ color: '#2563eb' }}>
+                {showDrivers ? 'ซ่อนรายคน' : `ดูรายคน (${st.perDriver.length} คน)`}
+                <ChevronLeft size={13} style={{ transform: showDrivers ? 'rotate(90deg)' : 'rotate(-90deg)' }} />
+              </button>
+              {showDrivers && (
+                <div className="mt-1.5 max-h-[32vh] overflow-y-auto rounded-xl divide-y" data-sd-summary-drivers style={{ background: 'var(--panel)', borderColor: 'var(--line)' }}>
+                  {st.perDriver.map(d => (
+                    <div key={d.name} className="flex items-center gap-2 px-3 py-1.5 text-[12.5px]">
+                      <span className="flex-1 min-w-0 truncate font-semibold">{d.name}</span>
+                      <span className="shrink-0 text-[11px]" style={{ color: 'var(--muted)' }}>{d.rounds} รอบ</span>
+                      <span className="shrink-0 w-[64px] text-right font-black tabular" style={{ color: d.avgMin > (st.avgReturnMin ?? 0) ? '#d97706' : '#2563eb' }}>{d.avgMin} นาที</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
         </div>
         <div className="rounded-2xl p-3.5 flex items-center gap-3" data-sd-summary="complete" style={{ background: 'linear-gradient(135deg,#1e1033,#3b1d6e)', color: '#fff' }}>
           <div className="flex-1 min-w-0">
