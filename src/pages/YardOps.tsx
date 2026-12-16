@@ -4326,7 +4326,7 @@ function DriverView() {
               Preload → Parking; the driver types the real spot when parking (จอด). */}
 {/* Self drive (15/12): the start is ONE full-screen page — the car, where it goes, เริ่มขับ (= Gate-out) */}
           {sdHit && sdStart && (
-            <SdStartPage car={unit} from={originName} to={sdHit.dest.name} driverName={driverName} busy={sdBusy} error={sdErr}
+            <SdStartPage car={unit} cells={sdRow?.cells} from={originName} to={sdHit.dest.name} driverName={driverName} busy={sdBusy} error={sdErr}
               // not while เริ่มขับ is being checked with the cloud — the Gate-out would land after the car was closed
               onBack={() => { if (sdBusy) return; if (activeProc) setSdMin(true); else setVin(null) }} onStart={() => { void startSelfDrive() }} />
           )}
