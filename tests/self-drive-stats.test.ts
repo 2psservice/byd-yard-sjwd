@@ -59,6 +59,9 @@ describe('sdRunStats', () => {
     expect(s.avgReturnMin).toBe(31) // (22.5 + 40) / 2 = 31.25
     expect(s.returnCount).toBe(3)
     expect(s.drivers).toBe(2)
-    expect(s.perDriver).toEqual([{ name: 'C', rounds: 1, avgMin: 40 }, { name: 'A', rounds: 2, avgMin: 23 }])
+    // cycle: A 180→145→105 = 35, 40 → 37.5 · C 120→60 = 60 · B's 250 min gap is a break → (37.5 + 60) / 2 = 48.75
+    expect(s.perDriver).toEqual([{ name: 'C', rounds: 1, avgMin: 40, cycleMin: 60 }, { name: 'A', rounds: 2, avgMin: 23, cycleMin: 38 }])
+    expect(s.avgCycleMin).toBe(49)
+    expect(s.cycleDrivers).toBe(2)
   })
 })

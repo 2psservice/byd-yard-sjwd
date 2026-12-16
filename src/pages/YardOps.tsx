@@ -646,14 +646,19 @@ function SdRunSummary({ name, total, states, onClose }: { name: string; total: n
           {tile('Product ต่อชั่วโมง', st.perHour != null ? pace(st.perHour) : '—', 'U/Hrs', st.firstOut ? `ออก ${st.leftCount} คัน ตั้งแต่ ${hhmm(st.firstOut)}` : 'ยังไม่มีรถออก', '#7c3aed', 'rate')}
           {tile('เฉลี่ย 1 คันใช้เวลา', st.avgDriveMin != null ? String(st.avgDriveMin) : '—', 'นาที', st.parked ? `ออก → จอด · จาก ${st.parked} คันที่จอดแล้ว` : 'ยังไม่มีคันที่จอด', '#16a34a', 'avg')}
         </div>
+        {/* 16/12 (admin): cycle time — start of one car to the start of the same driver's next, averaged per driver */}
+        <div className="rounded-2xl p-3.5" data-sd-summary="cycle" style={{ background: 'var(--chip)' }}>
+          <div className="text-[11.5px] font-semibold" style={{ color: 'var(--muted)' }}>Cycle time · เริ่มขับคันแรก → เริ่มขับคันถัดไป</div>
+          <div className="flex items-baseline gap-1 mt-1"><span className="display text-[30px] font-black tabular leading-none" style={{ color: '#7c3aed' }}>{st.avgCycleMin ?? '—'}</span><span className="text-[13px] font-bold" style={{ color: 'var(--muted)' }}>นาที / รอบ</span></div>
+          <div className="text-[11px] mt-1" style={{ color: 'var(--muted)' }}>
+            {st.avgCycleMin != null ? `ขับไป + กลับมา · เฉลี่ยรายคน แล้วเฉลี่ยรวม ${st.cycleDrivers} คน` : 'ยังไม่มีคนขับที่เริ่มขับคันที่ 2'}
+          </div>
+        </div>
         {/* 16/12 (admin): after parking, how long until the driver starts the next car (the way back) */}
         <div className="rounded-2xl p-3.5" data-sd-summary="return" style={{ background: 'var(--chip)' }}>
           <div className="text-[11.5px] font-semibold" style={{ color: 'var(--muted)' }}>จอดแล้ว → กลับมาเริ่มขับคันใหม่</div>
           <div className="flex items-end justify-between gap-3 mt-1">
             <div className="flex items-baseline gap-1"><span className="display text-[30px] font-black tabular leading-none" style={{ color: '#2563eb' }}>{st.avgReturnMin ?? '—'}</span><span className="text-[13px] font-bold" style={{ color: 'var(--muted)' }}>นาที</span></div>
-            {st.avgReturnMin != null && st.avgDriveMin != null && (
-              <div className="text-right text-[11.5px] leading-tight" style={{ color: 'var(--muted)' }}>1 รอบ ไป-กลับ<br /><b className="text-[15px] tabular" style={{ color: 'var(--text)' }}>{st.avgDriveMin + st.avgReturnMin} นาที</b></div>
-            )}
           </div>
           <div className="text-[11px] mt-1" style={{ color: 'var(--muted)' }}>
             {st.returnCount ? `เฉลี่ยรายคน แล้วเฉลี่ยรวม ${st.drivers} คน · ${st.returnCount} รอบ` : 'ยังไม่มีคนขับที่จอดแล้วกลับมาขับคันต่อไป'}
@@ -667,11 +672,16 @@ function SdRunSummary({ name, total, states, onClose }: { name: string; total: n
               </button>
               {showDrivers && (
                 <div className="mt-1.5 max-h-[32vh] overflow-y-auto rounded-xl divide-y" data-sd-summary-drivers style={{ background: 'var(--panel)', borderColor: 'var(--line)' }}>
+                  <div className="flex items-center gap-2 px-3 py-1.5 text-[10.5px] font-bold sticky top-0" style={{ color: 'var(--muted)', background: 'var(--panel)' }}>
+                    <span className="flex-1">คนขับ</span><span className="shrink-0">รอบ</span>
+                    <span className="shrink-0 w-[58px] text-right">กลับมา</span><span className="shrink-0 w-[58px] text-right">Cycle</span>
+                  </div>
                   {st.perDriver.map(d => (
                     <div key={d.name} className="flex items-center gap-2 px-3 py-1.5 text-[12.5px]">
                       <span className="flex-1 min-w-0 truncate font-semibold">{d.name}</span>
-                      <span className="shrink-0 text-[11px]" style={{ color: 'var(--muted)' }}>{d.rounds} รอบ</span>
-                      <span className="shrink-0 w-[64px] text-right font-black tabular" style={{ color: d.avgMin > (st.avgReturnMin ?? 0) ? '#d97706' : '#2563eb' }}>{d.avgMin} นาที</span>
+                      <span className="shrink-0 text-[11px]" style={{ color: 'var(--muted)' }}>{d.rounds}</span>
+                      <span className="shrink-0 w-[58px] text-right font-black tabular" title="จอดแล้ว → เริ่มคันใหม่" style={{ color: d.avgMin > (st.avgReturnMin ?? 0) ? '#d97706' : '#2563eb' }}>{d.avgMin} นาที</span>
+                      <span className="shrink-0 w-[58px] text-right font-bold tabular text-[11.5px]" title="Cycle time" style={{ color: d.cycleMin != null && st.avgCycleMin != null && d.cycleMin > st.avgCycleMin ? '#d97706' : 'var(--muted)' }}>{d.cycleMin != null ? `${d.cycleMin} นาที` : '—'}</span>
                     </div>
                   ))}
                 </div>

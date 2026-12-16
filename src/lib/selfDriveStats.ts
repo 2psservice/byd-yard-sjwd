@@ -37,27 +37,35 @@ export function sdRunStats(states: SdListState[], now: number) {
     byDriver.set(key, d)
   }
   // 16/12 (admin): "ให้คิดทุกคน แล้วมาเฉลี่ย" — each driver's own average first, then the average of the drivers
-  const perDriver: { name: string; rounds: number; avgMin: number }[] = []
+  // 16/12 (admin): cycle time = from starting one car to starting the driver's next (drive + way back), the same way
+  const perDriver: { name: string; rounds: number; avgMin: number; cycleMin: number | null }[] = []
+  const cycleDrivers: number[] = []
   let returnCount = 0
   for (const { name, drives: list } of byDriver.values()) {
     const drives = list.filter(d => d.out).sort((a, b) => a.out! - b.out!)
     const gaps: number[] = []
+    const cycles: number[] = []
     for (let k = 1; k < drives.length; k++) {
       const prev = drives[k - 1]
       const gap = prev.parked ? drives[k].out! - prev.parked : 0
       if (gap > 0 && gap <= RETURN_MAX_MS) gaps.push(gap)
+      const cycle = drives[k].out! - prev.out!
+      if (cycle > 0 && cycle <= RETURN_MAX_MS) cycles.push(cycle)
     }
+    const cycleMin = cycles.length ? cycles.reduce((a, b) => a + b, 0) / cycles.length / 60_000 : null
+    if (cycleMin != null) cycleDrivers.push(cycleMin)
     if (!gaps.length) continue
     returnCount += gaps.length
-    perDriver.push({ name, rounds: gaps.length, avgMin: gaps.reduce((a, b) => a + b, 0) / gaps.length / 60_000 })
+    perDriver.push({ name, rounds: gaps.length, avgMin: gaps.reduce((a, b) => a + b, 0) / gaps.length / 60_000, cycleMin })
   }
   perDriver.sort((a, b) => b.avgMin - a.avgMin) // the slowest way back first
   const avgReturnMin = perDriver.length ? Math.round(perDriver.reduce((a, d) => a + d.avgMin, 0) / perDriver.length) : null
+  const avgCycleMin = cycleDrivers.length ? Math.round(cycleDrivers.reduce((a, b) => a + b, 0) / cycleDrivers.length) : null
   return {
     leftCount: left.length, firstOut, perHour, avgDriveMin, remaining, doneAt,
     parked: states.filter(s => s.state === 'parked').length, driving: states.filter(s => s.state === 'driving').length,
-    avgReturnMin, returnCount, drivers: perDriver.length,
-    perDriver: perDriver.map(d => ({ ...d, avgMin: Math.round(d.avgMin) })),
+    avgReturnMin, returnCount, drivers: perDriver.length, avgCycleMin, cycleDrivers: cycleDrivers.length,
+    perDriver: perDriver.map(d => ({ ...d, avgMin: Math.round(d.avgMin), cycleMin: d.cycleMin == null ? null : Math.round(d.cycleMin) })),
   }
 }
 
