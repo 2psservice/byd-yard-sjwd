@@ -27,6 +27,8 @@ import { printFindList } from '../lib/groupingPrint'
 import { matchVins, toFindListRows } from '../lib/findCar'
 import { rowsForSite, siteWorksWith, departedFromSite, departedViewFrom, whereElse, rowYardName, gateOutReason, DEPARTURE_SETTLE_MS } from '../lib/siteScope'
 import { overlayInspection } from '../lib/inspectionStatus'
+import { overlayShared } from '../lib/stationChecks'
+import { useSharedChecks, ensureSharedFor } from '../store/useSharedChecks'
 import { zoneLabel } from '../components/CarDiagramMultiView'
 import { partLabel, defectLabel, partBilingual, defectBilingual, openDefectsFirst, REPAIR_STATUSES, canonRepairStatus } from '../lib/damageLabel'
 import { resolvePart, resolveDefect } from '../lib/masterDefect'
@@ -1877,7 +1879,10 @@ export function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }
   const liveUnit = useYard((s) => s.units[vin])
   // ช่อง Final Status / Vin Of Status ตามความจริงหน้างาน เหมือนที่ตารางแสดง
   // (Defect ตัวถังค้าง → Waiting Repair / NG — ดู lib/inspectionStatus)
-  const liveRow = useMemo(() => (storedRow ? overlayInspection(storedRow, liveUnit) : storedRow), [storedRow, liveUnit])
+  // ช่องร่วม PDI/PM/FINAL/ค่าวัด = ค่าใหม่สุดระหว่างชีตกับ station_checks (ขั้น 1b) — คันที่ยังไม่ได้โหลด (เช่นรถที่ออกไปแล้ว) ขอรายคัน
+  const sharedEntries = useSharedChecks((s) => s.byVin[vin])
+  useEffect(() => { if (vin) void ensureSharedFor([vin]) }, [vin])
+  const liveRow = useMemo(() => (storedRow ? overlayInspection(overlayShared(storedRow, sharedEntries), liveUnit) : storedRow), [storedRow, sharedEntries, liveUnit])
   const sites = useYard((s) => s.sites)
   const currentSite = useYard((s) => s.currentSite)
   // แยกยาร์ด แยกงาน: รถที่ลานนี้ยิงออกไปแล้ว (และไม่ได้กลับมายืนอยู่ในลานนี้)

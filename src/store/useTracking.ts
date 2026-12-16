@@ -54,6 +54,8 @@ import { CAR_STATUS_ORDER, CAR_STATUS_KEY, CAR_STATUS_SET_AT_KEY, CAR_STATUS_SET
 import type { Site, Unit } from '../types'
 import { hasOpenBodyDefect } from '../lib/damageLabel'
 import { overlayInspection } from '../lib/inspectionStatus'
+import { useSharedChecks, ensureSharedFor, ingestShared, pullSharedChanges } from './useSharedChecks'
+import { overlayShared } from '../lib/stationChecks'
 import type { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/supabase-js'
 
 // รถ 24 คันที่ 60 RAI ถูกบั๊ก "ไฟล์ประกาศ Gate-out เอง" ย้ายไปเป็น Pre Gate-in
@@ -239,12 +241,25 @@ function pushSharedCells(rows: TrackRow[]): void {
   const snapshot = new Map<string, Record<string, string>>()
   for (const r of rows) if (touched.has(r.vin)) snapshot.set(r.vin, sharedCellsOf(r))
   db.upsertStationChecks(delta)
-    .then(() => { for (const [vin, sig] of snapshot) { sharedKnown.set(vin, sig); failedShared.delete(vin) } })
+    .then(() => {
+      for (const [vin, sig] of snapshot) { sharedKnown.set(vin, sig); failedShared.delete(vin) }
+      ingestShared(delta) // ค่าที่เพิ่งเขียนเป็นค่าตารางล่าสุดด้วย — ไม่ต้องรอรอบดึงส่วนต่าง
+    })
     .catch(() => { for (const vin of touched) failedShared.add(vin) })
   if (import.meta.env.DEV) {
     const w = window as unknown as { __stationChecksSent?: { vin: string; key: string; value: string }[] }
     ;(w.__stationChecksSent ??= []).push(...delta.map((d) => ({ vin: d.vin, key: d.key, value: d.value })))
   }
+}
+
+/** ขั้น 1b: ขอค่าช่องร่วมจาก station_checks ของรถที่ยังอยู่ในยาร์ดนี้ (ไม่รวม Gate-out) — เบื้องหลัง */
+function loadSharedForSite(siteId: string): void {
+  const { sites } = useYard.getState()
+  const vins: string[] = []
+  for (const r of Object.values(useTracking.getState().rows)) {
+    if (siteWorksWith(r, siteId, sites) && deriveCarStatus(r.cells) !== 'Gate-out') vins.push(r.vin)
+  }
+  void ensureSharedFor(vins)
 }
 
 /** A car that no longer exists must not keep sitting in a station's work queue.
@@ -845,8 +860,8 @@ export const useTracking = create<TrackingState>()(
         if (!live()) return
         // นับไม่ได้ ≠ ติดต่อคลาวด์ไม่ได้ (มักเป็นแค่คำขอนับหมดเวลาตอนฐานข้อมูลช้า): เครื่องที่ยังไม่มีแถวของยาร์ดเลยต้องดึงต่อ (ไม่มีเป้าหมาย
         // ก็แสดงจำนวนที่ได้แล้ว) เดิมหยุดตรงนี้ → ไม่ดึงแถวของยาร์ดเลย รอซิงก์ทั้งบริษัท · ถ้ามีแถวในเครื่องอยู่แล้ว ใช้ไปก่อนไม่ดึงซ้ำทั้งก้อนโดยไม่รู้จำนวน
-        if (total == null && base.have > 0) { set({ siteLoad: { ...base, status: 'offline' } }); return }
-        if (total != null && base.have >= total) { loadMark('site-rows-cached'); set({ siteLoad: { ...base, total, status: 'done' } }); return }
+        if (total == null && base.have > 0) { set({ siteLoad: { ...base, status: 'offline' } }); loadSharedForSite(siteId); return }
+        if (total != null && base.have >= total) { loadMark('site-rows-cached'); set({ siteLoad: { ...base, total, status: 'done' } }); loadSharedForSite(siteId); return }
         set({ siteLoad: { ...base, total } })
         try {
           await db.fetchTrackingRowsForSite(site, (batch) => {
@@ -877,6 +892,7 @@ export const useTracking = create<TrackingState>()(
           })
           loadMark('site-rows-done')
           if (!live()) return
+          loadSharedForSite(siteId)
           set((s) => s.siteLoad && s.siteLoad.siteId === siteId
             ? { siteLoad: { ...s.siteLoad, have: countHere(), status: 'done', progressAt: Date.now() } }
             : s)
@@ -1084,6 +1100,8 @@ export const useTracking = create<TrackingState>()(
         set({ lastSync: startedAt })
         loadMark('sync-done')
         cloudSyncedOnce = true
+        void pullSharedChanges() // ช่องร่วมที่ยาร์ดอื่น/เครื่องอื่นเขียนตั้งแต่รอบก่อน
+        { const cs = useYard.getState().currentSite; if (cs) loadSharedForSite(cs) } // รถที่เพิ่งเข้ายาร์ด (ขอเฉพาะคันใหม่)
         // a full run has now seen — and cleaned — every row; don't force another
         if (!incremental) set({ sysHistoryPurged: SYS_HISTORY_PURGE_V })
         // occasionally clear tombstones older than 30 days so the table stays lean
@@ -2484,7 +2502,8 @@ useYard.subscribe(scheduleVinStatusReconcile)     // units changed (a damage's r
 export function useTrackingRows(): TrackRow[] {
   const rows = useTracking((s) => s.rows)
   const units = useYard((s) => s.units)
-  return useMemo(() => Object.values(rows).map((r) => overlayInspection(r, units[r.vin])), [rows, units])
+  const shared = useSharedChecks((s) => s.byVin)
+  return useMemo(() => Object.values(rows).map((r) => overlayInspection(overlayShared(r, shared[r.vin]), units[r.vin])), [rows, units, shared])
 }
 
 export function useVisibleColumns(): Column[] {

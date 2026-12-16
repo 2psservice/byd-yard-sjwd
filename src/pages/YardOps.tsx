@@ -20,6 +20,8 @@ import { useYard, useUnits, useTrips, useBlocks, attachPendingDamages, type Plac
 import { isAtLanePos, planLaneUpdates, recordableDrafts, laneEntryKind } from '../lib/laneRebuild'
 import { useTracking, useTrackingRows } from '../store/useTracking'
 import { overlayInspection } from '../lib/inspectionStatus'
+import { overlayShared } from '../lib/stationChecks'
+import { useSharedChecks } from '../store/useSharedChecks'
 import { isDamaged, deriveCarStatus, hasLeftGate, IN_YARD_STATUSES, CAR_STATUS_META, GATE_OUT_ORIGIN_SITE_KEY, GATE_OUT_ORIGIN_AT_KEY, returningGateOut, fmtGateOutStamp, gateScannedThisRound } from '../lib/carStatus'
 import { useOps, useActiveQueues, useSiteQueues, activeProcess, itemPendingIn, stageOf, isSequenceQueue, isPreGateInQueue, seqStageOf, isQueueComplete, isEmptyQueue, isStationWorkComplete, queueTypeOf, stampStationDate, stationProgress, drivingNow, gateInArrived, gateInPendingItems, isIncomingLotItem, isSelfDriveQueue, selfDriveDest, selfDriveDestName, selfDriveItemState, selfDriveToDrive, selfDriveOffer } from '../store/useOps'
 import type { WorkQueue, QueueItem, QueueType, QueueStage } from '../store/useOps'
@@ -125,16 +127,17 @@ function useSiteRows(): TrackRow[] {
   const units = useYard((s) => s.units)
   const sites = useYard((s) => s.sites)
   const currentSite = useYard((s) => s.currentSite)
+  const shared = useSharedChecks((s) => s.byVin)
   return useMemo(() => {
-    if (!currentSite) return Object.values(rows).map((r) => overlayInspection(r, units[r.vin]))
+    if (!currentSite) return Object.values(rows).map((r) => overlayInspection(overlayShared(r, shared[r.vin]), units[r.vin]))
     const out: TrackRow[] = []
     for (const vin in rows) {
       const r = rows[vin]
       if (!rowInSite(r, currentSite, sites)) continue
-      out.push(overlayInspection(r, units[vin]))
+      out.push(overlayInspection(overlayShared(r, shared[vin]), units[vin]))
     }
     return out
-  }, [rows, units, currentSite, sites])
+  }, [rows, units, currentSite, sites, shared])
 }
 function useSiteUnits(): Unit[] {
   const all = useUnits()

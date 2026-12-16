@@ -10,6 +10,7 @@ import * as db from '../lib/db'
 import { onSync, sendSync } from '../lib/syncBus'
 import { useYard } from './useYard'
 import { useTracking } from './useTracking' // one-way: tracking never imports ops
+import { sharedRow } from './useSharedChecks'
 import { hasLeftGate, deriveCarStatus, isGateOutStamp, gateOutScanMs, GATE_OUT_ORIGIN_SITE_KEY } from '../lib/carStatus'
 import { departedFromSite, departureFromSite, rowInSite, siteWorksWith } from '../lib/siteScope'
 import { PM_KEYS } from '../lib/trackingColumns'
@@ -189,8 +190,11 @@ export function stampStationDate(vin: string, type: QueueType, at?: number): boo
   // Time / Inspector), and falling through here would date 'Final check date'.
   if (type === 'REPAIR' || type === 'WASH' || type === 'SPECIAL' || type === 'GATEIN' || type === 'SELFDRIVE') return false
   const tr = useTracking.getState()
-  const row = tr.rows[vin]
-  if (!row) return false
+  const stored = tr.rows[vin]
+  if (!stored) return false
+  // ช่อง PM/PDI ที่กรอกแล้ว = ค่าใหม่สุดระหว่างชีตกับ station_checks (ขั้น 1b): รถที่ย้ายมาจากยาร์ดอื่น
+  // ชีตอาจว่างแต่ตารางมี PM1–PM2 ของยาร์ดเดิม — อ่านแค่ชีตจะเขียน PM1 ซ้ำ
+  const row = sharedRow(stored)
   const d = dmyCell(at)
   const day = parseDayCell(d)
   // the same calendar day in whatever format a file wrote it ("7-Nov-26", "2026-11-07")
