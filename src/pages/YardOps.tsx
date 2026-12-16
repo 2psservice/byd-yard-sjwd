@@ -655,7 +655,7 @@ function SdRunSummary({ name, total, states, onClose }: { name: string; total: n
             )}
           </div>
           <div className="text-[11px] mt-1" style={{ color: 'var(--muted)' }}>
-            {st.returnCount ? `เฉลี่ยจาก ${st.returnCount} รอบ · คนขับ ${st.drivers} คน` : 'ยังไม่มีคนขับที่จอดแล้วกลับมาขับคันต่อไป'}
+            {st.returnCount ? `คิดจาก ${st.returnCount} รอบ · คนขับ ${st.drivers} คน (ค่ากลาง)` : 'ยังไม่มีคนขับที่จอดแล้วกลับมาขับคันต่อไป'}
           </div>
         </div>
         <div className="rounded-2xl p-3.5 flex items-center gap-3" data-sd-summary="complete" style={{ background: 'linear-gradient(135deg,#1e1033,#3b1d6e)', color: '#fff' }}>

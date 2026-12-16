@@ -29,26 +29,34 @@ export function sdRunStats(states: SdListState[], now: number) {
   // next (the way back to the origin yard and taking the next car). A gap over 3 h is a break or another shift.
   const byDriver = new Map<string, { out?: number; parked?: number }[]>()
   for (const s of left) {
-    const who = (s.by ?? '').trim()
+    const who = (s.by ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
     if (!who || (s.state !== 'parked' && s.state !== 'driving')) continue
     const list = byDriver.get(who) ?? []
     list.push({ out: outOf(s), parked: s.state === 'parked' ? s.at : undefined })
     byDriver.set(who, list)
   }
   const returns: number[] = []
+  let withReturns = 0
   for (const list of byDriver.values()) {
+    const before = returns.length
     const drives = list.filter(d => d.out).sort((a, b) => a.out! - b.out!)
     for (let k = 1; k < drives.length; k++) {
       const prev = drives[k - 1]
       const gap = prev.parked ? drives[k].out! - prev.parked : 0
       if (gap > 0 && gap <= RETURN_MAX_MS) returns.push(gap)
     }
+    if (returns.length > before) withReturns++
   }
-  const avgReturnMin = returns.length ? Math.round(returns.reduce((a, b) => a + b, 0) / returns.length / 60_000) : null
+  // the median, not the mean: a drive in between whose arrival was never recorded ("ออกแล้ว", no driver on it)
+  // pairs a parking with the start after next — one such long gap must not pull the figure up
+  const sorted = [...returns].sort((a, b) => a - b)
+  const mid = sorted.length >> 1
+  const median = sorted.length ? (sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2) : 0
+  const avgReturnMin = returns.length ? Math.round(median / 60_000) : null
   return {
     leftCount: left.length, firstOut, perHour, avgDriveMin, remaining, doneAt,
     parked: states.filter(s => s.state === 'parked').length, driving: states.filter(s => s.state === 'driving').length,
-    avgReturnMin, returnCount: returns.length, drivers: byDriver.size,
+    avgReturnMin, returnCount: returns.length, drivers: withReturns,
   }
 }
 
