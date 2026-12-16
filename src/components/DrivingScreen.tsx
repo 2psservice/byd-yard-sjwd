@@ -13,7 +13,7 @@ import { useGeoTracker } from '../lib/useGeoTracker'
 import { useYard, useTrips } from '../store/useYard'
 import { useTracking } from '../store/useTracking'
 import { tireReadings } from '../lib/tireReadings'
-import { mileageHigh, tireLow } from '../lib/readingAlerts'
+import { mileageHigh, tireOff } from '../lib/readingAlerts'
 import { haversineM } from '../lib/geo'
 import type { Unit } from '../types'
 
@@ -95,7 +95,7 @@ export function DrivingScreen({
   const hasTires = tires.values.some(Boolean)
   const Tire = ({ i, label, side }: { i: number; label: string; side: 'l' | 'r' }) => {
     const v = tires.values[i]
-    const low = !!v && tireLow(v, tires.unit)
+    const low = !!v && tireOff(v, tires.unit, modelName)
     return (
       <div className={`flex flex-col ${side === 'l' ? 'items-end' : 'items-start'}`} data-drive-tire={label}>
         <span className="text-[9px] font-bold tracking-wider" style={{ color: 'rgba(255,255,255,0.45)' }}>{label}</span>

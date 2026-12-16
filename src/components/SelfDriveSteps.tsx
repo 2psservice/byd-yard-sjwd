@@ -17,7 +17,7 @@ import { CarReadings } from './CarReadings'
 import { TIRE_KEYS, selfDriveReady, tireOk, tireUnitOf, type SelfDriveForm } from './SelfDrivePanel'
 import { kmOk, socOk, type SelfDrive } from '../lib/selfDrive'
 import { fillFromReading } from '../lib/dashRead'
-import { mileageHigh, socLow, tireLow, MILEAGE_MAX_KM, SOC_MIN } from '../lib/readingAlerts'
+import { mileageHigh, socLow, tireOff, MILEAGE_MAX_KM, SOC_MIN } from '../lib/readingAlerts'
 
 export const SD_STEPS = 2
 const ACCENT = '#7c3aed'
@@ -258,7 +258,7 @@ export function SdDashSteps({ mode, form, onChange, car, from, to, driverName, d
   const tireBox = (k: (typeof TIRE_KEYS)[number]) => {
     const v = tire[k] ?? ''
     const w = k.slice(-2)
-    const state = !tireOk(v) ? 'missing' : tireLow(v, unit) ? 'warn' : 'ok'
+    const state = !tireOk(v) ? 'missing' : tireOff(v, unit, car.modelName) ? 'warn' : 'ok'
     return (
       <label key={k} className="block" data-sd-field={w} data-sd-missing={state === 'missing' || undefined}>
         <span className="block text-[11.5px] font-bold mb-0.5" style={{ color: 'var(--muted)' }}>{WHEEL_TH[w]} <span style={{ color: 'var(--faint)' }}>{w}</span></span>

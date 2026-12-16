@@ -5,7 +5,7 @@ import { playAlarm, stopSpeaking } from '../lib/alarm'
 import { alertsSpeech, type ReadingAlert } from '../lib/readingAlerts'
 
 /**
- * "ค่าผิดปกติ" popup (07/12): battery under 20 %, mileage over 35 km, a tyre under 35 psi / 310 kPa.
+ * "ค่าผิดปกติ" popup (07/12): battery under 20 %, mileage over 35 km, a tyre out of its model's range (16/12: WI-OP-02).
  * Beeps, reads the problems out in Thai and vibrates when it opens; the bad numbers blink red.
  *  - no onCancel  → a warning to read: one button (after a scan)
  *  - with onCancel → a decision: confirm, or go back (saving the readings, Gate-out)

@@ -5,7 +5,7 @@ import { CarReadings } from './CarReadings'
 import { CarTopView } from './CarTopView'
 import { kmOk, socOk, type SelfDrive } from '../lib/selfDrive'
 import { fillFromReading } from '../lib/dashRead'
-import { mileageHigh, socLow, tireLow } from '../lib/readingAlerts'
+import { mileageHigh, socLow, tireOff } from '../lib/readingAlerts'
 
 export const TIRE_KEYS = ['Tire Pressure FL', 'Tire Pressure FR', 'Tire Pressure RL', 'Tire Pressure RR'] as const
 export const tireOk = (v?: string) => /^\d{1,3}(\.\d)?$/.test((v ?? '').trim()) && Number(v) > 0
@@ -30,7 +30,7 @@ export const selfDriveReady = (f: SelfDriveForm, mode: 'out' | 'in' | 'start', s
 
 const fmtAt = (ms?: number) => (ms ? new Date(ms).toLocaleString('th-TH', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')
 
-export function SelfDrivePanel({ mode, form, onChange, to, drive, showMissing, strict, fixedDriver, carColor, baseCells }: {
+export function SelfDrivePanel({ mode, form, onChange, to, drive, showMissing, strict, fixedDriver, carColor, baseCells, model }: {
   mode: 'out' | 'in' | 'start'
   form: SelfDriveForm
   /** a state setter: updates merge into the LATEST form (the photo read answers after the photo is stored) */
@@ -46,6 +46,8 @@ export function SelfDrivePanel({ mode, form, onChange, to, drive, showMissing, s
    *  last readings (12V) come from its row */
   carColor?: string
   baseCells?: Record<string, string>
+  /** the car's model — its tyre range (WI-OP-02); falls back to the row's */
+  model?: string
 }) {
   // strict: the picture is the view; the typed boxes open only to correct a reading (or when one is missing)
   const [editOpen, setEditOpen] = useState(false)
@@ -172,7 +174,7 @@ export function SelfDrivePanel({ mode, form, onChange, to, drive, showMissing, s
                   <span className="text-[10.5px] font-bold" style={{ color: 'var(--muted)' }}>{k.slice(-2)}</span>
                   <input className="input w-full text-[14px] font-bold tabular text-center px-1" inputMode="decimal" value={v}
                     onChange={(e) => onChange((f) => ({ ...f, tire: { ...(f.tire ?? {}), [k]: e.target.value.replace(/[^\d.]/g, '').slice(0, 5) } }))}
-                    style={{ ...bad(tireOk(v)), ...(tireLow(v, tireUnitOf(form.tire ?? {})) ? warn : {}) }} />
+                    style={{ ...bad(tireOk(v)), ...(tireOff(v, tireUnitOf(form.tire ?? {}), model || baseCells?.['Model name'] || baseCells?.['Model']) ? warn : {}) }} />
                 </label>
               )
             })}

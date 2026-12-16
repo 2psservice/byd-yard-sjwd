@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { tireReadings } from '../lib/tireReadings'
-import { MILEAGE_MAX_KM, SOC_MIN, TIRE_MIN_KPA, TIRE_MIN_PSI, mileageHigh, socLow, tireLow } from '../lib/readingAlerts'
+import { MILEAGE_MAX_KM, SOC_MIN, mileageHigh, socLow, tireOff, tireRangeText } from '../lib/readingAlerts'
 
 /**
  * The car's last readings around its picture (04/12), like the BYD app:
@@ -26,7 +26,7 @@ export function CarReadings({ cells, children, tone = 'light', className = 'w-fu
   const soc = Number(socRaw.replace(/[^\d.]/g, ''))
   const hasSoc = socRaw !== '' && /\d/.test(socRaw) && Number.isFinite(soc)
   const km = String(cells?.['Mileage'] ?? '').replace(/[^\d.]/g, '')
-  // out of range (07/12): battery under 20 %, mileage over 35 km, tyre under 35 psi / 310 kPa → red and blinking
+  // out of range (07/12): battery under 20 %, mileage over 35 km, tyre out of the model's range (WI-OP-02) → red and blinking
   const kmOver = mileageHigh(cells?.['Mileage'])
   const socBad = hasSoc && socLow(soc)
   // 12V battery: first number in the cell (the station form may add a date after it)
@@ -34,11 +34,12 @@ export function CarReadings({ cells, children, tone = 'light', className = 'w-fu
   const v12Color = !v12 ? faint : Number(v12) < 12 ? bad : Number(v12) < 12.4 ? warn : ink
   const tires = tireReadings(cells)
   const socColor = !hasSoc ? muted : soc >= 50 ? ok : soc >= SOC_MIN ? warn : bad
-  const anyTireLow = tires.values.some(v => !!v && tireLow(v, tires.unit))
+  const model = (cells?.['Model name'] || cells?.['Model'] || '').trim()
+  const anyTireLow = tires.values.some(v => !!v && tireOff(v, tires.unit, model))
 
   const Tire = ({ i, label, side }: { i: number; label: string; side: 'l' | 'r' }) => {
     const v = tires.values[i]
-    const low = !!v && tireLow(v, tires.unit)
+    const low = !!v && tireOff(v, tires.unit, model)
     return (
       <div className={`flex flex-col ${side === 'l' ? 'items-end' : 'items-start'}`} data-tire={label}>
         <span className="text-[9.5px] font-bold tracking-wider" style={{ color: muted }}>{label}</span>
@@ -83,7 +84,7 @@ export function CarReadings({ cells, children, tone = 'light', className = 'w-fu
         <div className="flex flex-col justify-between h-full py-[18%]"><Tire i={1} label="FR" side="r" /><Tire i={3} label="RR" side="r" /></div>
       </div>
       <div className="text-center text-[9.5px] font-bold tracking-wider mt-0.5" style={{ color: anyTireLow ? bad : muted }}>
-        {anyTireLow ? `ลมยางต่ำกว่า ${tires.unit === 'kPa' ? `${TIRE_MIN_KPA} kPa` : `${TIRE_MIN_PSI} psi`}` : 'ลมยาง (FL / FR / RL / RR)'}
+        {anyTireLow ? `ลมยางนอกเกณฑ์ ${tireRangeText(model, tires.unit)}` : 'ลมยาง (FL / FR / RL / RR)'}
       </div>
     </div>
   )

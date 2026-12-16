@@ -3110,7 +3110,7 @@ function WalkView() {
                         <input type="checkbox" checked={sdOn} onChange={(e) => setSdOn(e.target.checked)} style={{ width: 17, height: 17 }} />
                         รถขับมาเอง (Self drive) เช่น จาก Factory
                       </label>
-                      {sdOn && <SelfDrivePanel mode="start" form={sdForm} onChange={setSdForm} showMissing={sdMissing} />}
+                      {sdOn && <SelfDrivePanel mode="start" form={sdForm} onChange={setSdForm} showMissing={sdMissing} model={trackRow.cells['Model name'] || trackRow.cells['Model']} />}
                     </>
                   )}
                   <button
@@ -4670,7 +4670,7 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
   const [readAlert, setReadAlert] = useState<ReadingAlert[] | null>(null)
   useEffect(() => {
     if (!readTick) return
-    const bad = formAlerts({ soc, mileage, tire })
+    const bad = formAlerts({ soc, mileage, tire, model: row?.cells['Model name'] || row?.cells['Model'] })
     if (bad.length) setReadAlert(bad)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readTick])
@@ -4692,7 +4692,7 @@ function FinalCheckPanel({ unit, row, activeProc, canRecord, onSaved, stationTit
     const v12Msg = v12Problem(voltage)
     if (v12Msg) { setV12Missing(true); toast('err', `แบต 12V: ${v12Msg}`); return }
     // ค่าผิดปกติ (แบต < 20% · ไมล์ > 35 km · ลมยางต่ำ) → ถามก่อนบันทึก: พิมพ์ผิดก็กลับไปแก้ ถ้าเป็นค่าจริงก็ยืนยัน
-    const bad = formAlerts({ soc, mileage, tire })
+    const bad = formAlerts({ soc, mileage, tire, model: row?.cells['Model name'] || row?.cells['Model'] })
     if (bad.length && alertOkRef.current !== alertsKey(bad)) { setAlertAsk(bad); return }
     savedRef.current = true
     // measurements → tracking cells
@@ -6123,7 +6123,7 @@ function GateOutView({ day }: { day: string }) {
                 </div>
               )}
               {isYardTransfer && selfDrive && (
-                <SelfDrivePanel mode="out" form={sdForm} onChange={setSdForm} to={transferDest!.name} showMissing={sdMissing} />
+                <SelfDrivePanel mode="out" form={sdForm} onChange={setSdForm} to={transferDest!.name} showMissing={sdMissing} baseCells={row.cells} />
               )}
               <button onClick={askGateOut}
                 className="w-full py-3 rounded-2xl text-[15px] font-bold text-white flex items-center justify-center gap-2 transition-all active:scale-95"
