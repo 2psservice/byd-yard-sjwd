@@ -140,7 +140,7 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
   const [readAlert, setReadAlert] = useState<ReadingAlert[] | null>(null)
   useEffect(() => {
     if (!readTick) return
-    const bad = formAlerts({ soc: meas['% SOC'], mileage: meas['Mileage'], tire: Object.fromEntries(TIRE_WHEELS.map(w => [w.key, meas[w.key] ?? ''])) })
+    const bad = formAlerts({ soc: meas['% SOC'], mileage: meas['Mileage'], tire: Object.fromEntries(TIRE_WHEELS.map(w => [w.key, meas[w.key] ?? ''])), model: row?.cells['Model name'] || row?.cells['Model'] })
     if (bad.length) setReadAlert(bad)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readTick])
@@ -181,7 +181,7 @@ export default function StationSheet({ unit, row, activeProc, onSaved, stationTi
       return
     }
     // ค่าผิดปกติ (แบต < 20% · ไมล์ > 35 km · ลมยางต่ำ) → ถามก่อนบันทึก: พิมพ์ผิดก็กลับไปแก้ ถ้าเป็นค่าจริงก็ยืนยัน
-    const bad = formAlerts({ soc: meas['% SOC'], mileage: meas['Mileage'], tire: Object.fromEntries(TIRE_WHEELS.map(w => [w.key, meas[w.key] ?? ''])) })
+    const bad = formAlerts({ soc: meas['% SOC'], mileage: meas['Mileage'], tire: Object.fromEntries(TIRE_WHEELS.map(w => [w.key, meas[w.key] ?? ''])), model: row?.cells['Model name'] || row?.cells['Model'] })
     if (bad.length && alertOkRef.current !== alertsKey(bad)) { setAlertAsk(bad); return }
     savedRef.current = true
 

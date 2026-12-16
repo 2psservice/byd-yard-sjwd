@@ -181,11 +181,11 @@ describe('DashCapture', () => {
   })
 })
 
-describe('ลมยางเป็น psi (07/12: มีเกณฑ์เตือนแล้ว — ต่ำกว่า 35 psi / 310 kPa)', () => {
+describe('ลมยางเป็น psi (16/12: เกณฑ์ตามรุ่น WI-OP-02 — ไม่รู้รุ่น = 300–350 kPa / 43.5–50.8 psi)', () => {
   it('หัวข้อบอก psi · ค่าในเกณฑ์ไม่ขึ้นแดง', async () => {
     const host = await mount(createElement(TirePressureField, {
       label: TIRE_LABEL, row: null,
-      values: { 'Tire Pressure FL': '35', 'Tire Pressure FR': '40', 'Tire Pressure RL': '45.9' },
+      values: { 'Tire Pressure FL': '44', 'Tire Pressure FR': '46', 'Tire Pressure RL': '45.9' },
       onChange: () => {},
     }))
     expect(host.textContent).toContain('Tire Pressure (psi)')
@@ -211,15 +211,21 @@ describe('ช่องกรอกค่าผิดปกติ ขึ้นแ
     expect(host.textContent).toContain('ต่ำกว่า 20%')
     expect(host.textContent).toContain('เกิน 35 km')
   })
-  it('ลมยาง: 33 psi แดงเฉพาะล้อนั้น · ชุด kPa 300 แดง 320 ปกติ', async () => {
+  it('ลมยาง: 33 psi แดงเฉพาะล้อนั้น · ชุด kPa 290 แดง 320 ปกติ · DOLPHIN 320 แดง (เกิน 310)', async () => {
     const psi = await mount(createElement(TirePressureField, { label: TIRE_LABEL, row: null, onChange: () => {},
       values: { 'Tire Pressure FL': '45.9', 'Tire Pressure FR': '33', 'Tire Pressure RL': '44.9', 'Tire Pressure RR': '44.9' } }))
     expect([...psi.querySelectorAll('[data-reading-bad]')].map(e => e.getAttribute('data-reading-bad'))).toEqual(['Tire Pressure FR'])
-    expect(psi.textContent).toContain('ต่ำกว่า 35 psi')
+    expect(psi.textContent).toContain('เกณฑ์ 43.5–50.8 psi')
     act(() => root?.unmount()); root = null
     const kpa = await mount(createElement(TirePressureField, { label: TIRE_LABEL, row: null, onChange: () => {},
-      values: { 'Tire Pressure FL': '320', 'Tire Pressure FR': '300', 'Tire Pressure RL': '330', 'Tire Pressure RR': '310' } }))
+      values: { 'Tire Pressure FL': '320', 'Tire Pressure FR': '290', 'Tire Pressure RL': '330', 'Tire Pressure RR': '310' } }))
     expect([...kpa.querySelectorAll('[data-reading-bad]')].map(e => e.getAttribute('data-reading-bad'))).toEqual(['Tire Pressure FR'])
-    expect(kpa.textContent).toContain('ต่ำกว่า 310 kPa')
+    expect(kpa.textContent).toContain('เกณฑ์ 300–350 kPa')
+    act(() => root?.unmount()); root = null
+    const dolphin = await mount(createElement(TirePressureField, { label: TIRE_LABEL, onChange: () => {},
+      row: { vin: 'TESTDOLPHIN000001', cells: { 'Model name': 'BYD DOLPHIN' }, history: [] } as never,
+      values: { 'Tire Pressure FL': '300', 'Tire Pressure FR': '320', 'Tire Pressure RL': '280', 'Tire Pressure RR': '310' } }))
+    expect([...dolphin.querySelectorAll('[data-reading-bad]')].map(e => e.getAttribute('data-reading-bad'))).toEqual(['Tire Pressure FR'])
+    expect(dolphin.textContent).toContain('เกณฑ์ 280–310 kPa')
   })
 })

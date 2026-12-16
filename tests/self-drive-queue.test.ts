@@ -737,7 +737,7 @@ describe('start readiness (Driver)', () => {
   it('strict: photo, mileage, battery and all four tyres — and out-of-range readings are flagged', async () => {
     const { selfDriveReady, blankSelfDrive } = await import('../src/components/SelfDrivePanel')
     const { formAlerts } = await import('../src/lib/readingAlerts')
-    const f = { ...blankSelfDrive('driver A'), photo: 'https://p/x.jpg', km: '12', soc: '80', tire: { 'Tire Pressure FL': '36', 'Tire Pressure FR': '36', 'Tire Pressure RL': '35' } }
+    const f = { ...blankSelfDrive('driver A'), photo: 'https://p/x.jpg', km: '12', soc: '80', tire: { 'Tire Pressure FL': '45', 'Tire Pressure FR': '45', 'Tire Pressure RL': '44' } }
     expect(selfDriveReady(f, 'out')).toBe(true)
     expect(selfDriveReady(f, 'out', true)).toBe(false) // RR missing
     const full = { ...f, tire: { ...f.tire, 'Tire Pressure RR': '30' } }

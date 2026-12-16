@@ -9,7 +9,7 @@
 import { useMemo, useState } from 'react'
 import { History } from 'lucide-react'
 import type { TrackRow } from '../lib/excelTracking'
-import { MILEAGE_MAX_KM, SOC_MIN, TIRE_MIN_KPA, TIRE_MIN_PSI, mileageHigh, socLow, tireLow } from '../lib/readingAlerts'
+import { MILEAGE_MAX_KM, SOC_MIN, mileageHigh, socLow, tireOff, tireRangeText } from '../lib/readingAlerts'
 import { V12_KEY, formatV12Input, v12Problem } from '../lib/voltage12'
 
 const fmtDay = (t: number) => {
@@ -127,13 +127,15 @@ export function TirePressureField({ label, values, onChange, row }: {
   const latest = readings[readings.length - 1]
   // the unit follows the numbers (the cluster shows kPa or psi): any value over 100 is kPa
   const unit: 'psi' | 'kPa' = TIRE_WHEELS.some(w => Number(values[w.key]) > 100) ? 'kPa' : 'psi'
-  const anyLow = TIRE_WHEELS.some(w => tireLow(values[w.key], unit))
+  // the car's own range (WI-OP-02: DOLPHIN 280–310 kPa, the others 300–350)
+  const model = (row?.cells['Model name'] || row?.cells['Model'] || '').trim()
+  const anyLow = TIRE_WHEELS.some(w => tireOff(values[w.key], unit, model))
 
   return (
     <div>
       <div className="flex items-start gap-2">
         <span className="text-[11.5px] shrink-0 pt-2" style={{ color: anyLow ? '#dc2626' : 'var(--muted)', width: 118 }}>
-          {label}{anyLow && <span className="block text-[10.5px] font-bold">⚠ ต่ำกว่า {unit === 'kPa' ? `${TIRE_MIN_KPA} kPa` : `${TIRE_MIN_PSI} psi`}</span>}
+          {label}{anyLow && <span className="block text-[10.5px] font-bold">⚠ เกณฑ์ {tireRangeText(model, unit)}</span>}
         </span>
         {/* the grid takes the history column too — four readings joined never
             fit in the narrow slot the single-value fields use */}
@@ -142,7 +144,7 @@ export function TirePressureField({ label, values, onChange, row }: {
             const v = (values[w.key] ?? '').trim()
             const n = Number(v)
             const off = v !== '' && !Number.isFinite(n) // not a number
-            const low = !off && tireLow(v, unit)          // under 35 psi / 310 kPa (07/12)
+            const low = !off && tireOff(v, unit, model)   // out of the model's range (16/12)
             const last = (row?.cells[w.key] ?? '').trim()
             return (
               <div key={w.key} className="flex items-center gap-1.5">
