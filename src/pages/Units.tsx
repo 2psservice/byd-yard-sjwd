@@ -44,6 +44,7 @@ import { buildWorkRows, buildEventLog, readingsHist as libReadingsHist, histOf, 
 import { roundHistory } from '../lib/tripHistory'
 import { fetchDamagePhotos, getCarsMode } from '../lib/db'
 import { useSiteHistoryRows } from '../lib/useSiteHistory'
+import { fetchSiteCarsByVins } from '../lib/yardCarsDb'
 import { DriverTripsTab, useCarTrips } from '../components/DriverTripsTab'
 
 const DMG_SRC: Record<string, string> = { walkaround: 'Walk-around', pdi: 'PDI', mechanic: 'ช่าง', update: 'Update', yardDefect: 'Defect-Yard', factoryDefect: 'Defect-Factory', whaleDefect: 'Defect-Whale', manual: 'เพิ่มเอง' }
@@ -1438,9 +1439,18 @@ function MylistView({ rows, allRows, visCols, sel, setSel, sortKey, sortDir, tog
       .filter((x) => !!x.why),
     [irTargets, currentSite, sites],
   )
-  const doUndoGateOut = () => {
+  const doUndoGateOut = async () => {
     if (!currentSite || !backTargets.length) return
-    const { restored, elsewhere } = useTracking.getState().undoGateOut(backTargets.map((x) => x.row.vin), currentSite)
+    // yard_cars: คันจากประวัติย้อนหลัง (ออกเกิน 48 ชม.) ไม่อยู่ในเครื่อง — ดึงระเบียนเต็ม (รวมประวัติ) ของยาร์ดนี้
+    // เข้าเครื่องก่อน (แถวที่แสดงในรายการเป็นฉบับย่อไม่มีประวัติ ห้ามเขียนกลับ)
+    const st = useTracking.getState()
+    const notHeld = backTargets.map((x) => x.row.vin).filter((v) => !st.rows[v])
+    if (notHeld.length) {
+      try { st.adoptCloudRows(await fetchSiteCarsByVins(currentSite, notHeld)) }
+      catch { toast('err', 'ดึงข้อมูลรถจากระบบไม่ได้ (ออฟไลน์?) ลองใหม่'); return }
+    }
+    const { restored, elsewhere, missing } = useTracking.getState().undoGateOut(backTargets.map((x) => x.row.vin), currentSite)
+    if (missing.length) toast('err', `ข้าม ${missing.length.toLocaleString()} คันที่ไม่มีข้อมูลในเครื่อง: ${missing.slice(0, 3).map((v) => '…' + v.slice(-6)).join(', ')}${missing.length > 3 ? ' …' : ''}`)
     if (restored) toast('ok', `ดึงกลับเป็น In Yard ที่ ${siteName} แล้ว ${restored.toLocaleString()} คัน`)
     if (elsewhere.length) toast('err', `ข้าม ${elsewhere.length.toLocaleString()} คันที่อยู่ยาร์ดอื่น: ${elsewhere.slice(0, 3).join(', ')}${elsewhere.length > 3 ? ' …' : ''}`)
     setBackOpen(false); setSel(new Set())
@@ -1519,7 +1529,7 @@ function MylistView({ rows, allRows, visCols, sel, setSel, sortKey, sortDir, tog
             </div>
             <div className="flex justify-end gap-2 pt-1">
               <button className="btn btn-ghost" onClick={() => setBackOpen(false)}>ยกเลิก</button>
-              <button className="btn btn-blue" disabled={!backTargets.length} onClick={doUndoGateOut}>ยืนยันดึงกลับ {backTargets.length.toLocaleString()} คัน</button>
+              <button className="btn btn-blue" disabled={!backTargets.length} onClick={() => void doUndoGateOut()}>ยืนยันดึงกลับ {backTargets.length.toLocaleString()} คัน</button>
             </div>
           </div>
         </div>

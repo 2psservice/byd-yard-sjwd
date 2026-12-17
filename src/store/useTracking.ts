@@ -521,7 +521,7 @@ interface TrackingState {
   reassignToYard: (vins: string[], destSiteId: string, purgeSiteId: string) => number
   /** แอดมินยืนยันว่ารถ "ยังจอดอยู่ยาร์ดนี้" ทั้งที่อ่านเป็น Gate-out → ยกเลิกการออก
    *  ล้างหลักฐานการออกของรอบนี้แล้วตั้งเป็น In Yard (ดู undoGateOut ด้านล่าง) */
-  undoGateOut: (vins: string[], siteId: string) => { restored: number; elsewhere: string[] }
+  undoGateOut: (vins: string[], siteId: string) => { restored: number; elsewhere: string[]; missing: string[] }
   /** ล้างค่า Final Status / Vin Of Status ที่ตัวเติมอัตโนมัติ (#518 ถอยไปแล้ว) เขียนไว้
    *  ในรถของยาร์ดนี้ — คืนค่าก่อนหน้า (ส่วนใหญ่คือว่าง) ดู revertAutoInspectionWrites */
   revertAutoInspectionWrites: (siteId: string) => Promise<number>
@@ -1539,15 +1539,16 @@ export const useTracking = create<TrackingState>()(
       undoGateOut: (vins, siteId) => {
         const { sites, currentUser: by } = useYard.getState()
         const site = sites.find((x) => x.id === siteId)
-        if (!site) return { restored: 0, elsewhere: [] }
+        if (!site) return { restored: 0, elsewhere: [], missing: [] }
         const rows = { ...get().rows }
         const changed: TrackRow[] = []
         const elsewhere: string[] = []
+        const missing: string[] = [] // ไม่มีแถวในเครื่อง — คนเรียกต้องแจ้ง ห้ามเงียบ
         const reseat: string[] = []
         const now = Date.now()
         for (const vin of vins) {
           const r = rows[vin]
-          if (!r) continue
+          if (!r) { missing.push(vin); continue }
           if (!siteWorksWith(r, siteId, sites)) { elsewhere.push(`${vin} (${rowYardName(r, sites) || 'ยาร์ดอื่น'})`); continue }
           const was = deriveCarStatus(r.cells)
           if (RELEASED_STATUSES.has(was)) reseat.push(vin)
@@ -1571,7 +1572,7 @@ export const useTracking = create<TrackingState>()(
           pushRows(changed)
         }
         if (siteId === useYard.getState().currentSite) queueReseat(reseat) // ยกเลิก Gate-out = รถยังอยู่ → คืนช่องที่ถูกปล่อยตอนยิงออก
-        return { restored: changed.length, elsewhere }
+        return { restored: changed.length, elsewhere, missing }
       },
 
       /**
