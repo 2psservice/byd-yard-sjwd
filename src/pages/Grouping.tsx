@@ -1,3 +1,5 @@
+import { getCarsMode } from '../lib/db'
+import { fetchSiteCarsByVins } from '../lib/yardCarsDb'
 import { useEffect, useMemo, useRef, useState } from 'react'
 // ตัวอักษรแบบหน้าเว็บ Apple (หน้า Grouping): เครื่อง Apple ใช้ SF ของระบบ · เครื่องอื่นใช้ Inter + Anuphan
 // (ไทยทรงไม่มีหัวกลม โค้งมนแบบ SF Pro TH) โหลดเฉพาะชุดอักษรไทย เมื่อเปิดหน้านี้เท่านั้น
@@ -504,10 +506,24 @@ export function Grouping() {
     [sheetRows, selVins])
   const printCount = printSheetRows.length
 
+  // โหมด yard_cars: รถที่ออกจากยาร์ดนี้เกิน 48 ชม. ไม่อยู่ในเครื่อง — อ่านระเบียนล่าสุดของยาร์ดนี้จากคลาวด์ ไม่งั้นใบพิมพ์ซ้ำ
+  // ได้แค่ข้อมูลจากแผน (ไม่มีเลขเครื่อง) · โหมดเดิมไม่ถาม
+  const [histByVin, setHistByVin] = useState<Map<string, TrackRow>>(new Map())
+  const missingPrintKey = useMemo(
+    () => printSheetRows.filter((r) => !rowByVin.has(r.vin) && !anyRowByVin.has(r.vin)).map((r) => r.vin).join(','),
+    [printSheetRows, rowByVin, anyRowByVin])
+  useEffect(() => {
+    if (getCarsMode() !== 'yard_cars' || !currentSite || !missingPrintKey) return
+    let alive = true
+    fetchSiteCarsByVins(currentSite, missingPrintKey.split(','))
+      .then((got) => { if (alive && got.length) setHistByVin((m) => { const n = new Map(m); for (const r of got) n.set(r.vin, r); return n }) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [missingPrintKey, currentSite])
   // DN / IR print every picked car — rows of other yards / the plan fill in for a car with no row here
   const printTrackRows = useMemo(
-    () => printSheetRows.map((r) => printRowFor(r, rowByVin.get(r.vin), anyRowByVin.get(r.vin), currentSite, sites)),
-    [printSheetRows, rowByVin, anyRowByVin, currentSite, sites])
+    () => printSheetRows.map((r) => printRowFor(r, rowByVin.get(r.vin) ?? histByVin.get(r.vin), anyRowByVin.get(r.vin), currentSite, sites)),
+    [printSheetRows, rowByVin, histByVin, anyRowByVin, currentSite, sites])
   // "พิมพ์แล้ว" of a car with no row here rides on the run's item instead (a row of another yard is never written)
   const runItemByVin = useMemo(
     () => new Map((queues.find((q) => q.id === laneRunId)?.items ?? []).map((i) => [i.vin, i])),
@@ -569,7 +585,7 @@ export function Grouping() {
   const printDoc = (kind: 'dn' | 'ir' | 'irp') => {
     const rows = printTrackRows
     if (!rows.length) return
-    const planOnly = rows.filter((r) => !anyRowByVin.has(r.vin)).length
+    const planOnly = rows.filter((r) => !anyRowByVin.has(r.vin) && !histByVin.has(r.vin)).length
     if (planOnly) toast('info', `${planOnly} คันไม่มีข้อมูลในระบบ · พิมพ์จาก Model / Color / ปลายทางในแผน ไม่มีเลขเครื่อง`, 6000)
     if (kind === 'dn') printDn(rows, groupOfVin, destOfVin)
     else if (kind === 'ir') printIr(rows, siteName, destOfVin)

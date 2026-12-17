@@ -13,6 +13,7 @@
  */
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useYard, useUnits } from '../store/useYard'
+import { useSiteHistoryRows, mergeHistory, dayKeyStartMs } from '../lib/useSiteHistory'
 import { useTrackingRows } from '../store/useTracking'
 import { useOps } from '../store/useOps'
 import { rowInSite } from '../lib/siteScope'
@@ -200,13 +201,15 @@ export function useStationCtx(day: string | 'all') {
     return site?.code || site?.name || 'Yard'
   }, [site])
 
+  // โหมด yard_cars: วันที่ย้อนเกิน 48 ชม. — ดึงระเบียนปิดของยาร์ดนี้มารวม (โหมดเดิมได้ [])
+  const hist = useSiteHistoryRows(currentSite, dayKeyStartMs(day))
   const ctx = useMemo<ReportCtx>(() => ({
-    rows: currentSite ? allRows.filter((r) => rowInSite(r, currentSite, sites)) : allRows,
+    rows: mergeHistory(currentSite ? allRows.filter((r) => rowInSite(r, currentSite, sites)) : allRows, hist.rows),
     units: currentSite ? units.filter((u) => !u.site || u.site === currentSite) : units,
     queues: queues.filter((q) => !currentSite || !q.site || q.site === currentSite),
     day: day === 'all' ? dayKeyOf(new Date()) : day,
     siteLabel,
-  }), [allRows, units, queues, currentSite, sites, day, siteLabel])
+  }), [allRows, hist.rows, units, queues, currentSite, sites, day, siteLabel])
 
   // calendar marks: days a station actually recorded something
   const dayCounts = useMemo(() => {

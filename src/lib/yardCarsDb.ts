@@ -362,3 +362,34 @@ export function yardLocalCount(local: Record<string, TrackRow>, siteId: string, 
   }
   return n
 }
+
+/**
+ * รายงานย้อนหลัง: ระเบียนปิดของยาร์ดนี้ที่ออกตั้งแต่ sinceMs (เครื่องถือแค่ 48 ชม.) — keyset (vin, seq)
+ * ระเบียนปิดหลายรอบของ VIN เดียวได้ทุกรอบ (ผู้เรียกเลือกเอง) · ล้มเหลว = โยน
+ */
+export async function fetchSiteClosedCars(siteId: string, sinceMs: number): Promise<TrackRow[]> {
+  if (!isConfigured()) return []
+  const since = new Date(sinceMs).toISOString()
+  const rows = await keysetPull((q) => q.eq('site_id', siteId).is('deleted_at', null).gte('departed_at', since))
+  return rows.map(yardCarToTrackRow)
+}
+
+/** จำนวนรถที่ออกจากยาร์ดนี้ทั้งหมด (ระเบียนปิด) — การ์ด Gate-out ไม่มีกรอบเวลา · null = ตอบไม่ได้ */
+export async function countSiteClosedCars(siteId: string): Promise<number | null> {
+  if (!isConfigured()) return null
+  const { count, error } = await supabase.from(YARD_CARS).select('vin', { count: 'exact', head: true })
+    .eq('site_id', siteId).is('deleted_at', null).not('departed_at', 'is', null)
+  if (error || count == null) return null
+  return count as number
+}
+
+/** ระเบียนล่าสุดของยาร์ดนี้ต่อ VIN (รวมที่ปิดนานแล้ว) — พิมพ์ DN/IR ซ้ำของรถที่ออกไปเกิน 48 ชม. */
+export async function fetchSiteCarsByVins(siteId: string, vins: string[]): Promise<TrackRow[]> {
+  if (!isConfigured() || !vins.length) return []
+  const out: YardCarRow[] = []
+  for (let i = 0; i < vins.length; i += 100) {
+    const slice = vins.slice(i, i + 100)
+    out.push(...await keysetPull((q) => q.eq('site_id', siteId).in('vin', slice).is('deleted_at', null)))
+  }
+  return pickCurrent(out).map(yardCarToTrackRow)
+}

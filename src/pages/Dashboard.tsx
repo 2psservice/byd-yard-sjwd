@@ -3,6 +3,7 @@ import { Car, Hourglass, AlertTriangle, Truck, Activity, X, Search, LogOut, Penc
 import * as db from '../lib/db'
 import { useYard, useUnits, useBlocks } from '../store/useYard'
 import { useTrackingRows, useTracking } from '../store/useTracking'
+import { useSiteClosedCount } from '../lib/useSiteHistory'
 import { useVisits } from '../store/useVisits'
 import { visitToTrackRow } from '../lib/visits'
 import { makeT } from '../i18n'
@@ -225,6 +226,8 @@ export function Dashboard() {
   // จึงตกไปใช้สาขาสำรองที่นับจากรายการรถ แล้วได้ 0 ทั้งที่รถออกไปหลายร้อยคัน
   // ย้ายออกมาไว้ข้างนอกให้ทั้งสองสาขาใช้ตัวเดียวกัน
   const visitsMap = useVisits((st) => st.visits)
+  // โหมด yard_cars: เครื่องถือรถที่ออกไม่เกิน 48 ชม. — การ์ด Gate-out (ไม่มีกรอบเวลา) นับจากคลาวด์ (โหมดเดิมได้ null)
+  const closedCount = useSiteClosedCount(currentSite)
   const gateOutRows = useMemo(() => {
     const live = trackingRows.filter((r) => deriveCarStatus(r.cells) === 'Gate-out')
     if (!currentSite) return live
@@ -523,7 +526,7 @@ export function Dashboard() {
         <Stat label="Pre Gate-out" value={<Num n={s.preGateOut} />} accent="#f59e0b" icon={<LogOut size={17} />}
           sub={lang === 'th' ? 'รอออก (flush 09:30)' : 'awaiting 09:30'} image="/car-top.png" imageVariant="top"
           onClick={kpiClick('Pre Gate-out', '#f59e0b', () => false, 'preGateOut')} />
-        <Stat label="Gate-out" value={<Num n={s.gateOut} />} accent="#64748b" icon={<LogOut size={17} />}
+        <Stat label="Gate-out" value={<Num n={closedCount ?? s.gateOut} />} accent="#64748b" icon={<LogOut size={17} />}
           sub={lang === 'th' ? 'ออกจากลานแล้ว' : 'departed'} image="/car-top.png" imageVariant="top"
           onClick={openGateOut} />
         <Stat label="Preload" value={<Num n={s.preload} />} accent="#0d9488" icon={<Truck size={17} />}
