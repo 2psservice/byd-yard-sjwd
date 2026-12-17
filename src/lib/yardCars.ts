@@ -18,6 +18,10 @@ import { deriveCarStatus, GATE_OUT_ORIGIN_AT_KEY } from './carStatus'
 import { candidateSiteIds, siteIdForLocation } from './siteScope'
 
 export interface YardCarRecord {
+  /** ที่มา — live: แถว tracking_rows (คีย์ vin) · visit: แถว visits (คีย์ id) · trip: ก้อน __trips ที่ยังไม่มีแถว visits */
+  src: 'live' | 'visit' | 'trip'
+  /** คีย์ของแถวต้นทาง (vin / visit id) — SQL backfill คัดลอก cells/history จากแถวนี้ในฐานข้อมูลเอง */
+  src_key: string
   site_id: string
   vin: string
   seq: number
@@ -65,10 +69,11 @@ function stripTrips(cells: Record<string, string>): Record<string, string> {
   return out
 }
 
-function closedFromVisit(v: Visit, siteId: string): YardCarRecord {
+function closedFromVisit(v: Visit, siteId: string, src: 'visit' | 'trip'): YardCarRecord {
   const out = v.gateOutAt || v.closedAt || v.updatedAt || Date.now()
   const cells = stripTrips(v.cells)
   return {
+    src, src_key: v.id,
     site_id: siteId, vin: v.vin, seq: v.round,
     cells, history: v.history ?? [],
     car_status: 'Gate-out',
@@ -84,7 +89,13 @@ function closedFromVisit(v: Visit, siteId: string): YardCarRecord {
  *  - สถานะ Gate-out → ระเบียนปิด · Pre Gate-in → เปิดแต่ยังไม่เข้า · อื่น ๆ → อยู่ในยาร์ด
  *  - แถวรอบที่รู้ยาร์ด → ระเบียนปิด seq = round · ก้อน __trips ที่ยังไม่มีแถวรอบ แปลงด้วยกติกาเดียวกับแอป (missingVisitsOf)
  */
-export function planYardCars(liveRows: TrackRow[], visits: Visit[], sites: Site[]): YardCarsPlan {
+export interface PlanOptions {
+  /** ยาร์ดซ้ำที่รวมเข้ายาร์ดหลักตอนย้าย (เช่น site-2-rayong-yard → site-4-rayong-yard ยืนยัน 16 ธ.ค. ว่าเป็นลานเดียวกัน) */
+  remap?: Record<string, string>
+}
+
+export function planYardCars(liveRows: TrackRow[], visits: Visit[], sites: Site[], opts: PlanOptions = {}): YardCarsPlan {
+  const remap = (id: string | undefined): string | undefined => (id ? opts.remap?.[id] ?? id : id)
   const records: YardCarRecord[] = []
   const rep: YardCarsPlan['report'] = {
     liveRows: 0, open: 0, preGateIn: 0, departedLive: 0, candidateRecords: 0,
@@ -97,8 +108,9 @@ export function planYardCars(liveRows: TrackRow[], visits: Visit[], sites: Site[
 
   const addVisit = (v: Visit, from: 'visits' | 'trips') => {
     bump(v.vin, v.round)
-    if (!v.site || !known.has(v.site)) { rep.visitsNoSite++; return }
-    records.push(closedFromVisit(v, v.site))
+    const vs = remap(v.site)
+    if (!vs || !known.has(vs)) { rep.visitsNoSite++; return }
+    records.push(closedFromVisit(v, vs, from === 'visits' ? 'visit' : 'trip'))
     if (from === 'visits') rep.closedFromVisits++; else rep.closedFromTrips++
   }
   for (const v of visits) addVisit(v, 'visits')
@@ -117,16 +129,16 @@ export function planYardCars(liveRows: TrackRow[], visits: Visit[], sites: Site[
     const history = roundHistory(r)
     const status = deriveCarStatus(cells)
     const updated = iso(r.updatedAt) ?? new Date().toISOString()
-    const base = { vin: r.vin, seq, cells, history, car_status: status, updated_at: updated, deleted_at: null }
+    const base = { src: 'live' as const, src_key: r.vin, vin: r.vin, seq, cells, history, car_status: status, updated_at: updated, deleted_at: null }
 
     let siteIds: string[] = []
     let candidate = false
-    if (r.site && known.has(r.site)) siteIds = [r.site]
+    if (r.site && known.has(remap(r.site)!)) siteIds = [remap(r.site)!]
     else {
-      const byLoc = siteIdForLocation(cells, sites)
+      const byLoc = remap(siteIdForLocation(cells, sites))
       if (byLoc) siteIds = [byLoc]
       else {
-        siteIds = candidateSiteIds(cells).filter((id) => known.has(id))
+        siteIds = [...new Set(candidateSiteIds(cells).map((id) => remap(id)!))].filter((id) => known.has(id))
         candidate = siteIds.length > 0
       }
     }
@@ -169,4 +181,27 @@ export function tallyBySite(records: YardCarRecord[]): Record<string, { inYard: 
     else t.preGateIn++
   }
   return out
+}
+
+/** หัวตาราง plan CSV — ตรงกับตาราง yard_cars_plan ใน supabase-yard-cars-backfill.sql (ทุกคอลัมน์เป็น text) */
+export const PLAN_CSV_COLUMNS = ['src', 'src_key', 'site_id', 'vin', 'seq', 'car_status', 'arrived_at', 'departed_at', 'cells', 'history'] as const
+
+const csvField = (v: string): string => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)
+
+/**
+ * ระเบียน → plan CSV (นำเข้าตาราง yard_cars_plan ผ่าน Supabase Table Editor)
+ * live / visit: ไม่ใส่ cells/history — SQL คัดลอกจากแถวต้นทางในฐานข้อมูลเอง (ไฟล์เล็ก ~ไม่กี่ MB)
+ * trip: ไม่มีแถวต้นทางในฐานข้อมูล (มีแค่ในก้อน __trips) → ใส่ cells/history เป็น JSON
+ */
+export function planToCsv(records: YardCarRecord[]): string {
+  const lines = [PLAN_CSV_COLUMNS.join(',')]
+  for (const r of records) {
+    const trip = r.src === 'trip'
+    lines.push([
+      r.src, r.src_key, r.site_id, r.vin, String(r.seq), r.car_status,
+      r.arrived_at ?? '', r.departed_at ?? '',
+      trip ? JSON.stringify(r.cells) : '', trip ? JSON.stringify(r.history ?? []) : '',
+    ].map(csvField).join(','))
+  }
+  return lines.join('\n') + '\n'
 }

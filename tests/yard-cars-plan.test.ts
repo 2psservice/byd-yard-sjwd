@@ -81,3 +81,22 @@ describe('planYardCars', () => {
     expect(report.multiArrived).toEqual([])
   })
 })
+
+describe('plan สำหรับ backfill', () => {
+  it('remap ยาร์ดซ้ำเข้ายาร์ดหลัก (ป้าย / Location yard / แถวรอบ)', async () => {
+    const S: Site[] = [...sites, { id: 'A2', name: 'Rayong yard', custom: true, createdAt: 0 } as Site]
+    const { records } = planYardCars(
+      [row('R1', { 'Car Status': 'In Yard' }, { site: 'A2' }), row('R2', { 'Car Status': 'In Yard', 'Location yard': 'Rayong yard' })],
+      [visit('R3', 1, 'A2')], S, { remap: { A2: 'A' } })
+    expect(records.map((r) => `${r.src}:${r.vin}:${r.site_id}`).sort()).toEqual(['live:R1:A', 'live:R2:A', 'visit:R3:A'])
+  })
+  it('CSV: live/visit ไม่มี cells (SQL คัดลอกเอง) · trip มี JSON · ช่องที่มี , / " ถูกครอบ', async () => {
+    const { planToCsv, PLAN_CSV_COLUMNS } = await import('../src/lib/yardCars')
+    const { records } = planYardCars([row('C1', { 'Car Status': 'In Yard' }, { site: 'A' })], [visit('C2', 1, 'B')], sites)
+    const csv = planToCsv([...records, { ...records[0], src: 'trip', src_key: 'C1#9', cells: { Remark: 'a,"b"' }, history: [] }])
+    const lines = csv.trim().split('\n')
+    expect(lines[0]).toBe(PLAN_CSV_COLUMNS.join(','))
+    expect(lines.find((l) => l.startsWith('live,'))!.endsWith(',,')).toBe(true)
+    expect(lines.find((l) => l.startsWith('trip,'))).toContain('"{""Remark"":""a,\\""b\\""""}"')
+  })
+})

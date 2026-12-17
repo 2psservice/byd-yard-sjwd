@@ -5,9 +5,9 @@
 --   ระเบียนเปิด = departed_at ว่าง (Pre Gate-in: arrived_at ว่าง · อยู่ในยาร์ด: arrived_at มีค่า)
 --   ระเบียนปิด = departed_at มีค่า เป็นประวัติ ไม่มีใครเขียนทับ
 --
--- ฉบับร่าง — ยังไม่ได้รันบนฐานข้อมูลจริง · ห้ามรันก่อนมีวัน cutover
--- ไฟล์นี้สร้างตารางอย่างเดียว (รันซ้ำได้ ไม่แตะ tracking_rows/visits) · การย้ายข้อมูลใช้ scripts/migrate-yard-cars.ts
--- (กติกาเดียวกับแอป: src/lib/yardCars.ts) · ย้อนกลับ = supabase-yard-cars-rollback.sql
+-- ไฟล์นี้สร้างตาราง/ฟังก์ชันอย่างเดียว (รันซ้ำได้ ไม่แตะ tracking_rows/visits · แอปยังไม่ใช้จนกว่าจะรัน flip)
+-- ลำดับทั้งหมด: docs/cutover-step3.md · ย้ายข้อมูล: scripts/migrate-yard-cars.ts --write → supabase-yard-cars-cutover.sql
+-- (กติกาเดียวกับแอป: src/lib/yardCars.ts) → supabase-yard-cars-flip.sql · ย้อนกลับ = supabase-yard-cars-rollback.sql
 
 -- ── 1) ตาราง ───────────────────────────────────────────────────────────────────────────────
 create table if not exists public.yard_cars (
@@ -188,13 +188,36 @@ create policy "p2 authenticated sjwd yard_cars" on public.yard_cars
   using ((auth.jwt() -> 'app_metadata' ->> 'tenant') = 'sjwd')
   with check ((auth.jwt() -> 'app_metadata' ->> 'tenant') = 'sjwd');
 
--- ── 3) realtime ───────────────────────────────────────────────────────────────────────────
-do $$
-begin
-  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'yard_cars') then
-    alter publication supabase_realtime add table public.yard_cars;
-  end if;
-end $$;
+-- ── 3) realtime: ยังไม่เปิดที่นี่ — เปิดใน supabase-yard-cars-flip.sql หลังเติมข้อมูลแล้ว
+-- (เติม 75k ระเบียนลงตารางที่อยู่ใน publication = ข้อความ realtime ก้อนใหญ่ เหมือนเหตุโควตา 15 ธ.ค.)
+
+-- ── 3b) ตารางพักข้อมูลย้าย (yard_cars_load) — scripts/migrate-yard-cars.ts --write เติม แล้ว
+-- supabase-yard-cars-cutover.sql ตรวจและคัดลอกเข้า yard_cars ในธุรกรรมเดียว · ลบทิ้งใน flip
+-- RLS เปิดแต่ไม่มี policy = anon/authenticated อ่านเขียนไม่ได้ (เขียนได้เฉพาะ service role ที่แอดมินตั้งในเครื่องตัวเอง)
+create table if not exists public.yard_cars_load (
+  src          text not null,                 -- live / visit / trip
+  src_key      text not null,
+  site_id      text not null,
+  vin          text not null,
+  seq          integer not null,
+  cells        jsonb not null default '{}',
+  history      jsonb not null default '[]',
+  car_status   text,
+  arrived_at   timestamptz,
+  departed_at  timestamptz,
+  updated_at   timestamptz not null,
+  primary key (site_id, vin, seq)
+);
+alter table public.yard_cars_load enable row level security;
+-- ข้อมูลการรันโหลดครั้งล่าสุด (สคริปต์เขียนตอนจบ): เวลาเริ่มอ่าน · จำนวนระเบียน · ยอดรายงาน
+create table if not exists public.yard_cars_load_run (
+  id           integer primary key default 1 check (id = 1),
+  read_at      timestamptz not null,          -- เวลาที่สคริปต์เริ่มอ่าน tracking_rows (แถวที่แก้หลังนี้ = แผนเก่า)
+  records      integer not null,
+  report       jsonb not null,
+  finished_at  timestamptz not null default now()
+);
+alter table public.yard_cars_load_run enable row level security;
 
 -- ── 4) ตรวจ (อ่านอย่างเดียว) — คำสั่งสุดท้ายของไฟล์ (SQL Editor แสดงผลเฉพาะคำสั่งสุดท้าย) ─────────
 select site_id,

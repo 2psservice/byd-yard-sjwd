@@ -69,6 +69,21 @@ async function allByVin<T extends { vin: string }>(table: string, select: string
 
 const eq = (v: string) => `eq.${encodeURIComponent(v)}`
 
+/**
+ * cars_mode = yard_cars (แยกยาร์ดขั้น 3): ระเบียนของยาร์ดนี้ ระเบียนล่าสุดต่อ VIN (รอบสูงสุด) — รวมรถที่ออกไปแล้ว
+ * เหมือนรายการเดิมจาก tracking_rows · ไล่หน้าแบบ offset ตาม (vin, seq) (งานกลางคืน ไม่ต้องเร็ว)
+ */
+type YardCarRow = { vin: string; seq: number; cells: Record<string, string> | null; updated_at: string | null; site_id: string }
+async function yardCarsOf(siteId: string): Promise<TrackRow[]> {
+  const latest = new Map<string, YardCarRow>()
+  for (let off = 0; ; off += PAGE) {
+    const page = await get<YardCarRow[]>(`yard_cars?select=vin,seq,cells,updated_at,site_id&site_id=${eq(siteId)}&${LIVE}&order=vin.asc,seq.asc&limit=${PAGE}&offset=${off}`)
+    for (const r of page) { const cur = latest.get(r.vin); if (!cur || r.seq > cur.seq) latest.set(r.vin, r) }
+    if (page.length < PAGE) break
+  }
+  return [...latest.values()].map((r) => toTrackRow({ vin: r.vin, cells: r.cells, updated_at: r.updated_at, site: r.site_id }))
+}
+
 type TrackRowRow = { vin: string; cells: Record<string, string> | null; updated_at: string | null; site: string | null }
 const toTrackRow = (r: TrackRowRow): TrackRow => ({
   vin: r.vin, cells: r.cells ?? {}, site: r.site ?? undefined,
@@ -130,17 +145,20 @@ interface YardResult extends YardTally { site: string; name: string; file: strin
   const columns = backupColumns(view?.columns)
   const unitsMode = (await appConfig<{ mode?: string }>('units_mode'))?.mode === 'yard_units' ? 'yard_units' : 'units'
 
+  const carsYard = (await appConfig<{ mode?: string }>('cars_mode'))?.mode === 'yard_cars'
   // rows not tagged with a yard yet: legacy rows matched by their Location yard cell, and shared-shuttle
   // arrivals still waiting to be claimed — the list's own rule (rowsForSite) decides which yard shows them
-  const untagged = (await allByVin<TrackRowRow>('tracking_rows', TRACK_SELECT, `site=is.null&${LIVE}`)).map(toTrackRow)
+  // (yard_cars: every record already belongs to a yard)
+  const untagged = carsYard ? [] : (await allByVin<TrackRowRow>('tracking_rows', TRACK_SELECT, `site=is.null&${LIVE}`)).map(toTrackRow)
   console.log(`ยาร์ด ${sites.length} · คอลัมน์ ${columns.length} · ตารางรถ ${unitsMode} · แถวยังไม่ติดยาร์ด ${untagged.length}`)
 
   const results: YardResult[] = []
   const usedNames = new Set<string>()
   for (const site of sites) {
     const filter = `site=${eq(site.id)}&${LIVE}`
-    const expected = await countRows('tracking_rows', filter)
-    const own = (await allByVin<TrackRowRow>('tracking_rows', TRACK_SELECT, filter)).map(toTrackRow)
+    const own = carsYard ? await yardCarsOf(site.id) : (await allByVin<TrackRowRow>('tracking_rows', TRACK_SELECT, filter)).map(toTrackRow)
+    // yard_cars: นับระเบียนได้ แต่รายการคือ "ล่าสุดต่อ VIN" — เทียบยอดไม่ได้ตรง ๆ จึงไม่ตรวจ
+    const expected = carsYard ? null : await countRows('tracking_rows', filter)
     const units = await yardUnits(unitsMode, site.id)
     const list = yardUnitList(site, sites, [...own, ...untagged], units)
     let file: string | null = null

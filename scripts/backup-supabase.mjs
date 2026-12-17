@@ -45,6 +45,8 @@ const TABLES = [
   { name: 'units', key: 'vin' },
   // แยกข้อมูลรายยาร์ด ขั้นที่ 2 — ยังไม่มีตารางก่อนรัน supabase-yard-units.sql (ข้ามได้) · คีย์คู่ ไล่หน้าแบบ offset
   { name: 'yard_units', key: 'vin', key2: 'site_id', optional: true },
+  // แยกข้อมูลรายยาร์ด ขั้นที่ 3 — คีย์ (site_id, vin, seq) · ไล่หน้าแบบ offset เรียงตามคีย์ครบ
+  { name: 'yard_cars', key: 'seq', key2: 'site_id.asc,vin', optional: true },
   { name: 'damages', key: 'id', select: noPhotos ? '*' : '*', dropCols: noPhotos ? ['photo_url', 'photo_urls'] : [] },
 ]
 
