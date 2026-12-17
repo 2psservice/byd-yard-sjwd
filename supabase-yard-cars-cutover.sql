@@ -42,12 +42,17 @@ commit;
 with run as (select * from public.yard_cars_load_run),
 unassigned as (select jsonb_array_elements_text(report -> 'unassignedVins') as vin from run),
 live as (select vin, cells, site from public.tracking_rows where deleted_at is null),
-mism as (
-  select coalesce(nullif(trim(cells ->> 'Car Status'), ''), nullif(trim(car_status), ''), 'Pre Gate-in') as st
+stat as (
+  -- สถานะแบบเดียวกับ trigger: Total loss (Vin Of Status) ชนะช่อง Car Status
+  select y.departed_at, y.arrived_at,
+         case when coalesce(y.cells ->> 'Vin Of Status', '') ~* 'total\s*loss' then 'Total loss'
+              else coalesce(nullif(trim(y.cells ->> 'Car Status'), ''), nullif(trim(y.car_status), ''), 'Pre Gate-in') end as st
   from public.yard_cars y
-  where (case when y.departed_at is not null then 'closed' when y.arrived_at is not null then 'arrived' else 'pre' end)
-     <> (case coalesce(nullif(trim(y.cells ->> 'Car Status'), ''), nullif(trim(y.car_status), ''), 'Pre Gate-in')
-           when 'Gate-out' then 'closed' when 'Pre Gate-out' then 'closed' when 'Pre Gate-in' then 'pre' else 'arrived' end)
+),
+mism as (
+  select st from stat
+  where (case when departed_at is not null then 'closed' when arrived_at is not null then 'arrived' else 'pre' end)
+     <> (case st when 'Gate-out' then 'closed' when 'Pre Gate-out' then 'closed' when 'Pre Gate-in' then 'pre' else 'arrived' end)
 ),
 load_live as (select distinct on (src_key) src_key, cells from public.yard_cars_load where src = 'live' order by src_key),
 checks as (

@@ -53,7 +53,9 @@ $$;
 create or replace function public.yard_cars_sync_status() returns trigger
 language plpgsql as $$
 declare
-  st text := coalesce(nullif(trim(new.cells->>'Car Status'), ''), nullif(trim(new.car_status), ''), 'Pre Gate-in');
+  -- Total loss (ช่อง Vin Of Status) ชนะช่อง Car Status เหมือน deriveCarStatus ในแอป = รถยังจอดอยู่ (เข้าลานแล้ว)
+  st text := case when coalesce(new.cells->>'Vin Of Status', '') ~* 'total\s*loss' then 'Total loss'
+                  else coalesce(nullif(trim(new.cells->>'Car Status'), ''), nullif(trim(new.car_status), ''), 'Pre Gate-in') end;
 begin
   new.car_status := st;
   if st = 'Gate-out' then
@@ -125,7 +127,8 @@ begin
     if s is null or coalesce(v, '') = '' then
       reason := 'no_site'; return next; continue;
     end if;
-    st := coalesce(nullif(trim(r->'cells'->>'Car Status'), ''), nullif(trim(r->>'car_status'), ''), 'Pre Gate-in');
+    st := case when coalesce(r->'cells'->>'Vin Of Status', '') ~* 'total\s*loss' then 'Total loss'
+               else coalesce(nullif(trim(r->'cells'->>'Car Status'), ''), nullif(trim(r->>'car_status'), ''), 'Pre Gate-in') end;
     q := (r->>'seq')::integer;
     if q is null then
       select y.seq into q from public.yard_cars y
