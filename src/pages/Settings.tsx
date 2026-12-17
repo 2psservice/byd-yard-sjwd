@@ -10,6 +10,7 @@ import {
   Users, ArrowLeftRight, ListChecks, MapPinOff, CalendarX, Layers, Database,
 } from 'lucide-react'
 import { useYard, useUnits } from '../store/useYard'
+import * as db from '../lib/db'
 import type { UserRole } from '../types'
 import { useTracking, useTrackingRows } from '../store/useTracking'
 import { repairMissingStationDates } from '../store/useOps'
@@ -380,9 +381,18 @@ function VinManager() {
   const vinInput = newVin.trim().toUpperCase()
   const vinValid = VIN_RE.test(vinInput)
 
-  const doAdd = () => {
+  const yardMode = db.getCarsMode() === 'yard_cars'
+  const sites = useYard(s => s.sites)
+  const doAdd = async () => {
     if (!vinInput) { setErr('กรุณาใส่เลข VIN'); return }
     if (!vinValid) { setErr('VIN ต้องเป็นตัวอักษร/ตัวเลข 17 หลัก'); return }
+    // yard_cars: รายการนี้มีแค่รถของยาร์ดนี้ — ถามคลาวด์ก่อนว่ารถมีอยู่ที่ยาร์ดอื่นไหม (กันสร้างคันซ้ำ)
+    if (yardMode) {
+      let found: Awaited<ReturnType<typeof db.fetchTrackingRowsByVins>>
+      try { found = await db.fetchTrackingRowsByVins([vinInput]) } catch { setErr('ตรวจกับระบบไม่ได้ (ออฟไลน์?) ลองใหม่'); return }
+      const live = found.find(r => !r.deletedAt)
+      if (live) { setErr(`VIN ${vinInput} มีในระบบแล้ว (${sites.find(x => x.id === live.site)?.name ?? live.site ?? 'ไม่รู้ยาร์ด'})`); return }
+    }
     const ok = addRow(vinInput, {
       ...(newModel.trim() ? { 'Model name': newModel.trim() } : {}),
       ...(newColor.trim() ? { 'Color': newColor.trim() } : {}),
@@ -424,7 +434,7 @@ function VinManager() {
       <div className="px-4 py-3 border-b hairline flex items-center gap-2">
         <Hash size={16} style={{ color: 'var(--brand)' }} />
         <span className="font-semibold text-[14.5px]">จัดการ VIN</span>
-        <span className="badge ml-auto" style={{ color: 'var(--brand)', background: 'var(--brand-soft, #eef4ff)' }}>{rows.length} รายการ</span>
+        <span className="badge ml-auto" style={{ color: 'var(--brand)', background: 'var(--brand-soft, #eef4ff)' }}>{rows.length} รายการ{yardMode ? ' (ยาร์ดนี้)' : ''}</span>
       </div>
 
       {/* add new VIN */}
@@ -438,7 +448,7 @@ function VinManager() {
               maxLength={17}
               value={newVin}
               onChange={e => { setNewVin(e.target.value); setErr('') }}
-              onKeyDown={e => e.key === 'Enter' && doAdd()}
+              onKeyDown={e => e.key === 'Enter' && void doAdd()}
             />
             {newVin.trim() && !vinValid && (
               <div className="text-[11.5px] mt-1 flex items-center gap-1" style={{ color: '#dc2626' }}>
@@ -446,9 +456,9 @@ function VinManager() {
               </div>
             )}
           </div>
-          <input className="input py-2 text-[13.5px]" style={{ width: 150 }} placeholder="รุ่น (ถ้ามี)" value={newModel} onChange={e => setNewModel(e.target.value)} onKeyDown={e => e.key === 'Enter' && doAdd()} />
-          <input className="input py-2 text-[13.5px]" style={{ width: 120 }} placeholder="สี (ถ้ามี)" value={newColor} onChange={e => setNewColor(e.target.value)} onKeyDown={e => e.key === 'Enter' && doAdd()} />
-          <button className="btn btn-primary px-4 py-2 shrink-0" onClick={doAdd} disabled={!vinInput}>
+          <input className="input py-2 text-[13.5px]" style={{ width: 150 }} placeholder="รุ่น (ถ้ามี)" value={newModel} onChange={e => setNewModel(e.target.value)} onKeyDown={e => e.key === 'Enter' && void doAdd()} />
+          <input className="input py-2 text-[13.5px]" style={{ width: 120 }} placeholder="สี (ถ้ามี)" value={newColor} onChange={e => setNewColor(e.target.value)} onKeyDown={e => e.key === 'Enter' && void doAdd()} />
+          <button className="btn btn-primary px-4 py-2 shrink-0" onClick={() => void doAdd()} disabled={!vinInput}>
             <Plus size={15} /> เพิ่ม VIN
           </button>
         </div>

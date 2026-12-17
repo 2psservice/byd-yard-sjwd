@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 import { useYard, useBlocks, MAX_LANE_DEPTH } from '../store/useYard'
 import { useTrackingRows } from '../store/useTracking'
 import { makeT } from '../i18n'
-import { matchModel } from '../lib/sampleData'
+import { matchModel, MODELS as CATALOG } from '../lib/sampleData'
 import { getPolicy } from '../lib/parkingEngine'
 import { blockTag } from '../lib/format'
 import { PageHead, Segmented, Toggle, cx } from '../components/ui'
@@ -25,8 +25,14 @@ export function Rules() {
       const m = matchModel(name)
       if (!seen.has(m.id)) seen.set(m.id, m)
     }
+    // yard_cars: เครื่องถือรถเฉพาะยาร์ดนี้ — รุ่นที่ตั้งกฎไว้แล้วต้องยังขึ้น แม้ยาร์ดนี้ไม่มีรถรุ่นนั้นตอนนี้
+    for (const p of policies) {
+      if (seen.has(p.model)) continue
+      const m = CATALOG.find((x) => x.id === p.model)
+      if (m) seen.set(m.id, m)
+    }
     return [...seen.values()]
-  }, [allRows])
+  }, [allRows, policies])
   const t = makeT(lang)
 
   const ruleText = (p: ParkingPolicy): string => {
