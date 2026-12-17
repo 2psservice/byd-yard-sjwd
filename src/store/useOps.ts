@@ -1846,7 +1846,12 @@ function everLeftGate(r: TrackRow): boolean {
 export function useActiveQueues(): WorkQueue[] {
   const queues = useOps((s) => s.queues)
   const rows = useTracking((s) => s.rows)
-  return useMemo(() => {
+  return useMemo(() => activeQueuesOf(queues, rows), [queues, rows])
+}
+
+/** useActiveQueues ฉบับฟังก์ชันล้วน (ทดสอบได้) — คิวที่ตัดรายการที่เป็นประวัติ/ออกจากลานของคิวไปแล้ว */
+export function activeQueuesOf(queues: WorkQueue[], rows: Record<string, TrackRow>): WorkQueue[] {
+  {
     const gone = new Set<string>()
     const waiting = new Set<string>()          // อยู่ที่ Pre Gate-in ตอนนี้
     const leftAtOf = new Map<string, number>() // vin → เวลาที่ออกจากลานครั้งล่าสุด (0 = ไม่รู้)
@@ -1880,7 +1885,12 @@ export function useActiveQueues(): WorkQueue[] {
         leftAtOf.set(vin, t > now ? 0 : t) // 0 = ไม่รู้เวลา → ใช้เกณฑ์ i.done แทน
       }
     }
-    if (!gone.size && !waiting.size && !maybeLeft.size) return queues
+    // โหมด yard_cars: เครื่องถือเฉพาะรถของยาร์ดนี้ (ระเบียนปิดแค่ 48 ชม.) — รถที่ออกไปนานแล้วไม่มีแถวให้ตัดสิน
+    // ธง gatedOut ที่คิวจดไว้ตอนรถออกจึงเป็นหลักฐานเดียว (เดิมรายการพวกนี้กลับมาเป็นงานค้างของสถานี)
+    // ล็อตรับรถไม่ใช้กฎนี้ — gatedOut ของล็อตคือ "มาถึงแล้ว" (gateInArrived) ความคืบหน้าล็อตต้องไม่หด
+    const yardMode = db.getCarsMode() === 'yard_cars'
+    const goneUnseen = (i: QueueItem) => yardMode && !!i.gatedOut && !rows[i.vin]
+    if (!gone.size && !waiting.size && !maybeLeft.size && !(yardMode && queues.some((q) => q.items.some(goneUnseen)))) return queues
     /**
      * Is this car's part in THIS run already history?
      *
@@ -1948,12 +1958,12 @@ export function useActiveQueues(): WorkQueue[] {
     return queues.map((q) => {
       // a Self drive queue keeps its cars too: leaving IS its work, the board reads on the road / arrived
       const drop = (i: QueueItem) =>
-        partIsHistory(q, i) || (!isSequenceQueue(q) && !isSelfDriveQueue(q) && (goneHere(q, i.vin) || leftThisYard(q, i)))
+        partIsHistory(q, i) || (!isSequenceQueue(q) && !isSelfDriveQueue(q) && (goneHere(q, i.vin) || leftThisYard(q, i) || (!isPreGateInQueue(q) && goneUnseen(i))))
       // a delivery run KEEPS its gated-out cars — gate-out is its final stage and
       // its progress must count up 1/17 → 17/17, not shrink
       return q.items.some(drop) ? { ...q, items: q.items.filter((i) => !drop(i)) } : q
     })
-  }, [queues, rows])
+  }
 }
 
 /** The first not-yet-complete station task for a VIN (queues in creation order). */
