@@ -58,8 +58,10 @@ describe('แปลงแถว', () => {
   })
   it('แอดมินบังคับรับเข้า → แถวของยาร์ดนั้นส่ง force + ชื่อคนบังคับ (ยาร์ดอื่นไม่ส่ง)', () => {
     noteForce('FC', 'B', 'admin1')
-    expect(trackRowToPut({ vin: 'FC', site: 'B', cells: {} })).toMatchObject({ force: true, forced_by: 'admin1' })
-    expect(trackRowToPut({ vin: 'FC', site: 'C', cells: {} }).force).toBeUndefined()
+    // แถวที่ยังไม่เข้าลาน (จดประวัติตอนยังเป็น Pre Gate-in) ไม่พาธงไป — ธงต้องเหลือให้แถวรับเข้าจริง (ซ้อม 17 ธ.ค.)
+    expect(trackRowToPut({ vin: 'FC', site: 'B', cells: { 'Car Status': 'Pre Gate-in' } }).force).toBeUndefined()
+    expect(trackRowToPut({ vin: 'FC', site: 'B', cells: { 'Car Status': 'In Yard' } })).toMatchObject({ force: true, forced_by: 'admin1' })
+    expect(trackRowToPut({ vin: 'FC', site: 'C', cells: { 'Car Status': 'In Yard' } }).force).toBeUndefined()
   })
   it('แถวรอบ → ระเบียนปิด (Gate-out, seq = round, close_only)', () => {
     const p = visitToPut({ id: 'V#3', vin: 'V', round: 3, site: 'A', cells: { 'Car Status': 'In Yard' }, history: [], closedAt: 5, gateOutAt: 7, updatedAt: 9 })

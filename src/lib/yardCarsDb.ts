@@ -76,6 +76,7 @@ function stripTrips(cells: Record<string, string>): Record<string, string> {
 const moveFrom = new Map<string, { from: string; to: string }>()
 /** แอดมินบังคับรับเข้า (ข้อตัดสินใจ 6.4): แถวถัดไปของ VIN นี้ที่ยาร์ดนี้ส่ง force → ฐานข้อมูลปิดระเบียนที่ยาร์ดอื่นให้ */
 const forceFor = new Map<string, { site: string; by: string }>()
+const NOT_ARRIVING = new Set(['Gate-out', 'Pre Gate-out', 'Pre Gate-in'])
 export function noteForce(vin: string, site: string, by: string): void { forceFor.set(vin, { site, by }) }
 
 /**
@@ -100,13 +101,17 @@ export function trackRowToPut(r: TrackRow): Record<string, unknown> {
   const cells = stripTrips(r.cells ?? {})
   const mv = moveFrom.get(r.vin)
   const f = forceFor.get(r.vin)
+  const status = deriveCarStatus(cells)
+  // force มีผลเฉพาะแถวที่ "เข้าลาน" — แถวก่อนหน้า (เช่นจดประวัติตอนยังเป็น Pre Gate-in) ห้ามพาธงไปใช้หมด
+  // (ซ้อม 17 ธ.ค.: ธงถูกใช้กับแถวจดประวัติ แถวรับเข้าจริงไปถึงฐานโดยไม่มีธง → arrived_elsewhere)
+  const forcing = !!f && f.site === r.site && !NOT_ARRIVING.has(status) && !r.deletedAt
   return {
     site_id: r.site ?? null,
     vin: r.vin,
     seq: r.seq != null && r.seqSite === r.site ? r.seq : null,
-    car_status: deriveCarStatus(cells),
+    car_status: status,
     ...(mv && mv.to === r.site ? { close_from: mv.from } : {}),
-    ...(f && f.site === r.site ? { force: true, forced_by: f.by } : {}),
+    ...(forcing ? { force: true, forced_by: f!.by } : {}),
     cells,
     history: r.history ?? [],
     updated_at: new Date(r.updatedAt ?? Date.now()).toISOString(),
@@ -155,6 +160,8 @@ export interface PutSkip { vin: string; site: string | null; reason: string }
 export async function putYardCars(payload: Record<string, unknown>[]): Promise<PutSkip[]> {
   const skipped: PutSkip[] = []
   if (!isConfigured() || !payload.length) return skipped
+  // ธง force ใช้หมดเฉพาะเมื่อแถวที่ "ส่ง force ไปจริง" ถูกเขียนสำเร็จ
+  const forcedSent = new Set(payload.filter((p) => p.force).map((p) => `${p.site_id}|${p.vin}`))
   for (let i = 0; i < payload.length; i += 200) {
     const { data, error } = await retry(() => supabase.rpc('yard_cars_put', { rows: payload.slice(i, i + 200) }))
     if (error) { console.error('[db] yard_cars_put', error); throw error }
@@ -164,7 +171,7 @@ export async function putYardCars(payload: Record<string, unknown>[]): Promise<P
       if (r.seq == null) skipped.push({ vin: r.vin, site: r.site_id, reason: r.reason ?? 'unknown' })
       else {
         const mv = moveFrom.get(r.vin); if (mv && mv.to === r.site_id) moveFrom.delete(r.vin)
-        const f = forceFor.get(r.vin); if (f && f.site === r.site_id) forceFor.delete(r.vin)
+        if (forcedSent.has(`${r.site_id}|${r.vin}`)) forceFor.delete(r.vin)
       }
     }
   }
