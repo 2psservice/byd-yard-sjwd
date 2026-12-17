@@ -41,7 +41,15 @@ commit;
 -- ── 2) ผลตรวจ (คำสั่งสุดท้าย — SQL Editor แสดงผลเฉพาะคำสั่งนี้) ─────────────────────────────────
 with run as (select * from public.yard_cars_load_run),
 unassigned as (select jsonb_array_elements_text(report -> 'unassignedVins') as vin from run),
-live as (select vin, cells, site from public.tracking_rows where deleted_at is null),
+live as (select vin, cells, site, updated_at from public.tracking_rows where deleted_at is null),
+-- ตัดสินใจแล้ว 17 ธ.ค. 2569: รถ "BYD Factory" Pre Gate-in ชุดนำเข้า 2 ก.ค. 2569 (233 คัน ไม่เคยเข้าลานไหน) ไม่ย้าย
+-- ข้อมูลยังอยู่ใน tracking_rows · คันไหนถูกแก้หลังวันนั้น (มีคนแตะ = อาจมาจริง) หลุดจากกลุ่มนี้ไปนับในข้อ 7
+accepted_byd as (
+  select l.vin from live l join unassigned u on u.vin = l.vin
+  where l.site is null and trim(coalesce(l.cells ->> 'Location yard', '')) = 'BYD Factory'
+    and coalesce(nullif(trim(l.cells ->> 'Car Status'), ''), 'Pre Gate-in') = 'Pre Gate-in'
+    and l.updated_at < '2026-07-03'
+),
 stat as (
   -- สถานะแบบเดียวกับ trigger: Total loss (Vin Of Status) ชนะช่อง Car Status
   select y.departed_at, y.arrived_at,
@@ -82,7 +90,11 @@ checks as (
   -- รถที่หายาร์ดไม่เจอและยังไม่ออก = จะหายจากทุกยาร์ดหลังสลับ — ต้องแก้ป้ายยาร์ดก่อน (ส่งภาพให้ผู้ดูแลระบบ)
   select 7, 'รถไม่รู้ยาร์ดที่ยังไม่ Gate-out (ต้องเป็น 0)',
          (select count(*) from live l join unassigned u on u.vin = l.vin
-          where coalesce(nullif(trim(l.cells ->> 'Car Status'), ''), 'Pre Gate-in') <> 'Gate-out'), 0
+          where coalesce(nullif(trim(l.cells ->> 'Car Status'), ''), 'Pre Gate-in') <> 'Gate-out'
+            and not exists (select 1 from accepted_byd a where a.vin = l.vin)), 0
+  union all
+  select 10, 'รถ BYD Factory Pre Gate-in ชุด 2 ก.ค. — ไม่ย้าย (ตัดสินใจ 17 ธ.ค. · ข้อมูล)',
+         (select count(*) from accepted_byd), 233
   union all
   -- trigger สถานะ (ปิดไว้ตอนเติม) จะคิดใหม่จากช่อง Car Status ครั้งแรกที่มีคนแก้ระเบียน — ถ้าคิดได้ไม่ตรงกับแผน
   -- ระเบียนจะเปิด/ปิดเองตอนนั้น (เช่น Pre Gate-out ที่เลยรอบตัด 09:30 แผนนับเป็นออกแล้ว แต่ช่องยังเขียน Pre Gate-out)
