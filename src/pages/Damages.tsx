@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Plus, Search, Pencil, ChevronLeft, ChevronRight, FileSpreadsheet, Printer, FileText, X } from 'lucide-react'
 import { useYard, useUnits } from '../store/useYard'
 import { useTrackingRows } from '../store/useTracking'
+import * as db from '../lib/db'
 import { zoneLabel } from '../components/CarDiagramMultiView'
 import { partLabel, defectLabel } from '../lib/damageLabel'
 import { PageHead } from '../components/ui'
@@ -123,6 +124,18 @@ function DamageReportModal({ units, onClose }: { units: Unit[]; onClose: () => v
   }, [text, units])
 
   const trackByVin = useMemo(() => new Map(trackingRows.map((r) => [r.vin, r.cells])), [trackingRows])
+  /** yard_cars: ช่องรถ (รุ่น/สี/สถานะ…) ของคันที่ไม่อยู่ในเครื่อง (ออกจากยาร์ดไปเกิน 48 ชม.) ถามคลาวด์ก่อนออกรายงาน */
+  const trackFor = async (): Promise<Map<string, Record<string, string>>> => {
+    if (db.getCarsMode() !== 'yard_cars') return trackByVin
+    const missing = [...new Set([...yard, ...factory].map((r) => r.unit.vin))].filter((v) => !trackByVin.has(v))
+    if (!missing.length) return trackByVin
+    try {
+      const got = await db.fetchTrackingRowsByVins(missing)
+      const m = new Map(trackByVin)
+      for (const r of got) if (!r.deletedAt) m.set(r.vin, r.cells)
+      return m
+    } catch { return trackByVin } // ออฟไลน์: ออกรายงานจากที่มีในเครื่อง
+  }
   const sheets = [{ spec: YARD_SHEET, rows: yard }, { spec: FACTORY_SHEET, rows: factory }]
   const total = yard.length + factory.length
   const stamp = new Date().toISOString().slice(0, 10)
@@ -131,13 +144,13 @@ function DamageReportModal({ units, onClose }: { units: Unit[]; onClose: () => v
   const doExcel = async () => {
     if (!total) { toast('err', 'ยังไม่พบ Defect ของ VIN ที่ใส่'); return }
     setBusy(true)
-    try { await exportDefectExcel(sheets, trackByVin, `SJWD-Defect-Report-${matched}คัน-${stamp}.xlsx`); toast('ok', `ออกรายงาน Excel — ${total} รายการ`) }
+    try { await exportDefectExcel(sheets, await trackFor(), `SJWD-Defect-Report-${matched}คัน-${stamp}.xlsx`); toast('ok', `ออกรายงาน Excel — ${total} รายการ`) }
     catch (e) { console.error('[damage report] excel', e); toast('err', 'ออกรายงานไม่สำเร็จ') }
     setBusy(false)
   }
-  const doPdf = () => {
+  const doPdf = async () => {
     if (!total) { toast('err', 'ยังไม่พบ Defect ของ VIN ที่ใส่'); return }
-    printDefectReport(sheets, trackByVin, docTitle)
+    printDefectReport(sheets, await trackFor(), docTitle)
   }
   // photo report — the "Summary Defect list" template with embedded photos
   // (Export Label = per-car VIN shot · Zoom / General View = defect photos)
@@ -156,7 +169,7 @@ function DamageReportModal({ units, onClose }: { units: Unit[]; onClose: () => v
       })
       await exportDefectPhotoExcel(
         [{ name: 'Defect-Yard', rows: fill(yard) }, { name: 'Defect-Factory', rows: fill(factory) }],
-        trackByVin, `SJWD-Defect-Photo-Report-${matched}คัน-${stamp}.xlsx`)
+        await trackFor(), `SJWD-Defect-Photo-Report-${matched}คัน-${stamp}.xlsx`)
       toast('ok', `ออกรายงาน Excel พร้อมรูป — ${total} รายการ`)
     } catch (e) { console.error('[damage report] excel+photos', e); toast('err', 'ออกรายงานไม่สำเร็จ') }
     setBusy(false)
