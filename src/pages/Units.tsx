@@ -25,6 +25,7 @@ import { rowsToCsv, type TrackRow, type RowEvent } from '../lib/excelTracking'
 import { isAccessoryCheckEntry } from '../lib/finalCheckList'
 import { printFindList } from '../lib/groupingPrint'
 import { matchVins, toFindListRows } from '../lib/findCar'
+import { useCloudRows } from '../lib/useCloudRows'
 import { rowsForSite, siteWorksWith, departedFromSite, departedViewFrom, whereElse, rowYardName, gateOutReason, DEPARTURE_SETTLE_MS } from '../lib/siteScope'
 import { overlayInspection } from '../lib/inspectionStatus'
 import { overlayShared } from '../lib/stationChecks'
@@ -387,10 +388,12 @@ export function Units() {
   // แยกยาร์ด แยกงาน: ตารางนี้แสดงเฉพาะรถของยาร์ดที่ยืนอยู่ (รวมรถที่ออกจากยาร์ดนี้
   // ไปแล้ว ซึ่งโชว์เป็น Gate-out) เลขวินที่ค้นแล้วไม่อยู่ในนี้ ตอบได้แค่ว่า "อยู่ใน
   // Site ไหน" — ของเดิมดึงแถวของยาร์ดอื่นเข้ามาในตารางเลย (ป้าย "นอกลานนี้")
+  // โหมด yard_cars: รถของยาร์ดอื่นไม่อยู่ในเครื่อง — ถามคลาวด์ตามเลขที่ค้น (โหมดเดิมได้ [])
+  const cloudRows = useCloudRows([q])
   const elsewhere = useMemo(() => {
     if (!currentSite) return []
-    return whereElse(q, allRows, new Set(siteRows.map((r) => r.vin)), sites)
-  }, [q, allRows, siteRows, currentSite, sites])
+    return whereElse(q, cloudRows.length ? [...cloudRows, ...allRows] : allRows, new Set(siteRows.map((r) => r.vin)), sites)
+  }, [q, allRows, cloudRows, siteRows, currentSite, sites])
 
   const filtered = useMemo(() => {
     const query = normKey(q)
@@ -1349,16 +1352,18 @@ function MylistView({ rows, allRows, visCols, sel, setSel, sortKey, sortDir, tog
   // แยกยาร์ด แยกงาน: จับคู่ได้เฉพาะรถของยาร์ดที่ยืนอยู่ (รวมรถที่ออกจากยาร์ดนี้
   // ไปแล้ว) เลขที่ไม่เจอในนี้แต่มีอยู่ที่ยาร์ดอื่น ตอบแค่ว่า "อยู่ใน Site ไหน"
   const { found, notFound, asked } = useMemo(() => matchVins(text, rows), [text, rows])
+  const cloudRows = useCloudRows(notFound) // โหมด yard_cars: เลขที่ไม่เจอในยาร์ดนี้ ถามคลาวด์ว่าอยู่ไหน
   const elsewhere = useMemo(() => {
     if (!currentSite || !notFound.length) return [] as { tok: string; yard: string }[]
     const listed = new Set(rows.map((r) => r.vin))
     const out: { tok: string; yard: string }[] = []
     for (const tok of notFound) {
-      const r = allRows.find((x) => !listed.has(x.vin) && (x.vin === tok || x.vin.endsWith(tok)))
+      const hit = (x: TrackRow) => !listed.has(x.vin) && (x.vin === tok || x.vin.endsWith(tok))
+      const r = cloudRows.find(hit) ?? allRows.find(hit)
       if (r) out.push({ tok, yard: rowYardName(r, sites) || 'ยาร์ดอื่น' })
     }
     return out
-  }, [notFound, rows, allRows, currentSite, sites])
+  }, [notFound, rows, allRows, cloudRows, currentSite, sites])
   const elsewhereToks = useMemo(() => new Set(elsewhere.map((e) => e.tok)), [elsewhere])
   const trulyMissing = useMemo(() => notFound.filter((t) => !elsewhereToks.has(t)), [notFound, elsewhereToks])
 

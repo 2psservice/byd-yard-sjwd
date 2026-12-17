@@ -159,13 +159,13 @@ function siteScope(q: any, siteId: string, now = Date.now()): any {
 }
 
 /** ไล่หน้าแบบ keyset (vin, seq) — ล้มเหลว = โยน ไม่คืนครึ่งเดียว */
-async function keysetPull(apply: (q: any) => any, onPage?: (rows: YardCarRow[]) => void): Promise<YardCarRow[]> {
+async function keysetPull(apply: (q: any) => any, onPage?: (rows: YardCarRow[]) => void, cols = COLS): Promise<YardCarRow[]> {
   const out: YardCarRow[] = []
   let cur: { vin: string; seq: number } | null = null
   for (;;) {
     const c = cur
     const { data, error } = await retry(() => {
-      let q: any = apply(supabase.from(YARD_CARS).select(COLS))
+      let q: any = apply(supabase.from(YARD_CARS).select(cols))
       if (c) {
         const v = `"${c.vin.replace(/"/g, '\\"')}"`
         q = q.or(`vin.gt.${v},and(vin.eq.${v},seq.gt.${c.seq})`)
@@ -278,7 +278,7 @@ export async function deletedVins(vins: string[]): Promise<Set<string>> {
   const any = new Set<string>()
   for (let i = 0; i < vins.length; i += 100) {
     const slice = vins.slice(i, i + 100)
-    const rows = await keysetPull((q) => q.in('vin', slice))
+    const rows = await keysetPull((q) => q.in('vin', slice), undefined, 'vin, seq, deleted_at') // เบา: ไม่เอา cells/history
     for (const r of rows) { any.add(r.vin); if (!r.deleted_at) live.add(r.vin) }
   }
   return new Set([...any].filter((v) => !live.has(v)))
