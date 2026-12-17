@@ -745,7 +745,8 @@ function closeRoundRow(
     closedAt: Date.now(),
     cells: cleared,
   }
-  cells[TRIPS_CELL] = JSON.stringify([...trips, snap])
+  // โหมด yard_cars: รอบที่ปิดคือระเบียนของยาร์ดต้นทาง (แถวรอบ → close_only) — ไม่สะสมก้อน __trips ในแถวสด
+  if (knownRound == null) cells[TRIPS_CELL] = JSON.stringify([...trips, snap])
   // …and the new round begins, waiting at the gate like any other arrival
   cells['Car Status'] = 'Pre Gate-in'
   if (next.yard) cells['Location yard'] = next.yard
@@ -761,6 +762,10 @@ function closeRoundRow(
   const target = siteIdForLocation(cells, sites)
   let movedTo: string | undefined
   if (target && target !== out.site) { out = { ...out, site: target }; movedTo = target }
+  if (knownRound != null) {
+    out.seqSite = out.site
+    db.noteMoveFrom(r.vin, originSite, out.site) // ปลายทางบอกให้ปิดระเบียนของยาร์ดต้นทาง (close_from)
+  }
   // แถวรอบของยาร์ดต้นทาง (แยกยาร์ด แยกงาน ขั้นที่ 1 — ดู lib/visits): เป็นแถวจริง
   // ของยาร์ดนั้น ตั้งแต่วินาทีที่รอบปิด ไม่ต้องประกอบย้อนหลังจากก้อน __trips อีก
   const visit = visitFromTrip(r.vin, snap, r.cells, r.history, sites, originSite)
@@ -1001,7 +1006,10 @@ export const useTracking = create<TrackingState>()(
         if (incremental && shouldCheckCloudCount(startedAt, lastCloudCountAt)) {
           lastCloudCountAt = startedAt
           const cloudLive = await db.countTrackingRows().catch(() => null)
-          if (cloudLive != null && cloudLive - Object.keys(local).length > 20) incremental = false
+          // โหมด yard_cars: นับเฉพาะแถวในขอบเขตเดียวกับคลาวด์ (แถวที่ออกเกิน 48 ชม. ค้างในเครื่องจะบังการขาด)
+          const ys = db.getCarsMode() === 'yard_cars' ? db.getCarsSite() : null
+          const localN = ys ? db.yardLocalCount(local, ys) : Object.keys(local).length
+          if (cloudLive != null && cloudLive - localN > 20) incremental = false
         }
         const since = incremental ? lastSync - 120_000 : undefined
 

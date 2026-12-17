@@ -140,7 +140,10 @@ export const useVisits = create<VisitsState>()((set, get) => ({
     // ตอนออฟไลน์แล้วเปิดแอปใหม่ (pending หาย) ตัวแปลงย้อนหลังสร้างให้ใหม่จาก
     // ก้อน __trips ที่ยังอยู่ในแถวสด จึงไม่หาย
     const dropped: string[] = []
-    for (const id of Object.keys(merged)) if (!cloudIds.has(id) && !pending.has(id)) { delete merged[id]; dropped.push(id) }
+    // โหมด yard_cars: ไม่มีตารางแถวรอบให้เทียบ (รอบที่ปิดเป็นระเบียนของยาร์ด) — รายการว่างไม่ได้แปลว่าถูกลบ
+    if (db.getCarsMode() !== 'yard_cars') {
+      for (const id of Object.keys(merged)) if (!cloudIds.has(id) && !pending.has(id)) { delete merged[id]; dropped.push(id) }
+    }
     set({ visits: merged, cloudMissing: false, cloudReady: true })
     if (fresher.length) idbPutVisits(fresher).catch(() => {})
     if (dropped.length) idbDeleteVisits(dropped).catch(() => {})
@@ -196,10 +199,11 @@ export const useVisits = create<VisitsState>()((set, get) => ({
     const visits = { ...get().visits }
     const gone = ids.filter((id) => !!visits[id])
     if (!gone.length) return
+    const siteById = new Map(gone.map((id) => [id, visits[id]?.site] as const))
     for (const id of gone) delete visits[id]
     set({ visits })
     idbDeleteVisits(gone).catch(() => {})
-    db.deleteVisits(gone).then((ok) => { if (ok) sendSync('visits') }).catch(() => {})
+    db.deleteVisits(gone, (id) => siteById.get(id)).then((ok) => { if (ok) sendSync('visits') }).catch(() => {})
   },
 
   migrateFromTrips: (rows, sites) => {
@@ -207,6 +211,8 @@ export const useVisits = create<VisitsState>()((set, get) => ({
     // ก็เห็นว่า "ไม่มีสักแถว" แล้วสร้างใหม่ ~1,400 แถว: ก่อน #655 เขียนทับคลาวด์ (visits เสีย 29–30 ต.ค.)
     // หลัง #655 ไม่ทับแล้วแต่ยังส่งขึ้น/ดึงกลับ ~1 MB ช่วง "Loading 99%" — เครื่องสเปกต่ำกล้องเปิดไม่ขึ้น (31 ต.ค. 08:05)
     if (!get().loaded || (db.isConfigured() && !get().cloudReady)) return 0
+    // โหมด yard_cars: ไม่มีก้อน __trips ให้แปลง (ระเบียนปิดมาจากการย้ายข้อมูลตอน cutover / การปิดรอบ)
+    if (db.getCarsMode() === 'yard_cars') return 0
     const have = (id: string) => !!get().visits[id]
     const created: Visit[] = []
     for (const r of rows) for (const v of missingVisitsOf(r, have, sites)) created.push(v)

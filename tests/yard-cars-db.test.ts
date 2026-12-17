@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   pickCurrent, trackRowToPut, visitToPut, shouldApplyYardCar, yardOutOfScope, yardCarToTrackRow, type YardCarRow,
+  noteMoveFrom, yardLocalCount,
 } from '../src/lib/yardCarsDb'
 import type { TrackRow } from '../src/lib/excelTracking'
 
@@ -36,11 +37,24 @@ describe('แปลงแถว', () => {
     expect(r.deletedAt).toBeUndefined()
   })
   it('TrackRow → payload ตัดก้อน __trips ทิ้ง ไม่แตะแถวเดิม', () => {
-    const row: TrackRow = { vin: 'V', site: 'A', seq: 2, cells: { Vin: 'V', __trips: '[]' }, updatedAt: 1 }
+    const row: TrackRow = { vin: 'V', site: 'A', seq: 2, seqSite: 'A', cells: { Vin: 'V', __trips: '[]' }, updatedAt: 1 }
     const p = trackRowToPut(row)
     expect(p.cells).toEqual({ Vin: 'V' })
     expect(p.seq).toBe(2)
     expect(row.cells.__trips).toBe('[]')
+  })
+  it('ส่งสถานะที่แอปคำนวณ — ช่อง Car Status ว่างแต่ยิง Gate-in แล้ว ต้องไม่กลายเป็น Pre Gate-in', () => {
+    const p = trackRowToPut({ vin: 'V', site: 'A', cells: { Vin: 'V', 'Gate In Time': '1765900000000' } })
+    expect(p.car_status).not.toBe('Pre Gate-in')
+    expect(p.car_status).toBeTruthy()
+  })
+  it('seq ของยาร์ดอื่น (แถวเปลี่ยนยาร์ดโดยไม่ปิดรอบ) ไม่ถูกส่ง — ให้ RPC หาเลขรอบเอง', () => {
+    expect(trackRowToPut({ vin: 'V', site: 'B', seq: 2, seqSite: 'A', cells: {} }).seq).toBeNull()
+  })
+  it('รถที่แอปย้ายออกจากยาร์ด A → แถวปลายทางบอก close_from = A (ยาร์ดอื่นไม่บอก)', () => {
+    noteMoveFrom('MV', 'A', 'B')
+    expect(trackRowToPut({ vin: 'MV', site: 'B', cells: {} }).close_from).toBe('A')
+    expect(trackRowToPut({ vin: 'MV', site: 'C', cells: {} }).close_from).toBeUndefined()
   })
   it('แถวรอบ → ระเบียนปิด (Gate-out, seq = round, close_only)', () => {
     const p = visitToPut({ id: 'V#3', vin: 'V', round: 3, site: 'A', cells: { 'Car Status': 'In Yard' }, history: [], closedAt: 5, gateOutAt: 7, updatedAt: 9 })
@@ -79,5 +93,18 @@ describe('yardOutOfScope — แถวที่ไม่ใช่ของยา
   })
   it('ดึงเต็ม: แถวที่คลาวด์ไม่ส่งมา (ออกเกิน 48 ชม.) ทิ้งด้วย', () => {
     expect(yardOutOfScope(rows, new Set(['here']), 'A', 100, () => false).sort()).toEqual(['aged', 'failed', 'moved'])
+  })
+})
+
+describe('yardLocalCount — นับในขอบเขตเดียวกับคลาวด์', () => {
+  it('ไม่นับยาร์ดอื่น และรถที่ออกเกิน 48 ชม.', () => {
+    const now = 1_000_000_000_000
+    const rows: Record<string, TrackRow> = {
+      a: { vin: 'a', site: 'A', cells: { 'Car Status': 'In Yard' } },
+      b: { vin: 'b', site: 'A', cells: { 'Car Status': 'Gate-out', 'Car Status Set At': String(now - 3600_000) } },
+      c: { vin: 'c', site: 'A', cells: { 'Car Status': 'Gate-out', 'Car Status Set At': String(now - 72 * 3600_000) } },
+      d: { vin: 'd', site: 'B', cells: {} },
+    }
+    expect(yardLocalCount(rows, 'A', now)).toBe(2)
   })
 })

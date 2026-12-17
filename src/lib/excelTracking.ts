@@ -48,6 +48,8 @@ export interface TrackRow {
   visitId?: string
   /** โหมด yard_cars: รอบที่ของระเบียนนี้ (คีย์ site, vin, seq) — โหมดเดิมไม่ใช้ ไม่ถูกส่งขึ้น tracking_rows */
   seq?: number
+  /** ยาร์ดที่ seq ข้างบนเป็นของ — แถวที่เปลี่ยนยาร์ดโดยไม่ปิดรอบ ห้ามพา seq ของยาร์ดเดิมไปเขียนยาร์ดใหม่ */
+  seqSite?: string
 }
 
 /** One defect/NG record from the Defect-Yard / Defect-Factory sheets. */

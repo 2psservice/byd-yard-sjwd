@@ -83,19 +83,22 @@ begin
 end $$;
 
 -- ── 1c) yard_cars_put — ทางเขียนเดียวของแอป (แถวที่ไม่รู้ seq หาระเบียนเป้าหมายให้) ───────────────────
--- แต่ละแถว: {site_id, vin, seq?, cells, history, car_status?, updated_at?, deleted_at?}
+-- แต่ละแถว: {site_id, vin, seq?, cells, history, car_status?, updated_at?, deleted_at?, close_from?, force?, close_only?}
 --   มี seq                 → เขียนระเบียนนั้นตรง ๆ (ย้ายยาร์ด/ปิดรอบ แอปรู้เลขรอบ)
 --   ไม่มี seq              → ระเบียนเปิดของ (ยาร์ด, VIN) › ถ้าแถวเป็น Gate-out ใช้ระเบียนล่าสุดของยาร์ดนั้น ›
 --                            ไม่มีเลย = ระเบียนใหม่ seq = รอบสูงสุดของ VIN + 1
---   seq ต่ำกว่าระเบียนเปิดของยาร์ดเดียวกัน (สำเนารอบเก่า) และไม่ใช่ Gate-out → ข้าม (คืน seq = null)
---   ระเบียนเปิด seq ใหม่ที่ยาร์ดเดิม → ปิดระเบียนเปิดรอบก่อนของยาร์ดนั้น
---   ระเบียนที่จะ "เข้าลาน" → ปิดระเบียนเข้าลานของยาร์ดอื่นที่ค้างอยู่ก่อน (ช่อง Car Status = Gate-out)
---                            แบบเดียวกับแถวเดียวที่ย้ายยาร์ดในโหมดเดิม — ไม่ต้องพึ่งลำดับการส่งของเครื่อง
 --   close_only (ปิดรอบ)    → ระเบียนที่ปิดแล้วไม่ถูกทับ (คืน seq ตามปกติ = ถือว่าถึงแล้ว)
---   แถวไม่มี site_id       → ข้าม (คืน seq = null ให้แอปรู้)
+--   seq ต่ำกว่าระเบียนเปิดของยาร์ดเดียวกัน (สำเนารอบเก่า) และไม่ใช่ Gate-out → ข้าม reason 'stale_round'
+--   ระเบียนเปิด seq ใหม่ที่ยาร์ดเดิม → ปิดระเบียนเปิดรอบก่อนของยาร์ดนั้น
+--   close_from = ยาร์ดต้นทาง (แอปย้ายรถเอง) → ปิดระเบียนเปิดของยาร์ดนั้นก่อน
+--   ระเบียนที่จะ "เข้าลาน" ขณะรถยังอยู่ในลานอื่น (ไม่ใช่ close_from) → ไม่เขียน reason 'arrived_elsewhere'
+--                            (ข้อตัดสินใจ 6.4: Gate-in ก่อนต้นทางออก = ปฏิเสธ) · force = แอดมินบังคับ ปิดยาร์ดอื่นให้
+--   แถวไม่มี site_id       → ข้าม reason 'no_site'
+--   ชน unique ของแถวใด (เครื่องอื่นเขียนแข่ง) → แถวนั้นข้าม reason 'conflict' แถวอื่นในชุดยังเขียนต่อ
 -- security invoker: RLS ของตารางใช้ตามปกติ
+drop function if exists public.yard_cars_put(jsonb);
 create or replace function public.yard_cars_put(rows jsonb)
-returns table(site_id text, vin text, seq integer)
+returns table(site_id text, vin text, seq integer, reason text)
 language plpgsql security invoker as $$
 declare
   r        jsonb;
@@ -104,12 +107,15 @@ declare
   q        integer;
   st       text;
   arriving boolean;
+  closing  jsonb := jsonb_build_object('Car Status', 'Gate-out',
+                      'Car Status Set At', (extract(epoch from now()) * 1000)::bigint::text);
 begin
   for r in select * from jsonb_array_elements(rows) loop
     s := nullif(r->>'site_id', '');
     v := r->>'vin';
+    site_id := s; vin := v; seq := null; reason := null;
     if s is null or coalesce(v, '') = '' then
-      site_id := s; vin := v; seq := null; return next; continue;
+      reason := 'no_site'; return next; continue;
     end if;
     st := coalesce(nullif(trim(r->'cells'->>'Car Status'), ''), nullif(trim(r->>'car_status'), ''), 'Pre Gate-in');
     q := (r->>'seq')::integer;
@@ -124,43 +130,49 @@ begin
       select coalesce(max(y.seq), 0) + 1 into q from public.yard_cars y where y.vin = v;
     end if;
 
-    -- ปิดรอบ (close_only): ระเบียนที่ปิดไปแล้วคือบันทึกจริงของครั้งที่รถออก — ไม่ปิดซ้ำทับ (เหมือน visits insert-if-absent)
-    if (r->>'close_only')::boolean and exists (select 1 from public.yard_cars y where y.site_id = s and y.vin = v and y.seq = q
-                                                and y.departed_at is not null) then
-      site_id := s; vin := v; seq := q; return next; continue;
+    if coalesce((r->>'close_only')::boolean, false) and exists (
+         select 1 from public.yard_cars y where y.site_id = s and y.vin = v and y.seq = q and y.departed_at is not null) then
+      seq := q; return next; continue;
     end if;
-    -- เครื่องที่ค้างสำเนารอบเก่า (seq ต่ำกว่าระเบียนเปิดของยาร์ดนี้) ห้ามเปิดรอบเก่ากลับมา — ข้าม (คืน seq ว่าง)
     if st <> 'Gate-out' and exists (select 1 from public.yard_cars y where y.site_id = s and y.vin = v and y.seq > q
                                      and y.departed_at is null and y.deleted_at is null) then
-      site_id := s; vin := v; seq := null; return next; continue;
-    end if;
-    -- รอบใหม่ที่ยาร์ดเดิม (ปิดรอบแล้วเปิดรอบถัดไป): ปิดระเบียนเปิดรอบก่อนของยาร์ดนี้ ไม่ต้องรอแถวรอบถึงก่อน
-    if st <> 'Gate-out' and (r->>'deleted_at') is null then
-      update public.yard_cars y
-         set cells = y.cells || jsonb_build_object('Car Status', 'Gate-out',
-                                  'Car Status Set At', (extract(epoch from now()) * 1000)::bigint::text),
-             departed_at = now(), updated_at = now()
-       where y.site_id = s and y.vin = v and y.seq < q and y.departed_at is null and y.deleted_at is null;
+      reason := 'stale_round'; return next; continue;
     end if;
 
     arriving := st not in ('Gate-out', 'Pre Gate-in') and (r->>'deleted_at') is null;
-    if arriving then
-      update public.yard_cars y
-         set cells = y.cells || jsonb_build_object('Car Status', 'Gate-out',
-                                  'Car Status Set At', (extract(epoch from now()) * 1000)::bigint::text),
-             departed_at = now(), updated_at = now()
-       where y.vin = v and y.site_id <> s
-         and y.arrived_at is not null and y.departed_at is null and y.deleted_at is null;
+    if arriving and not coalesce((r->>'force')::boolean, false) and exists (
+         select 1 from public.yard_cars y where y.vin = v and y.site_id <> s
+            and y.site_id is distinct from nullif(r->>'close_from', '')
+            and y.arrived_at is not null and y.departed_at is null and y.deleted_at is null) then
+      reason := 'arrived_elsewhere'; return next; continue;
     end if;
 
-    insert into public.yard_cars as y (site_id, vin, seq, cells, history, car_status, updated_at, deleted_at)
-    values (s, v, q,
-            coalesce(r->'cells', '{}'::jsonb), coalesce(r->'history', '[]'::jsonb), st,
-            coalesce((r->>'updated_at')::timestamptz, now()), (r->>'deleted_at')::timestamptz)
-    on conflict on constraint yard_cars_pkey do update
-       set cells = excluded.cells, history = excluded.history, car_status = excluded.car_status,
-           updated_at = excluded.updated_at, deleted_at = excluded.deleted_at;
-    site_id := s; vin := v; seq := q; return next;
+    begin
+      -- ยาร์ดต้นทางที่แอปย้ายรถออกมา (หรือทุกยาร์ดเมื่อแอดมินบังคับ)
+      if nullif(r->>'close_from', '') is not null or (arriving and coalesce((r->>'force')::boolean, false)) then
+        update public.yard_cars y set cells = y.cells || closing, departed_at = now(), updated_at = now()
+         where y.vin = v and y.site_id <> s
+           and (y.site_id = nullif(r->>'close_from', '') or coalesce((r->>'force')::boolean, false))
+           and y.departed_at is null and y.deleted_at is null;
+      end if;
+      -- รอบใหม่ที่ยาร์ดเดิม: ปิดระเบียนเปิดรอบก่อนของยาร์ดนี้
+      if st <> 'Gate-out' and (r->>'deleted_at') is null then
+        update public.yard_cars y set cells = y.cells || closing, departed_at = now(), updated_at = now()
+         where y.site_id = s and y.vin = v and y.seq < q and y.departed_at is null and y.deleted_at is null;
+      end if;
+
+      insert into public.yard_cars as y (site_id, vin, seq, cells, history, car_status, updated_at, deleted_at)
+      values (s, v, q,
+              coalesce(r->'cells', '{}'::jsonb), coalesce(r->'history', '[]'::jsonb), st,
+              coalesce((r->>'updated_at')::timestamptz, now()), (r->>'deleted_at')::timestamptz)
+      on conflict on constraint yard_cars_pkey do update
+         set cells = excluded.cells, history = excluded.history, car_status = excluded.car_status,
+             updated_at = excluded.updated_at, deleted_at = excluded.deleted_at;
+      seq := q;
+    exception when unique_violation then
+      reason := 'conflict';
+    end;
+    return next;
   end loop;
 end $$;
 grant execute on function public.yard_cars_put(jsonb) to anon, authenticated;

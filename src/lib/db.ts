@@ -155,7 +155,7 @@ export function carsRealtimeTarget(siteId: string | null): { table: string; filt
   if (carsYard()) return { table: yc.YARD_CARS, filter: siteId ? `site_id=eq.${siteId}` : undefined }
   return { table: 'tracking_rows', filter: siteId ? `site=eq.${siteId}` : undefined }
 }
-export { knownSeq, shouldApplyYardCar, yardCarToTrackRow } from './yardCarsDb'
+export { knownSeq, shouldApplyYardCar, yardCarToTrackRow, noteMoveFrom, yardLocalCount } from './yardCarsDb'
 
 /** สวิตช์จากคลาวด์: null = ยังไม่ได้ตั้ง (ใช้ 'tracking') · undefined = อ่านไม่ได้ (ออฟไลน์/ล้ม) */
 export async function fetchCarsModeFlag(): Promise<CarsMode | null | undefined> {
@@ -1617,7 +1617,7 @@ export async function insertTrackingRowsIfAbsent(rows: TrackRow[]): Promise<Set<
     // "ยังไม่มี" = VIN นี้ไม่มีระเบียนที่ยาร์ดไหนเลย (ความหมายเดียวกับแถวเดียวต่อ VIN ของโหมดเดิม)
     const have = await yc.existingVins(rows.map((r) => r.vin))
     const fresh = rows.filter((r) => !have.has(r.vin))
-    const skipped = new Set(await yc.putYardCars(fresh.map(yc.trackRowToPut)))
+    const skipped = new Set((await yc.putYardCars(fresh.map(yc.trackRowToPut))).map((x) => x.vin))
     for (const r of fresh) if (!skipped.has(r.vin)) inserted.add(r.vin)
     return inserted
   }
@@ -1926,8 +1926,8 @@ export async function insertVisitsIfAbsent(visits: Visit[]): Promise<Set<string>
   // โหมด yard_cars: ปิดระเบียนของรอบนั้น (close_only — ระเบียนที่ปิดแล้วไม่ถูกทับ) · ไม่มียาร์ด = เขียนไม่ได้ ไม่นับว่าถึง
   if (carsYard()) {
     try {
-      const skipped = new Set(await yc.putYardCars(visits.map(yc.visitToPut)))
-      for (const v of visits) if (!skipped.has(v.vin)) inserted.add(v.id)
+      const skipped = new Set((await yc.putYardCars(visits.map(yc.visitToPut))).map((x) => `${x.vin}|${x.site}`))
+      for (const v of visits) if (!skipped.has(`${v.vin}|${v.site ?? null}`)) inserted.add(v.id)
       return inserted
     } catch { return null }
   }
@@ -1952,9 +1952,9 @@ export async function insertVisitsIfAbsent(visits: Visit[]): Promise<Set<string>
 }
 
 /** true = landed · false = failed (caller keeps a tombstone-free local delete; the next load re-pulls the cloud copy) */
-export async function deleteVisits(ids: string[]): Promise<boolean> {
+export async function deleteVisits(ids: string[], siteOf: (id: string) => string | undefined = () => undefined): Promise<boolean> {
   if (!isConfigured() || !ids.length) return true
-  if (carsYard()) return yc.tombstoneVisits(ids, () => undefined)
+  if (carsYard()) return yc.tombstoneVisits(ids, siteOf)
   for (let i = 0; i < ids.length; i += 200) {
     const { error } = await supabase.from('visits').delete().in('id', ids.slice(i, i + 200))
     if (error) { console.error('[db] deleteVisits', error); return false }

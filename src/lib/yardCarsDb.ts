@@ -13,6 +13,7 @@ import { supabase, isConfigured } from './supabase'
 import type { TrackRow } from './excelTracking'
 import type { Visit } from './visits'
 import { TRIPS_CELL } from './tripHistory'
+import { deriveCarStatus } from './carStatus'
 
 export const YARD_CARS = 'yard_cars'
 /** รถที่ออกจากยาร์ดภายในช่วงนี้ยังโหลดมาด้วย (สรุปวันนี้ · รถรอ Pre Gate-out เมื่อวาน · แก้ข้อมูลรถที่เพิ่งออก) */
@@ -44,6 +45,7 @@ export function yardCarToTrackRow(r: YardCarRow): TrackRow {
     history: r.history ?? undefined,
     deletedAt: ms(r.deleted_at),
     seq: r.seq,
+    seqSite: r.site_id,
   }
 }
 
@@ -70,13 +72,25 @@ function stripTrips(cells: Record<string, string>): Record<string, string> {
   return out
 }
 
-/** แถวของแอป → payload ของ yard_cars_put (ไม่มี site = ข้าม — RPC คืน seq ว่าง) */
+/** แอปย้ายรถออกจากยาร์ด (ปิดรอบ) — แถวที่ส่งไปยาร์ดปลายทางบอก RPC ให้ปิดระเบียนของยาร์ดต้นทาง (close_from) */
+const moveFrom = new Map<string, { from: string; to: string }>()
+export function noteMoveFrom(vin: string, from: string | undefined, to: string | undefined): void {
+  if (from && to && from !== to) moveFrom.set(vin, { from, to })
+}
+
+/** แถวของแอป → payload ของ yard_cars_put (ไม่มี site = ข้าม — RPC คืน reason no_site)
+ *  car_status = สถานะที่แอปคำนวณ (deriveCarStatus) — ช่อง Car Status ว่างไม่ได้แปลว่า Pre Gate-in
+ *  seq ส่งเฉพาะเมื่อเป็นเลขรอบของยาร์ดเดียวกับแถว (seqSite) — ไม่งั้นให้ RPC หาเอง */
 export function trackRowToPut(r: TrackRow): Record<string, unknown> {
+  const cells = stripTrips(r.cells ?? {})
+  const mv = moveFrom.get(r.vin)
   return {
     site_id: r.site ?? null,
     vin: r.vin,
-    seq: r.seq ?? null,
-    cells: stripTrips(r.cells ?? {}),
+    seq: r.seq != null && r.seqSite === r.site ? r.seq : null,
+    car_status: deriveCarStatus(cells),
+    ...(mv && mv.to === r.site ? { close_from: mv.from } : {}),
+    cells,
     history: r.history ?? [],
     updated_at: new Date(r.updatedAt ?? Date.now()).toISOString(),
     deleted_at: r.deletedAt ? new Date(r.deletedAt).toISOString() : null,
@@ -99,10 +113,12 @@ export function visitToPut(v: Visit): Record<string, unknown> {
 }
 
 const sleep = (t: number) => new Promise((r) => setTimeout(r, t))
+/** ข้อผิดพลาดที่ลองซ้ำก็ได้ผลเดิม (ชน unique / ข้อความจากฐานข้อมูล / ตัวกันแอปเก่า) — ไม่ลองซ้ำ */
+const DETERMINISTIC = new Set(['23505', 'P0001', '22P02', '42883', '42P01', '42703'])
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function retry(fn: () => PromiseLike<any>, attempts = 3): Promise<{ data: any; error: any }> {
   let res = await fn()
-  for (let i = 1; i < attempts && res.error; i++) { await sleep(400 * i); res = await fn() }
+  for (let i = 1; i < attempts && res.error && !DETERMINISTIC.has(res.error?.code); i++) { await sleep(400 * i); res = await fn() }
   return res
 }
 
@@ -113,18 +129,26 @@ function noteSeq(rows: { site_id: string | null; vin: string; seq: number | null
   for (const r of rows) if (r.site_id && r.seq != null) seqSeen.set(`${r.site_id}|${r.vin}`, r.seq)
 }
 
-/** เขียนผ่าน yard_cars_put ทีละ 200 · ล้มเหลว = โยน (ผู้เรียกเก็บไว้ส่งใหม่แบบเดิม) · คืนแถวที่ข้าม (ไม่มียาร์ด) */
-export async function putYardCars(payload: Record<string, unknown>[]): Promise<string[]> {
-  const skipped: string[] = []
+export interface PutSkip { vin: string; site: string | null; reason: string }
+/**
+ * เขียนผ่าน yard_cars_put ทีละ 200 · คำขอล้ม (เครือข่าย/ฐานข้อมูล) = โยน (ผู้เรียกเก็บไว้ส่งใหม่แบบเดิม)
+ * คืนแถวที่ RPC ไม่เขียน พร้อมเหตุผล (no_site / stale_round / arrived_elsewhere / conflict) — แถวอื่นในชุดเขียนแล้ว
+ * แถวพวกนี้ไม่ถูกส่งซ้ำอัตโนมัติ: ส่งซ้ำก็ได้ผลเดิม (ดู DETERMINISTIC)
+ */
+export async function putYardCars(payload: Record<string, unknown>[]): Promise<PutSkip[]> {
+  const skipped: PutSkip[] = []
   if (!isConfigured() || !payload.length) return skipped
   for (let i = 0; i < payload.length; i += 200) {
     const { data, error } = await retry(() => supabase.rpc('yard_cars_put', { rows: payload.slice(i, i + 200) }))
     if (error) { console.error('[db] yard_cars_put', error); throw error }
-    const got = (data ?? []) as { site_id: string | null; vin: string; seq: number | null }[]
+    const got = (data ?? []) as { site_id: string | null; vin: string; seq: number | null; reason: string | null }[]
     noteSeq(got)
-    for (const r of got) if (r.seq == null) skipped.push(r.vin)
+    for (const r of got) {
+      if (r.seq == null) skipped.push({ vin: r.vin, site: r.site_id, reason: r.reason ?? 'unknown' })
+      else { const mv = moveFrom.get(r.vin); if (mv && mv.to === r.site_id) moveFrom.delete(r.vin) }
+    }
   }
-  if (skipped.length) console.error('[db] yard_cars_put skipped — no yard', skipped.length, skipped.slice(0, 5))
+  if (skipped.length) console.error('[db] yard_cars_put not written', skipped.length, skipped.slice(0, 5))
   return skipped
 }
 
@@ -284,8 +308,10 @@ export async function tombstoneVisits(ids: string[], siteOf: (id: string) => str
     const m = /^(.*)#(\d+)$/.exec(id)
     if (!m) continue
     let q: any = supabase.from(YARD_CARS).update({ deleted_at: nowIso, updated_at: nowIso }).eq('vin', m[1]).eq('seq', Number(m[2])).not('departed_at', 'is', null)
+    // seq ซ้ำข้ามยาร์ดได้ (Pre Gate-in ของ shuttle หลายยาร์ดในรอบเดียว) — ไม่รู้ยาร์ด = ไม่ลบ
     const site = siteOf(id)
-    if (site) q = q.eq('site_id', site)
+    if (!site) { console.error('[db] yard_cars tombstone visit — no yard', id); continue }
+    q = q.eq('site_id', site)
     const { error } = await q
     if (error) { console.error('[db] yard_cars tombstone visit', error); return false }
   }
@@ -320,4 +346,19 @@ export function yardOutOfScope(
     if (r.site !== siteId || (cloudVins && !cloudVins.has(vin))) out.push(vin)
   }
   return out
+}
+
+/** จำนวนแถวในเครื่องที่อยู่ในขอบเขตเดียวกับ countSiteCars (ยาร์ดนี้ · เปิด หรือออกไม่เกิน 48 ชม.) — ใช้เทียบหาสำเนาขาด */
+export function yardLocalCount(local: Record<string, TrackRow>, siteId: string, now = Date.now()): number {
+  let n = 0
+  for (const vin in local) {
+    const r = local[vin]
+    if (r.site !== siteId) continue
+    if ((r.cells['Car Status'] ?? '').trim() === 'Gate-out') {
+      const at = Number((r.cells['Car Status Set At'] ?? '').trim())
+      if (at > 0 && now - at > RECENT_DEPARTED_MS) continue
+    }
+    n++
+  }
+  return n
 }
