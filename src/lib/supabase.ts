@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { deviceId } from './heartbeat'
+import { REHEARSING, rehearsalFetch } from './rehearse'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -29,7 +30,7 @@ export const supabase = createClient(
   SUPABASE_URL ?? 'https://placeholder.supabase.co',
   SUPABASE_ANON_KEY ?? 'placeholder-key',
   {
-    global: { headers: buildHeaders() },
+    global: { headers: buildHeaders(), ...(REHEARSING ? { fetch: rehearsalFetch } : {}) },
     auth: { persistSession: false },
     realtime: { params: { eventsPerSecond: 20 } },
   },
