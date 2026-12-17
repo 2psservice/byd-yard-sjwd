@@ -1569,10 +1569,11 @@ export async function countTrackingRowsForSite(site: { id: string; name?: string
   } catch { return null }
 }
 
-/** บันทึก/อัปเดตรายการรถ (batch ทีละ 500 แถว) */
-export async function upsertTrackingRows(rows: TrackRow[]): Promise<void> {
-  if (carsYard()) { if (rows.length) await yc.putYardCars(rows.map(yc.trackRowToPut)); return }
-  if (!isConfigured() || !rows.length) return
+/** บันทึก/อัปเดตรายการรถ (batch ทีละ 500 แถว) · คืนแถวที่ฐานข้อมูลไม่รับ (โหมด yard_cars เท่านั้น — โหมดเดิมคืน []) */
+export type PutSkip = yc.PutSkip
+export async function upsertTrackingRows(rows: TrackRow[]): Promise<PutSkip[]> {
+  if (carsYard()) return rows.length ? yc.putYardCars(rows.map(yc.trackRowToPut)) : []
+  if (!isConfigured() || !rows.length) return []
   const CHUNK = 500
   for (let i = 0; i < rows.length; i += CHUNK) {
     const slice = rows.slice(i, i + CHUNK)
@@ -1603,6 +1604,7 @@ export async function upsertTrackingRows(rows: TrackRow[]): Promise<void> {
     }
     if (error) { console.error('[db] upsertTrackingRows chunk', i, error); throw error }
   }
+  return []
 }
 
 /**

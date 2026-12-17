@@ -2284,12 +2284,16 @@ const sameYardName = (a?: string, b?: string) => (a ?? '').trim().toLowerCase().
  */
 const remoteRows = new Map<string, TrackRow>()
 let remoteBusy = false
+let remoteSite: string | null = null
+/** เลขรุ่นของแคช — หน้าจอที่อ่าน remoteRowOf เลือกค่านี้ไว้ จะได้วาดใหม่เมื่อแคชเติม */
+export const useRemoteRowsVersion = create<{ v: number }>()(() => ({ v: 0 }))
 /** ระเบียนปัจจุบันของรถจากคลาวด์ (โหมด yard_cars) — undefined = ไม่รู้ */
 export const remoteRowOf = (vin: string): TrackRow | undefined => remoteRows.get(vin)
 export async function refreshRemoteRows(): Promise<void> {
   if (db.getCarsMode() !== 'yard_cars' || remoteBusy) return
   const rows = useTracking.getState().rows
   const here = useYard.getState().currentSite
+  if (here !== remoteSite) { remoteRows.clear(); remoteSite = here } // เปลี่ยนยาร์ด = แคชของยาร์ดเดิมใช้ไม่ได้
   const vins = new Set<string>()
   for (const q of useOps.getState().queues) {
     if (isSelfDriveQueue(q)) {
@@ -2305,10 +2309,13 @@ export async function refreshRemoteRows(): Promise<void> {
   remoteBusy = true
   try {
     const got = await db.fetchTrackingCellsByVins([...vins].slice(0, 2000))
-    if (got) for (const r of got) remoteRows.set(r.vin, { vin: r.vin, site: r.site ?? undefined, cells: r.cells })
+    if (got?.length) {
+      for (const r of got) remoteRows.set(r.vin, { vin: r.vin, site: r.site ?? undefined, cells: r.cells })
+      useRemoteRowsVersion.setState((s) => ({ v: s.v + 1 }))
+    }
   } finally { remoteBusy = false }
 }
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && import.meta.env.MODE !== 'test') {
   setTimeout(() => { void refreshRemoteRows() }, 15_000)
   setInterval(() => { void refreshRemoteRows() }, 120_000)
 }

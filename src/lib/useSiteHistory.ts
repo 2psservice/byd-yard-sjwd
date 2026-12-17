@@ -14,22 +14,22 @@ const countCache = new Map<string, { at: number; n: number | null }>()
 const DAY = 24 * 3600_000
 
 /** ระเบียนปิดของยาร์ด siteId ที่ออกตั้งแต่ sinceMs (ปัดลงเป็นต้นวัน) — ไม่ถามถ้าช่วงนั้นอยู่ใน 48 ชม. ที่เครื่องถืออยู่ */
-export function useSiteHistoryRows(siteId: string | null, sinceMs: number | null): { rows: TrackRow[]; loading: boolean } {
+export function useSiteHistoryRows(siteId: string | null, sinceMs: number | null, withHistory = false): { rows: TrackRow[]; loading: boolean } {
   const [state, setState] = useState<{ rows: TrackRow[]; loading: boolean }>({ rows: [], loading: false })
   const since = sinceMs == null ? null : Math.floor(sinceMs / DAY) * DAY
   useEffect(() => {
     const need = db.getCarsMode() === 'yard_cars' && !!siteId && since != null && since < Date.now() - RECENT_DEPARTED_MS
     if (!need) { setState({ rows: [], loading: false }); return }
-    const key = `${siteId}|${since}`
+    const key = `${siteId}|${since}|${withHistory ? 'h' : ''}`
     const hit = rowsCache.get(key)
     if (hit && Date.now() - hit.at < TTL_MS) { setState({ rows: hit.rows, loading: false }); return }
     let alive = true
     setState((s) => ({ rows: s.rows, loading: true }))
-    fetchSiteClosedCars(siteId!, since!)
+    fetchSiteClosedCars(siteId!, since!, withHistory)
       .then((rows) => { rowsCache.set(key, { at: Date.now(), rows }); if (alive) setState({ rows, loading: false }) })
       .catch(() => { if (alive) setState((s) => ({ rows: s.rows, loading: false })) })
     return () => { alive = false }
-  }, [siteId, since])
+  }, [siteId, since, withHistory])
   return state
 }
 

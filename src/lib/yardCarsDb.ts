@@ -367,10 +367,12 @@ export function yardLocalCount(local: Record<string, TrackRow>, siteId: string, 
  * รายงานย้อนหลัง: ระเบียนปิดของยาร์ดนี้ที่ออกตั้งแต่ sinceMs (เครื่องถือแค่ 48 ชม.) — keyset (vin, seq)
  * ระเบียนปิดหลายรอบของ VIN เดียวได้ทุกรอบ (ผู้เรียกเลือกเอง) · ล้มเหลว = โยน
  */
-export async function fetchSiteClosedCars(siteId: string, sinceMs: number): Promise<TrackRow[]> {
+export async function fetchSiteClosedCars(siteId: string, sinceMs: number, withHistory = false): Promise<TrackRow[]> {
   if (!isConfigured()) return []
   const since = new Date(sinceMs).toISOString()
-  const rows = await keysetPull((q) => q.eq('site_id', siteId).is('deleted_at', null).gte('departed_at', since))
+  // ประวัติ (history) หนักที่สุดของแถว — รายงานจำนวน/รายการรถไม่ใช้ ดึงเฉพาะเมื่อขอ
+  const cols = withHistory ? COLS : COLS.replace(' history,', '')
+  const rows = await keysetPull((q) => q.eq('site_id', siteId).is('deleted_at', null).gte('departed_at', since), undefined, cols)
   return rows.map(yardCarToTrackRow)
 }
 

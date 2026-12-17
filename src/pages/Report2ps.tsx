@@ -176,7 +176,7 @@ export function Report2ps() {
   // โหมด yard_cars: เครื่องถือแถวของยาร์ดนี้อย่างเดียว (รถที่ออกเกิน 48 ชม. ไม่อยู่) — ดึงระเบียนปิดของยาร์ดนี้
   // ตั้งแต่วันเริ่มที่เลือก (ไม่เลือก = 90 วันล่าสุด ไม่ดึงประวัติทั้งยาร์ดทุกครั้งที่เปิดหน้า) · โหมดเดิมได้ []
   const yardMode = getCarsMode() === 'yard_cars'
-  const hist = useSiteHistoryRows(currentSite, from ? dayStart(from) : Date.now() - 90 * 24 * 3600_000)
+  const hist = useSiteHistoryRows(currentSite, from ? dayStart(from) : Date.now() - 90 * 24 * 3600_000, true) // เหตุการณ์สถานีอ่านประวัติของแถว
   const rows = useMemo(() => mergeHistory(rowsForSite(allRows, currentSite, sites), hist.rows), [allRows, hist.rows, currentSite, sites])
   const rowByVin = useMemo(() => new Map(rows.map((r) => [r.vin, r])), [rows])
   // แถวหลักเป็นตัวตัดสินยาร์ดของรถ · unit ที่ไม่มีแถวหลักเลย (ของเก่า/กำพร้า)

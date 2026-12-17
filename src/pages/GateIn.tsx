@@ -3,7 +3,7 @@ import { ScanLine, LogOut, ChevronDown, ChevronRight, CheckCircle2, Clock, Calen
 import { useYard, useUnits } from '../store/useYard'
 import { PageHead, cx } from '../components/ui'
 import { useTracking, useTrackingRows } from '../store/useTracking'
-import { useActiveQueues, useOps, queueProgress, isSequenceQueue, isQueueComplete, isPreGateInQueue, gateInArrived, gateInPendingItems, remoteRowOf } from '../store/useOps'
+import { useActiveQueues, useOps, queueProgress, isSequenceQueue, isQueueComplete, isPreGateInQueue, gateInArrived, gateInPendingItems, remoteRowOf, useRemoteRowsVersion } from '../store/useOps'
 import type { WorkQueue } from '../store/useOps'
 import { deriveCarStatus, CAR_STATUS_META } from '../lib/carStatus'
 import { rowInSite } from '../lib/siteScope'
@@ -628,6 +628,7 @@ function PreGateInQueues({ filterDate }: { filterDate: string | null }) {
   const [moving, setMoving] = useState<{ fromId: string; vin: string } | null>(null)
   const [editingVins, setEditingVins] = useState<string | null>(null)
   const longPress = useRef<number | null>(null)
+  const remoteV = useRemoteRowsVersion((s) => s.v)
   const modelByVin = useMemo(() => {
     const m = new Map<string, string>()
     for (const r of rows) m.set(r.vin, r.cells['Model name'] || r.cells['Model'] || '')
@@ -638,7 +639,7 @@ function PreGateInQueues({ filterDate }: { filterDate: string | null }) {
       if (r) m.set(i.vin, r.cells['Model name'] || r.cells['Model'] || '')
     }
     return m
-  }, [rows, all])
+  }, [rows, all, remoteV]) // eslint-disable-line react-hooks/exhaustive-deps
   // inspector fallback: auto-reconciled gate-ins don't set the item's doneBy, but
   // doTrackingGateIn stamps the operator into the 'Gate In Inspector' cell.
   const inspectorByVin = useMemo(() => {

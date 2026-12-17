@@ -144,10 +144,60 @@ const pushQueue = createKeyedQueue()
 /** Fire-and-forget row push that REMEMBERS failures for syncCloud to retry. */
 function pushRows(rows: TrackRow[]): void {
   if (!rows.length) return
-  pushQueue(rows.map((r) => r.vin), async () => db.upsertTrackingRows(await mergeBeforePush(rows)))
-    .then(() => { for (const r of rows) failedPush.delete(r.vin) })
+  let skips: db.PutSkip[] = []
+  pushQueue(rows.map((r) => r.vin), async () => { skips = (await db.upsertTrackingRows(await mergeBeforePush(rows))) ?? [] })
+    .then(() => {
+      for (const r of rows) failedPush.delete(r.vin)
+      if (skips.length) void handleRefusedWrites(rows, skips)
+    })
     .catch(() => { for (const r of rows) failedPush.add(r.vin) })
   pushSharedCells(rows)
+}
+
+/** ข้อความภาษาไทยของเหตุที่ฐานข้อมูลไม่รับแถว (yard_cars_put) */
+export function refusedReasonText(reason: string, yardName?: string): string {
+  switch (reason) {
+    case 'arrived_elsewhere': return `รถยังอยู่ในลาน${yardName ? ` ${yardName}` : 'อื่น'} — ต้องยิง Gate-out ที่ลานนั้นก่อน (หรือให้แอดมินบังคับรับ)`
+    case 'stale_round': return 'ข้อมูลในเครื่องเป็นรอบเก่าของรถคันนี้'
+    case 'conflict': return 'มีเครื่องอื่นบันทึกรถคันนี้พร้อมกัน'
+    case 'no_site': return 'ไม่รู้ว่ารถคันนี้เป็นของลานไหน'
+    default: return 'ฐานข้อมูลไม่รับ'
+  }
+}
+
+/**
+ * โหมด yard_cars: แถวที่ฐานข้อมูลไม่รับ (ส่งซ้ำก็ได้ผลเดิม) ห้ามเงียบ — เครื่องนี้จะเห็นรถเข้าลาน/จอดแล้ว
+ * ทั้งที่ไม่มีเครื่องไหนเห็น (อาการเดียวกับ "ยิงขึ้นผังแต่ไม่ถึงระบบ") → แจ้งคนยิงทันที แล้วแทนฉบับในเครื่อง
+ * ด้วยฉบับคลาวด์ (ถ้ายังไม่ได้แก้ใหม่ระหว่างนั้น) ให้หน้าจอตรงกับที่ระบบมีจริง · ไม่เข้า failedPush (ไม่ส่งซ้ำวน)
+ */
+async function handleRefusedWrites(sent: TrackRow[], skips: db.PutSkip[]): Promise<void> {
+  const { toast, sites } = useYard.getState()
+  const vins = [...new Set(skips.map((x) => x.vin))]
+  let cloud: TrackRow[] = []
+  try { cloud = await db.fetchTrackingRowsByVins(vins) } catch { /* ยังแจ้งได้ — แถวในเครื่องค้างไว้จนซิงก์รอบหน้า */ }
+  const byVin = new Map(cloud.map((r) => [r.vin, r] as const))
+  const first = skips[0]
+  const where = byVin.get(first.vin)?.site
+  const yardName = where ? sites.find((x) => x.id === where)?.name : undefined
+  toast('err', `ไม่ได้บันทึก …${first.vin.slice(-8)}: ${refusedReasonText(first.reason, yardName)}${vins.length > 1 ? ` (และอีก ${vins.length - 1} คัน)` : ''}`)
+  console.error('[sync] refused by database', skips)
+  const sentBy = new Map(sent.map((r) => [r.vin, r] as const))
+  const replaced: TrackRow[] = []
+  const removed: string[] = []
+  useTracking.setState((s) => {
+    const next = { ...s.rows }
+    for (const vin of vins) {
+      const cur = next[vin]
+      if (cur && cur !== sentBy.get(vin) && (cur.updatedAt ?? 0) > (sentBy.get(vin)?.updatedAt ?? 0)) continue // แก้ใหม่ระหว่างนี้
+      const c = byVin.get(vin)
+      if (c && !c.deletedAt) { next[vin] = c; replaced.push(c) }
+      else if (cur) { delete next[vin]; removed.push(vin) }
+    }
+    return replaced.length || removed.length ? { rows: next } : {}
+  })
+  for (const r of replaced) adoptedAt.set(r.vin, Date.now()) // ฉบับยาร์ดอื่น — ให้อยู่ช่วงหนึ่งให้คนเห็นว่าอยู่ไหน
+  if (replaced.length) idbBulkPut(replaced).catch(() => {})
+  if (removed.length) idbDelete(removed).catch(() => {})
 }
 
 /**
@@ -158,7 +208,11 @@ function pushRows(rows: TrackRow[]): void {
 async function mergeBeforePush(rows: TrackRow[]): Promise<TrackRow[]> {
   let cloud: TrackRow[]
   try { cloud = await db.fetchTrackingRowsByVins(rows.map((r) => r.vin)) } catch { return rows }
-  const byVin = new Map(cloud.map((r) => [r.vin, r] as const))
+  // โหมด yard_cars: ฉบับคลาวด์คือ "ระเบียนปัจจุบัน" ของรถ ซึ่งอาจเป็นของยาร์ด/รอบอื่น — รวมได้เฉพาะระเบียนเดียวกัน
+  const yard = db.getCarsMode() === 'yard_cars'
+  const sameRecord = (r: TrackRow, c: TrackRow) => !yard || (c.site === r.site && (r.seq == null || c.seq === r.seq))
+  const sentBy = new Map(rows.map((r) => [r.vin, r] as const))
+  const byVin = new Map(cloud.filter((c) => { const r = sentBy.get(c.vin); return !r || sameRecord(r, c) }).map((r) => [r.vin, r] as const))
   const labelToKey = new Map(useTracking.getState().columns.map((c) => [c.label, c.key] as const))
   const keyOf = (field: string) => labelToKey.get(field) ?? field
   const changed: TrackRow[] = []

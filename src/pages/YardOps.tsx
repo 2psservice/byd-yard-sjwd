@@ -23,7 +23,7 @@ import { overlayInspection } from '../lib/inspectionStatus'
 import { overlayShared } from '../lib/stationChecks'
 import { useSharedChecks } from '../store/useSharedChecks'
 import { isDamaged, deriveCarStatus, hasLeftGate, IN_YARD_STATUSES, CAR_STATUS_META, GATE_OUT_ORIGIN_SITE_KEY, GATE_OUT_ORIGIN_AT_KEY, returningGateOut, fmtGateOutStamp, gateScannedThisRound } from '../lib/carStatus'
-import { useOps, useActiveQueues, useSiteQueues, activeProcess, itemPendingIn, stageOf, isSequenceQueue, isPreGateInQueue, seqStageOf, isQueueComplete, isEmptyQueue, isStationWorkComplete, queueTypeOf, stampStationDate, stationProgress, drivingNow, gateInArrived, gateInPendingItems, isIncomingLotItem, isSelfDriveQueue, selfDriveDest, selfDriveDestName, selfDriveItemState, selfDriveToDrive, selfDriveOffer, remoteRowOf } from '../store/useOps'
+import { useOps, useActiveQueues, useSiteQueues, activeProcess, itemPendingIn, stageOf, isSequenceQueue, isPreGateInQueue, seqStageOf, isQueueComplete, isEmptyQueue, isStationWorkComplete, queueTypeOf, stampStationDate, stationProgress, drivingNow, gateInArrived, gateInPendingItems, isIncomingLotItem, isSelfDriveQueue, selfDriveDest, selfDriveDestName, selfDriveItemState, selfDriveToDrive, selfDriveOffer, remoteRowOf, useRemoteRowsVersion } from '../store/useOps'
 import type { WorkQueue, QueueItem, QueueType, QueueStage } from '../store/useOps'
 import { CarTopView } from '../components/CarTopView'
 import { LogoMark } from '../components/Logo'
@@ -2415,6 +2415,7 @@ function WalkView() {
     for (const u of allUnits) if (walkAroundDamages(u).length > 0) s.add(u.vin)
     return s
   }, [allUnits])
+  const remoteV = useRemoteRowsVersion(s => s.v) // yard_cars: รถที่ยังอยู่ยาร์ดต้นทาง — วาดใหม่เมื่อแคชคลาวด์เติม
   const queueCars = useMemo(() => {
     if (!selectedQueue) return [] as { vin: string; model: string; color: string; grouping: string; location: string; done: boolean; ng: boolean; doneAt?: number; doneBy?: string }[]
     // build lookups once — see the equivalent station queueCars for why
@@ -2439,7 +2440,7 @@ function WalkView() {
         doneBy: i.doneBy ?? row?.cells['Gate In Inspector'] ?? '',
       }
     }).sort((a, b) => Number(a.done) - Number(b.done)) // ยังไม่สแกน ขึ้นก่อน
-  }, [selectedQueue, allTrackingRows, allUnits, ngVins])
+  }, [selectedQueue, allTrackingRows, allUnits, ngVins, remoteV]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const unit = vin ? units.find(u => u.vin === vin) ?? null : null
   // อ่านจากแถวทั้งหมด ไม่ใช่แค่ของยาร์ดนี้ — รถของยาร์ดอื่นที่มาถึงประตูนี้ก็ต้อง

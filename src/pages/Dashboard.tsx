@@ -13,7 +13,7 @@ import { rowsForSite, rowInSite, departedFromSite } from '../lib/siteScope'
 import type { TrackRow } from '../lib/excelTracking'
 import { pct, pos, timeAgo } from '../lib/format'
 import { defectLabel } from '../lib/damageLabel'
-import { useOps, isPreGateInQueue, isQueueComplete, queueProgress, gateInArrived, isIncomingLotItem } from '../store/useOps'
+import { useOps, isPreGateInQueue, isQueueComplete, queueProgress, gateInArrived, isIncomingLotItem, useRemoteRowsVersion } from '../store/useOps'
 import { PageHead, ProgressBar, Stat } from '../components/ui'
 import { YardSummary } from '../components/YardSummary'
 import { STATUS_META } from '../lib/format'
@@ -378,6 +378,7 @@ export function Dashboard() {
   }, [opsQueues, opsClosed, currentSite, trackingRows, dismissedPreGateIn])
   // รถในล็อตรับรถของยาร์ดนี้ที่แถวยังเป็นของยาร์ดอื่น (กำลังย้ายมา ยังไม่ผ่านประตูนี้) — ไม่อยู่ในแถวของยาร์ดนี้
   // ตัวเลข Pre Gate-in ด้านบนจึงไม่เคยนับ ทั้งที่การ์ดล็อตด้านล่างนับว่ายังไม่มาถึง (NYB2 210: ล็อต 107/210 แต่หัวการ์ดขึ้น 107)
+  const remoteV = useRemoteRowsVersion((st) => st.v) // yard_cars: รถที่ยังอยู่ยาร์ดต้นทาง (แคชคลาวด์) — วาดใหม่เมื่อเติม
   const incomingCount = useMemo(() => {
     if (!currentSite) return 0
     const vins = new Set<string>()
@@ -386,7 +387,7 @@ export function Dashboard() {
       for (const i of q.items) if (!dismissedPreGateIn[i.vin] && isIncomingLotItem(i, q)) vins.add(i.vin)
     }
     return vins.size
-  }, [opsQueues, opsClosed, currentSite, dismissedPreGateIn, allTrackingRows, sites]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [opsQueues, opsClosed, currentSite, dismissedPreGateIn, allTrackingRows, sites, remoteV]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const events = useMemo(() => {
     type Ev = { ts: number; vin: string; kind: string; text: string; color: string }
@@ -460,7 +461,9 @@ export function Dashboard() {
   const openGateOut = () => {
     const vins = s.gateOutRows.map((r) => r.vin)
     setView('units') // clears any filter first, so the VIN set goes on after
-    if (vins.length) setUnitVinFilter({ label: `Gate-out · ${vins.length.toLocaleString()} คัน`, vins })
+    // yard_cars: ตัวเลขบนการ์ดนับทั้งหมดจากคลาวด์ แต่เครื่องถือรายคันแค่ 48 ชม. — บอกให้ชัดว่ารายการคือช่วงล่าสุด
+    const recentOnly = closedCount != null && closedCount !== vins.length
+    if (vins.length) setUnitVinFilter({ label: `Gate-out · ${vins.length.toLocaleString()} คัน${recentOnly ? ' (48 ชม. ล่าสุด)' : ''}`, vins })
     else setUnitPreset('gateOut')
   }
   // imported data is row-based (not Unit) → jump to the Unit List, pre-filtered by
