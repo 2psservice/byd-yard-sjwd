@@ -25,12 +25,15 @@
 
 1. แอปรุ่นที่มีโหมด `yard_cars` (สาขา `feat/yard-cars-app`) merge + deploy แล้ว **อย่างน้อย 1 วันทำงาน** และ `app_heartbeats` แสดงว่าทุกเครื่องได้ build นั้น (รวม `functions/api/ev-qr` ที่เขียนตามโหมด)
 2. รัน `supabase-yard-cars.sql` (ไม่กระทบงาน) — ผลสุดท้ายเป็นตารางว่าง = ถูก
-3. **ซ้อมอ่านจริงนอกเวลางาน** (อ่านอย่างเดียว ไม่ต้องหยุดงาน — อ่านทั้งตาราง ~114 MB ห้ามรันเวลางาน):
+3. **ซ้อมใหญ่บนฐานข้อมูลจริง นอกเวลางาน** (ไม่ต้องหยุดงาน ไม่กระทบแอป — ขณะ `cars_mode = tracking` ไม่มีใครอ่าน `yard_cars` และ cutover ล้างแล้วเติมใหม่ทุกครั้ง · อ่านทั้งตาราง ~114 MB ห้ามรันเวลางาน):
    ```
    npx esbuild scripts/migrate-yard-cars.ts --bundle --platform=node --format=esm --target=node20 --outfile=.yard-cars/run.mjs
-   set -a && . ./.env.local && set +a && SUPABASE_URL=$VITE_SUPABASE_URL SUPABASE_ANON_KEY=$VITE_SUPABASE_ANON_KEY node .yard-cars/run.mjs --out yard-cars-dryrun --remap site-2-rayong-yard=site-4-rayong-yard
+   set -a && . ./.env.local && set +a && SUPABASE_URL=$VITE_SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY='<service role key>' node .yard-cars/run.mjs --write --out .yard-cars/dress --remap site-2-rayong-yard=site-4-rayong-yard
    ```
-   ดู `yard-cars-dryrun/summary.json`: `duplicateKeys` / `multiArrived` ต้องเป็น 0 · จดเวลา "อ่าน+คำนวณ" ไว้วางแผนคืนจริง · `unassigned.txt` คือ VIN ที่หายาร์ดไม่เจอ — **คันที่ยังไม่ Gate-out ต้องแก้ป้ายยาร์ดก่อน** (หลังสลับจะไม่อยู่ยาร์ดไหน)
+   แล้วรัน `supabase-yard-cars-cutover.sql` (**ห้ามรัน flip**) → ส่งภาพผลให้ผู้ดูแลระบบ · ได้: เวลาจริงของสคริปต์ (บรรทัด "อ่าน+คำนวณ" และ "เขียน … วิ") และของไฟล์ cutover, ผลจริงของแถว 4 / 7 / 9
+   - แถว 7 (รถไม่รู้ยาร์ดที่ยังไม่ Gate-out): ผู้ดูแลระบบแยกตามกลุ่มจาก `.yard-cars/dress/unassigned.txt` แล้วตัดสินใจทีละกลุ่ม — แก้ป้ายยาร์ด / ยอมรับว่าไม่ย้าย / เลื่อน cutover
+   - แถว 9 (trigger คิดสถานะต่างจากแผน): ต้องเป็น 0 — ไม่ใช่ = ส่งภาพ (วงเล็บบอกสถานะในช่อง)
+   - คืนจริงรันสคริปต์ + cutover ใหม่ทั้งคู่ (แผนต้องสดหลังหยุดสแกน)
 4. ตัดสินใจ `--remap` (ยาร์ดซ้ำที่รวมเป็นยาร์ดเดียว) — ค่าในเอกสารนี้: `site-2-rayong-yard` → `site-4-rayong-yard` (ยืนยัน 16 ธ.ค. ว่าเป็นลานเดียวกัน)
 5. เตรียม **service role key** (Supabase → Project Settings → API) — แอดมินพิมพ์เองในหน้าต่าง Terminal ตอนรัน ห้ามใส่ใน `.env` / repo / แชท
 
@@ -56,7 +59,8 @@ set -a && . ./.env.local && set +a && SUPABASE_URL=$VITE_SUPABASE_URL SUPABASE_S
 
 **T+25 — คัดลอก + ตรวจ:** รัน `supabase-yard-cars-cutover.sql` → **ทุกแถว ok = true**
 - แถว 1–3 ไม่ใช่ 0 = มีคนแก้/เพิ่ม/ลบรถหลังสคริปต์อ่าน → ยืนยันว่าหยุดสแกนจริง แล้วรันขั้น T+15 และไฟล์นี้ใหม่ (รันซ้ำได้)
-- แถว 7 ไม่ใช่ 0 = รถยังอยู่ในยาร์ดแต่หายาร์ดไม่เจอ → **หยุด** ส่งภาพให้ผู้ดูแลระบบ
+- แถว 7 ไม่ใช่ 0 = รถยังอยู่ในยาร์ดแต่หายาร์ดไม่เจอ → ถ้าตรงกับจำนวนที่ตัดสินใจไว้ตอนซ้อมใหญ่ (ยอมรับว่าไม่ย้าย) ไปต่อได้ · ไม่ตรง = **หยุด** ส่งภาพ
+- แถว 9 ไม่ใช่ 0 = **หยุด** ส่งภาพ
 - แถว "ยาร์ด …" เทียบกับภาพ Yard Plan ที่ถ่ายไว้ (In Yard ต้องเท่ากัน)
 
 **T+30 — สลับ:** รัน `supabase-yard-cars-flip.sql` → `switch_mode = yard_cars`, `tracking_locked`, `visits_locked`, `in_realtime` = true ทั้งหมด
@@ -77,10 +81,15 @@ set -a && . ./.env.local && set +a && SUPABASE_URL=$VITE_SUPABASE_URL SUPABASE_S
 
 ## หลังสลับ (ภายใน 1–2 สัปดาห์)
 
-- ลบตารางพัก: `drop table public.yard_cars_load, public.yard_cars_load_run;` (เมื่อไม่คิดย้อนแล้ว)
+- ลบตารางพัก: `drop table public.yard_cars_load, public.yard_cars_load_run;` **เมื่อแน่ใจว่าไม่ย้อนแล้วเท่านั้น** — rollback ใช้ตารางนี้หางานหลังสลับ (เทียบเนื้อหา ไม่ใช้นาฬิกาเครื่อง)
 - งานกลางคืน `daily-unit-csv` / `backup-supabase` อ่าน `yard_cars` ตามสวิตช์แล้ว — ตรวจอีเมล/ไฟล์คืนแรก
 - ดู Disk IO / Realtime usage / เวลาเปิดแอปบนแฮนด์เฮลด์ เทียบก่อนสลับ
 - ถอดโค้ดโหมดเก่า (`tracking_rows` / `visits` / กลไกรอบ) หลังใช้จริง 2 สัปดาห์
+
+## ข้อควรรู้
+
+- **Pre Gate-out = ออกจากยาร์ดแล้ว** ในตารางใหม่ (ระเบียนปิดตั้งแต่เวลายิง): แอปอ่านเป็น Gate-out เองหลังรอบตัด 09:30 โดยไม่เขียนช่องใหม่ ถ้าเปิดค้าง ยาร์ดปลายทางจะยิง Gate-in ไม่ได้ · ยาร์ดต้นทางยังเห็นรถ (ระเบียนปิด 48 ชม.) · ยกเลิกกลับเป็น In Yard ได้ถ้ารถยังไม่เข้าลานอื่น
+- ตัวเลข "ออกแล้ว" ในตารางผล cutover จึงรวมรถ Pre Gate-out ที่ยังรอรอบตัด — เทียบภาพ Yard Plan ให้นับ Pre Gate-out แยก
 
 ## ซ้อมบนเครื่อง (ทำแล้ว 17 ธ.ค. 2569)
 

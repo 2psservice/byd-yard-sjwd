@@ -74,14 +74,16 @@ const eq = (v: string) => `eq.${encodeURIComponent(v)}`
  * เหมือนรายการเดิมจาก tracking_rows · ไล่หน้าแบบ offset ตาม (vin, seq) (งานกลางคืน ไม่ต้องเร็ว)
  */
 type YardCarRow = { vin: string; seq: number; cells: Record<string, string> | null; updated_at: string | null; site_id: string }
-async function yardCarsOf(siteId: string): Promise<TrackRow[]> {
+async function yardCarsOf(siteId: string): Promise<{ rows: TrackRow[]; read: number }> {
   const latest = new Map<string, YardCarRow>()
+  let read = 0
   for (let off = 0; ; off += PAGE) {
     const page = await get<YardCarRow[]>(`yard_cars?select=vin,seq,cells,updated_at,site_id&site_id=${eq(siteId)}&${LIVE}&order=vin.asc,seq.asc&limit=${PAGE}&offset=${off}`)
+    read += page.length
     for (const r of page) { const cur = latest.get(r.vin); if (!cur || r.seq > cur.seq) latest.set(r.vin, r) }
     if (page.length < PAGE) break
   }
-  return [...latest.values()].map((r) => toTrackRow({ vin: r.vin, cells: r.cells, updated_at: r.updated_at, site: r.site_id }))
+  return { read, rows: [...latest.values()].map((r) => toTrackRow({ vin: r.vin, cells: r.cells, updated_at: r.updated_at, site: r.site_id })) }
 }
 
 type TrackRowRow = { vin: string; cells: Record<string, string> | null; updated_at: string | null; site: string | null }
@@ -156,9 +158,10 @@ interface YardResult extends YardTally { site: string; name: string; file: strin
   const usedNames = new Set<string>()
   for (const site of sites) {
     const filter = `site=${eq(site.id)}&${LIVE}`
-    const own = carsYard ? await yardCarsOf(site.id) : (await allByVin<TrackRowRow>('tracking_rows', TRACK_SELECT, filter)).map(toTrackRow)
-    // yard_cars: นับระเบียนได้ แต่รายการคือ "ล่าสุดต่อ VIN" — เทียบยอดไม่ได้ตรง ๆ จึงไม่ตรวจ
-    const expected = carsYard ? null : await countRows('tracking_rows', filter)
+    // yard_cars: เทียบจำนวนระเบียนที่อ่านได้ (ก่อนคัดล่าสุดต่อ VIN) กับที่ฐานข้อมูลนับ
+    const expected = carsYard ? await countRows('yard_cars', `site_id=${eq(site.id)}&${LIVE}`) : await countRows('tracking_rows', filter)
+    const yc = carsYard ? await yardCarsOf(site.id) : null
+    const own = yc ? yc.rows : (await allByVin<TrackRowRow>('tracking_rows', TRACK_SELECT, filter)).map(toTrackRow)
     const units = await yardUnits(unitsMode, site.id)
     const list = yardUnitList(site, sites, [...own, ...untagged], units)
     let file: string | null = null
@@ -168,8 +171,8 @@ interface YardResult extends YardTally { site: string; name: string; file: strin
       usedNames.add(file)
       writeFileSync(join(OUT, file), yardCsv(columns, list))
     }
-    results.push({ site: site.id, name: site.name, file, read: own.length, expected, ...tallyYard(list) })
-    console.log(`  ยาร์ด ${results.length}/${sites.length}: ${list.length} แถว${expected !== null && expected !== own.length ? ` (ฐานข้อมูลนับได้ ${expected})` : ''}`)
+    results.push({ site: site.id, name: site.name, file, read: yc ? yc.read : own.length, expected, ...tallyYard(list) })
+    console.log(`  ยาร์ด ${results.length}/${sites.length}: ${list.length} แถว${expected !== null && expected !== (yc ? yc.read : own.length) ? ` (ฐานข้อมูลนับได้ ${expected})` : ''}`)
   }
 
   const total = results.reduce((s, r) => s + r.total, 0)

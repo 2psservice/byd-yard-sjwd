@@ -5,7 +5,7 @@
 --   รถแต่ละคันที่มีระเบียนแก้หลังเวลาสลับ → แถว tracking_rows ได้ช่องของ "ระเบียนปัจจุบัน" (อยู่ในยาร์ด > Pre Gate-in > ปิดล่าสุด)
 --   + ประวัติหลังสลับต่อท้าย · ก้อนรอบเก่า (__trips) ของแถวเดิมคงไว้
 --   ข้อจำกัด: รอบที่ปิดหลังสลับ (รถออกจาก A แล้วเข้า B) ไม่กลายเป็นแถว visits — แถว tracking_rows เป็นของ B ตามจริง
--- yard_cars ไม่ถูกลบ (สลับกลับมาใหม่ได้ด้วยการรัน cutover ใหม่ทั้งชุด)
+-- yard_cars ไม่ถูกลบ (สลับกลับมาใหม่ได้ด้วยการรัน cutover ใหม่ทั้งชุด) · ต้องยังมีตาราง yard_cars_load (อย่าลบก่อนแน่ใจว่าไม่ย้อน)
 
 begin;
 
@@ -14,25 +14,38 @@ drop trigger if exists tracking_frozen_guard on public.tracking_rows;
 drop trigger if exists tracking_frozen_guard on public.visits;
 
 -- 2) คัดลอกงานหลังสลับกลับ tracking_rows
-with flip as (
-  select coalesce((value ->> 'flipped_at')::timestamptz, now()) as at
-  from public.app_config where id = 'cars_mode' and value ->> 'mode' = 'yard_cars'
+-- "งานหลังสลับ" = ระเบียนที่ไม่มีในตารางพัก (yard_cars_load = สภาพ ณ ตอนสลับ) หรือช่อง/ประวัติต่างจากตอนนั้น
+-- (เทียบเนื้อหา ไม่ใช้เวลา — นาฬิกาแฮนด์เฮลด์คลาดได้) · ประวัติใหม่ = รายการที่ต่อท้ายหลังจำนวนเดิม
+do $$
+begin
+  if to_regclass('public.yard_cars_load') is null then
+    raise exception 'ไม่มีตาราง yard_cars_load (ลบไปแล้ว) — ย้อนแบบคัดลอกงานหลังสลับไม่ได้ ติดต่อผู้ดูแลระบบ';
+  end if;
+end $$;
+
+with changed as (
+  select y.vin
+  from public.yard_cars y
+  left join public.yard_cars_load l on l.site_id = y.site_id and l.vin = y.vin and l.seq = y.seq
+  where l.vin is null or l.cells is distinct from y.cells or l.history is distinct from y.history
+     or (y.deleted_at is not null)
+  group by y.vin
 ),
 cur as (
-  select distinct on (y.vin) y.*
-  from public.yard_cars y, flip
+  select distinct on (y.vin) y.*, coalesce(jsonb_array_length(l.history), 0) as had
+  from public.yard_cars y
+  join changed c on c.vin = y.vin
+  left join public.yard_cars_load l on l.site_id = y.site_id and l.vin = y.vin and l.seq = y.seq
   where y.deleted_at is null
-    and y.vin in (select vin from public.yard_cars, flip f2 where updated_at >= f2.at)
   order by y.vin,
            (y.arrived_at is not null and y.departed_at is null) desc,
            (y.departed_at is null) desc,
            y.seq desc, y.updated_at desc
 ),
 newh as (
-  select c.vin, coalesce(jsonb_agg(e order by (e ->> 'at')::bigint) filter (where e is not null), '[]'::jsonb) as h
-  from cur c cross join flip
-  left join lateral jsonb_array_elements(c.history) e
-    on (e ->> 'at') ~ '^[0-9]+$' and (e ->> 'at')::bigint >= (extract(epoch from flip.at) * 1000)::bigint
+  select c.vin, coalesce(jsonb_agg(e.v order by e.i) filter (where e.i > c.had), '[]'::jsonb) as h
+  from cur c
+  left join lateral jsonb_array_elements(c.history) with ordinality as e(v, i) on true
   group by c.vin
 ),
 upd as (

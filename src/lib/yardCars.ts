@@ -34,8 +34,9 @@ export interface YardCarRecord {
   deleted_at: string | null
 }
 
-/** สถานะที่ถือว่ารถ "ออกจากยาร์ดนี้แล้ว" — ระเบียนปิด */
-export const DEPARTED_STATUSES = new Set(['Gate-out'])
+/** สถานะที่ถือว่ารถ "ออกจากยาร์ดนี้แล้ว" — ระเบียนปิด (ตรงกับ trigger yard_cars_sync_status)
+ *  Pre Gate-out: ยิงออกแล้ว รอรอบตัด 09:30 — ช่องไม่ถูกเขียนใหม่หลังรอบตัด จึงปิดตั้งแต่เวลายิง */
+export const DEPARTED_STATUSES = new Set(['Gate-out', 'Pre Gate-out'])
 
 export interface YardCarsPlan {
   records: YardCarRecord[]
@@ -48,7 +49,8 @@ export interface YardCarsPlan {
     closedFromVisits: number
     closedFromTrips: number // ก้อน __trips ที่ยังไม่มีแถว visits
     unassigned: string[]    // แถวสดที่หายาร์ดไม่เจอ (ไม่มีป้าย / Location yard ไม่ตรงยาร์ดไหน / ไม่ใช่ candidate)
-    visitsNoSite: number    // แถวรอบที่ไม่รู้ยาร์ด → ไม่ย้าย
+    visitsNoSite: number    // แถว visits ที่ไม่รู้ยาร์ด → ไม่ย้าย (SQL cutover เทียบกับจำนวนแถว visits)
+    tripsNoSite: number     // ก้อน __trips ที่ไม่รู้ยาร์ด → ไม่ย้าย
     duplicateKeys: string[] // (site, vin, seq) ซ้ำ — ต้องเป็น 0
     multiArrived: string[]  // VIN ที่มีระเบียน "อยู่ในยาร์ด" มากกว่า 1 — ต้องเป็น 0
   }
@@ -99,7 +101,7 @@ export function planYardCars(liveRows: TrackRow[], visits: Visit[], sites: Site[
   const records: YardCarRecord[] = []
   const rep: YardCarsPlan['report'] = {
     liveRows: 0, open: 0, preGateIn: 0, departedLive: 0, candidateRecords: 0,
-    closedFromVisits: 0, closedFromTrips: 0, unassigned: [], visitsNoSite: 0, duplicateKeys: [], multiArrived: [],
+    closedFromVisits: 0, closedFromTrips: 0, unassigned: [], visitsNoSite: 0, tripsNoSite: 0, duplicateKeys: [], multiArrived: [],
   }
   const known = new Set(sites.map((s) => s.id))
   const visitIds = new Set(visits.map((v) => v.id))
@@ -109,7 +111,7 @@ export function planYardCars(liveRows: TrackRow[], visits: Visit[], sites: Site[
   const addVisit = (v: Visit, from: 'visits' | 'trips') => {
     bump(v.vin, v.round)
     const vs = remap(v.site)
-    if (!vs || !known.has(vs)) { rep.visitsNoSite++; return }
+    if (!vs || !known.has(vs)) { if (from === 'visits') rep.visitsNoSite++; else rep.tripsNoSite++; return }
     records.push(closedFromVisit(v, vs, from === 'visits' ? 'visit' : 'trip'))
     if (from === 'visits') rep.closedFromVisits++; else rep.closedFromTrips++
   }

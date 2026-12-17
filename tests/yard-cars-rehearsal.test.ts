@@ -24,7 +24,7 @@ describe.skipIf(!URL)('yard_cars กับ PostgREST จริง (ฐานซ�
   it('โหลดทั้งยาร์ด: keyset ข้ามหน้า 1000 ได้ครบ และ onBatch ได้เท่ากัน', async () => {
     let streamed = 0
     const rows = await Y.fetchSiteCars(NYB, (b) => { streamed += b.length })
-    expect(rows.length).toBe(1573) // 1523 อยู่ในยาร์ด + 50 shuttle Pre Gate-in · ระเบียนปิดเก่า 600 ไม่โหลด
+    expect(rows.length).toBe(1573) // 1523 อยู่ในยาร์ด + 50 shuttle Pre Gate-in · ระเบียนปิดเก่า (600 Gate-out + 2 Pre Gate-out) ไม่โหลด
     expect(new Set(rows.map((r) => r.vin)).size).toBe(rows.length)
     expect(streamed).toBe(rows.length)
     expect(await Y.countSiteCars(NYB)).toBe(1573)

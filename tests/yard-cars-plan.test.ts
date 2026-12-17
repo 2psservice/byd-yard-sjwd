@@ -100,3 +100,20 @@ describe('plan สำหรับ backfill', () => {
     expect(lines.find((l) => l.startsWith('trip,'))).toContain('"{""Remark"":""a,\\""b\\""""}"')
   })
 })
+
+describe('แถวรอบ/ก้อนรอบที่ไม่รู้ยาร์ด นับแยกกัน (SQL cutover เทียบ visitsNoSite กับจำนวนแถว visits)', () => {
+  it('ก้อน __trips ไม่รู้ยาร์ด → tripsNoSite ไม่ใช่ visitsNoSite', () => {
+    const trips = JSON.stringify([{ round: 1, gateIn: '', gateOut: '', yard: 'Nowhere yard', lot: '', grouping: '', closedAt: T - 86_400_000, cells: {} }])
+    const { report } = planYardCars([row('T1', { 'Car Status': 'In Yard', __trips: trips }, { site: 'A' })], [visit('T2', 1, undefined)], sites)
+    expect(report.visitsNoSite).toBe(1)
+    expect(report.tripsNoSite).toBe(1)
+  })
+})
+
+describe('Pre Gate-out = ออกจากยาร์ดนี้แล้ว (ตรงกับ trigger)', () => {
+  it('ก่อนรอบตัด 09:30 ก็เป็นระเบียนปิด เวลา = Gate Out Time', () => {
+    const at = Date.now() - 3600_000
+    const { records } = planYardCars([row('P1', { 'Car Status': 'Pre Gate-out', 'Gate Out Time': String(at) }, { site: 'N' })], [], sites)
+    expect(records[0].departed_at).toBe(new Date(at).toISOString())
+  })
+})

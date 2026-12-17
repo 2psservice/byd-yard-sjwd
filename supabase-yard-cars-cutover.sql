@@ -19,6 +19,10 @@ begin
   if (select records from public.yard_cars_load_run) <> (select count(*) from public.yard_cars_load) then
     raise exception 'yard_cars_load ไม่ครบ (สคริปต์อาจหยุดกลางทาง) — รันสคริปต์ --write ใหม่';
   end if;
+  -- ไฟล์ setup ฉบับร่างก่อน 17 ธ.ค. ใส่ yard_cars ใน realtime ไว้ — เอาออกก่อนเติม 75k ระเบียน (flip ใส่คืน)
+  if exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'yard_cars') then
+    alter publication supabase_realtime drop table public.yard_cars;
+  end if;
 end $$;
 
 -- ── 1) แทนที่ทั้งตาราง ──────────────────────────────────────────────────────────────────────
@@ -38,6 +42,13 @@ commit;
 with run as (select * from public.yard_cars_load_run),
 unassigned as (select jsonb_array_elements_text(report -> 'unassignedVins') as vin from run),
 live as (select vin, cells, site from public.tracking_rows where deleted_at is null),
+mism as (
+  select coalesce(nullif(trim(cells ->> 'Car Status'), ''), nullif(trim(car_status), ''), 'Pre Gate-in') as st
+  from public.yard_cars y
+  where (case when y.departed_at is not null then 'closed' when y.arrived_at is not null then 'arrived' else 'pre' end)
+     <> (case coalesce(nullif(trim(y.cells ->> 'Car Status'), ''), nullif(trim(y.car_status), ''), 'Pre Gate-in')
+           when 'Gate-out' then 'closed' when 'Pre Gate-out' then 'closed' when 'Pre Gate-in' then 'pre' else 'arrived' end)
+),
 load_live as (select distinct on (src_key) src_key, cells from public.yard_cars_load where src = 'live' order by src_key),
 checks as (
   -- แผนยังสด: ช่องของแถวสดตอนนี้ = ช่องตอนสคริปต์อ่าน (มีคนยิง/แก้หลังอ่าน = ต้องรันสคริปต์ใหม่)
@@ -68,6 +79,11 @@ checks as (
          (select count(*) from live l join unassigned u on u.vin = l.vin
           where coalesce(nullif(trim(l.cells ->> 'Car Status'), ''), 'Pre Gate-in') <> 'Gate-out'), 0
   union all
+  -- trigger สถานะ (ปิดไว้ตอนเติม) จะคิดใหม่จากช่อง Car Status ครั้งแรกที่มีคนแก้ระเบียน — ถ้าคิดได้ไม่ตรงกับแผน
+  -- ระเบียนจะเปิด/ปิดเองตอนนั้น (เช่น Pre Gate-out ที่เลยรอบตัด 09:30 แผนนับเป็นออกแล้ว แต่ช่องยังเขียน Pre Gate-out)
+  select 9, 'ระเบียนที่ trigger จะคิดสถานะต่างจากแผน (ต้องเป็น 0) · ตามสถานะในช่อง',
+         (select count(*) from mism), 0
+  union all
   select 8, 'รถไม่รู้ยาร์ดที่ Gate-out แล้ว (ไม่ย้าย · ข้อมูล)',
          (select count(*) from live l join unassigned u on u.vin = l.vin
           where coalesce(nullif(trim(l.cells ->> 'Car Status'), ''), 'Pre Gate-in') = 'Gate-out'),
@@ -85,7 +101,10 @@ per_site as (
                count(*) filter (where departed_at is not null) as departed
         from public.yard_cars group by site_id) c on c.site_id = s.id
 )
-select n, check_name, actual::text as actual, expected::text as expected, actual = expected as ok from checks
+select n, check_name,
+       actual::text || case when n = 9 and actual > 0
+         then ' (' || (select string_agg(st || ' ' || c, ', ' order by c desc) from (select st, count(*) c from mism group by st) x) || ')' else '' end as actual,
+       expected::text as expected, actual = expected as ok from checks
 union all
 select n, check_name, in_yard || ' / ' || pre || ' / ' || departed, '(เทียบภาพ Yard Plan)', true from per_site
 union all

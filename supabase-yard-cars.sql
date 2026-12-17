@@ -41,8 +41,9 @@ create index if not exists yard_cars_site_departed_idx on public.yard_cars (site
 -- 16 ธ.ค. แอดมินเปลี่ยน 166 คัน Pre Gate-in → In Yard โดยไม่ยิง Gate-in — ถ้าพึ่งแอปตั้ง arrived_at เฉพาะตอนยิง
 -- ระเบียนพวกนี้จะค้างเป็น "ยังไม่เข้า" ทั้งที่ช่องบอก In Yard (ยอดเพี้ยน และ unique "อยู่ได้ลานเดียว" มองไม่เห็น)
 --   Gate-out             → ปิด: departed_at = เวลายิงออก (Car Status Set At) หรือเวลานี้ · arrived_at ว่างใช้เวลาเดียวกัน
+--   Pre Gate-out         → ปิดเหมือนกัน (เวลา = Gate Out Time) — แอปถือเป็น Gate-out หลังรอบตัด 09:30 โดยไม่เขียนช่องใหม่
 --   Pre Gate-in / ว่าง    → ยังไม่เข้า: arrived_at = null, departed_at = null
---   อื่น ๆ (In Yard, Preload, Pre Gate-out, สถานี…) → เข้าลานแล้ว: arrived_at = Gate In Time หรือเวลานี้, departed_at = null
+--   อื่น ๆ (In Yard, Preload, สถานี…) → เข้าลานแล้ว: arrived_at = Gate In Time หรือเวลานี้, departed_at = null
 -- ช่อง Car Status ว่าง = ใช้ car_status ที่แอปส่งมา (แอปคำนวณสถานะจากช่องอื่นด้วย deriveCarStatus)
 create or replace function public.yard_cars_ms(v text) returns timestamptz
 language sql immutable as $$
@@ -57,6 +58,13 @@ begin
   new.car_status := st;
   if st = 'Gate-out' then
     new.departed_at := coalesce(new.departed_at, public.yard_cars_ms(new.cells->>'Car Status Set At'), now());
+    new.arrived_at  := coalesce(new.arrived_at, new.departed_at);
+  elsif st = 'Pre Gate-out' then
+    -- ยิงออกแล้ว รอรอบตัด 09:30 (แอปอ่านเป็น Gate-out เองหลังรอบตัด ช่องไม่ถูกเขียนใหม่) → ปิดตั้งแต่เวลายิง
+    -- ไม่งั้นระเบียนจะเปิดค้างที่ยาร์ดต้นทางตลอดไป และยาร์ดปลายทางยิง Gate-in ไม่ได้ (arrived_elsewhere)
+    -- เครื่องของยาร์ดต้นทางยังเห็นรถ (ระเบียนปิดภายใน 48 ชม.) · ยกเลิกกลับเป็น In Yard = เปิดใหม่ตามปกติ
+    new.departed_at := coalesce(new.departed_at, public.yard_cars_ms(new.cells->>'Gate Out Time'),
+                                public.yard_cars_ms(new.cells->>'Car Status Set At'), now());
     new.arrived_at  := coalesce(new.arrived_at, new.departed_at);
   elsif st = 'Pre Gate-in' then
     new.arrived_at  := null;
@@ -85,7 +93,7 @@ end $$;
 -- ── 1c) yard_cars_put — ทางเขียนเดียวของแอป (แถวที่ไม่รู้ seq หาระเบียนเป้าหมายให้) ───────────────────
 -- แต่ละแถว: {site_id, vin, seq?, cells, history, car_status?, updated_at?, deleted_at?, close_from?, force?, close_only?}
 --   มี seq                 → เขียนระเบียนนั้นตรง ๆ (ย้ายยาร์ด/ปิดรอบ แอปรู้เลขรอบ)
---   ไม่มี seq              → ระเบียนเปิดของ (ยาร์ด, VIN) › ถ้าแถวเป็น Gate-out ใช้ระเบียนล่าสุดของยาร์ดนั้น ›
+--   ไม่มี seq              → ระเบียนเปิดของ (ยาร์ด, VIN) › ถ้าแถวเป็น Gate-out / Pre Gate-out ใช้ระเบียนล่าสุดของยาร์ดนั้น ›
 --                            ไม่มีเลย = ระเบียนใหม่ seq = รอบสูงสุดของ VIN + 1
 --   close_only (ปิดรอบ)    → ระเบียนที่ปิดแล้วไม่ถูกทับ (คืน seq ตามปกติ = ถือว่าถึงแล้ว)
 --   seq ต่ำกว่าระเบียนเปิดของยาร์ดเดียวกัน (สำเนารอบเก่า) และไม่ใช่ Gate-out → ข้าม reason 'stale_round'
@@ -123,7 +131,7 @@ begin
       select y.seq into q from public.yard_cars y
        where y.site_id = s and y.vin = v and y.departed_at is null and y.deleted_at is null;
     end if;
-    if q is null and st = 'Gate-out' then
+    if q is null and st in ('Gate-out', 'Pre Gate-out') then
       select y.seq into q from public.yard_cars y where y.site_id = s and y.vin = v order by y.seq desc limit 1;
     end if;
     if q is null then
@@ -134,12 +142,12 @@ begin
          select 1 from public.yard_cars y where y.site_id = s and y.vin = v and y.seq = q and y.departed_at is not null) then
       seq := q; return next; continue;
     end if;
-    if st <> 'Gate-out' and exists (select 1 from public.yard_cars y where y.site_id = s and y.vin = v and y.seq > q
+    if st not in ('Gate-out', 'Pre Gate-out') and exists (select 1 from public.yard_cars y where y.site_id = s and y.vin = v and y.seq > q
                                      and y.departed_at is null and y.deleted_at is null) then
       reason := 'stale_round'; return next; continue;
     end if;
 
-    arriving := st not in ('Gate-out', 'Pre Gate-in') and (r->>'deleted_at') is null;
+    arriving := st not in ('Gate-out', 'Pre Gate-out', 'Pre Gate-in') and (r->>'deleted_at') is null;
     if arriving and not coalesce((r->>'force')::boolean, false) and exists (
          select 1 from public.yard_cars y where y.vin = v and y.site_id <> s
             and y.site_id is distinct from nullif(r->>'close_from', '')
@@ -156,7 +164,7 @@ begin
            and y.departed_at is null and y.deleted_at is null;
       end if;
       -- รอบใหม่ที่ยาร์ดเดิม: ปิดระเบียนเปิดรอบก่อนของยาร์ดนี้
-      if st <> 'Gate-out' and (r->>'deleted_at') is null then
+      if st not in ('Gate-out', 'Pre Gate-out') and (r->>'deleted_at') is null then
         update public.yard_cars y set cells = y.cells || closing, departed_at = now(), updated_at = now()
          where y.site_id = s and y.vin = v and y.seq < q and y.departed_at is null and y.deleted_at is null;
       end if;
