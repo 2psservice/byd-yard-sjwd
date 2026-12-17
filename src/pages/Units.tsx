@@ -274,7 +274,10 @@ export function Units() {
   const visitsMap = useVisits((st) => st.visits)
   // yard_cars: ตัวกรอง Gate-out ย้อนหลัง 90 วัน (เครื่องถือระเบียนปิดแค่ 48 ชม.) · ค้น VIN ข้ามยาร์ดใช้ useCloudRows อยู่แล้ว
   const yardMode = getCarsMode() === 'yard_cars'
-  const gateOutHistSince = yardMode && unitPreset === 'gateOut' ? Date.now() - GATE_OUT_HISTORY_DAYS * 86_400_000 : null
+  // เปิดเมื่อเลือก Gate-out จากตัวกรองคอลัมน์ Car Status ด้วย (ซ้อม 17 ธ.ค.: การ์ด Dashboard ส่งรายการ 48 ชม. มา
+  // ไม่ผ่าน preset — ตัวกรองนี้จึงเป็นทางเดียวที่แอดมินเปิดดูรถที่ออกเกิน 48 ชม.)
+  const statusColFilter = useUnitsView((s) => s.colFilters['Car Status'])
+  const gateOutHistSince = yardMode && (unitPreset === 'gateOut' || statusColFilter === 'Gate-out') ? Date.now() - GATE_OUT_HISTORY_DAYS * 86_400_000 : null
   const gateOutHist = useSiteHistoryRows(currentSite, gateOutHistSince)
   const departedRows = useMemo(() => {
     if (!currentSite) return []
