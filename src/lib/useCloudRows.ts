@@ -23,6 +23,17 @@ async function lookup(term: string): Promise<TrackRow[]> {
   return rows
 }
 
+/** คำค้นหลายคำ (เต็ม 17 ตัว / เลขท้าย) → ระเบียนปัจจุบันจากคลาวด์ (ไม่ซ้ำ VIN) · ล้มเหลว = โยน */
+export async function fetchCarsForTerms(terms: string[]): Promise<TrackRow[]> {
+  const qs = [...new Set(terms.map(normTerm).filter((t) => t.length >= 3))].slice(0, 200)
+  const full = qs.filter((t) => t.length >= 17)
+  const part = qs.filter((t) => t.length < 17)
+  const out = full.length ? await db.fetchTrackingRowsByVins(full) : []
+  for (const t of part) out.push(...await lookup(t))
+  const seen = new Set<string>()
+  return out.filter((r) => !r.deletedAt && !seen.has(r.vin) && (seen.add(r.vin), true))
+}
+
 export function normTerm(s: string): string {
   return s.trim().toUpperCase().replace(/\s+/g, '')
 }

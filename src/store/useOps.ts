@@ -2275,10 +2275,47 @@ const sameYardName = (a?: string, b?: string) => (a ?? '').trim().toLowerCase().
  *   queued    — not started; or `cancelled`: this queue's drive left and the car was put back in this yard
  *               without having been received anywhere — it is to be driven again
  */
+/**
+ * โหมด yard_cars: ยาร์ดต้นทางถือแค่ระเบียนปิดของตัวเอง (Gate-out ไม่เกิน 48 ชม.) — การมาถึง (inAt) อยู่ในระเบียนของ
+ * ยาร์ดปลายทาง จึงอ่านระเบียนปัจจุบันของรถจากคลาวด์แทน (refreshSelfDriveRemote ทุก 2 นาที เฉพาะคันที่ออกไปแล้ว)
+ */
+const sdRemote = new Map<string, { site: string | null; cells: Record<string, string> }>()
+let sdRemoteBusy = false
+export async function refreshSelfDriveRemote(): Promise<void> {
+  if (db.getCarsMode() !== 'yard_cars' || sdRemoteBusy) return
+  const rows = useTracking.getState().rows
+  const vins = new Set<string>()
+  for (const q of useOps.getState().queues) {
+    if (!isSelfDriveQueue(q)) continue
+    for (const i of q.items) {
+      const r = rows[i.vin]
+      if (!r ? i.done : (r.site === q.site && (r.cells['Car Status'] ?? '').trim() === 'Gate-out')) vins.add(i.vin)
+    }
+  }
+  if (!vins.size) return
+  sdRemoteBusy = true
+  try {
+    const got = await db.fetchTrackingCellsByVins([...vins].slice(0, 1000))
+    if (got) for (const r of got) sdRemote.set(r.vin, { site: r.site, cells: r.cells })
+  } finally { sdRemoteBusy = false }
+}
+if (typeof window !== 'undefined') {
+  setTimeout(() => { void refreshSelfDriveRemote() }, 15_000)
+  setInterval(() => { void refreshSelfDriveRemote() }, 120_000)
+}
+
 function readSelfDriveItem(
   i: QueueItem, cells: Record<string, string> | undefined, rowSite?: string | null, queueSite?: string | null, destName?: string | null,
 ): { state: 'queued' | 'onRoad' | 'arrived'; cancelled: boolean } {
   const is = (state: 'queued' | 'onRoad' | 'arrived') => ({ state, cancelled: false })
+  if (db.getCarsMode() === 'yard_cars') {
+    // ระเบียนในเครื่องเป็นระเบียนปิดของยาร์ดต้นทาง (หรือไม่มีแล้ว) → ใช้ระเบียนปัจจุบันจากคลาวด์ถ้ามี
+    const rem = sdRemote.get(i.vin)
+    const closedHere = !!cells && !!queueSite && rowSite === queueSite && (cells['Car Status'] ?? '').trim() === 'Gate-out'
+    if (rem && (!cells || closedHere)) { cells = rem.cells; rowSite = rem.site }
+    // ไม่มีระเบียนในเครื่อง ≠ ยังไม่ได้ขับ: คันที่ติ๊กแล้ว (ออกไปแล้ว) ห้ามอ่านเป็น queued (Grouping ลบออกจากแผน)
+    if (!cells) return is(i.done ? 'arrived' : 'queued')
+  }
   if (!cells) return is('queued')
   const SLACK = 60_000
   const since = (i.addedAt ?? 0) - SLACK

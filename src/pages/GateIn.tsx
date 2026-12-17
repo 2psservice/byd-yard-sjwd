@@ -11,6 +11,8 @@ import { MONTH_ABBR, parseLooseDate, dateKey, todayKey, fmtDateTh, gateInDateKey
 import { SeqQueuePicker } from '../components/SeqQueueList'
 import type { TrackRow } from '../lib/excelTracking'
 import { matchVins } from '../lib/findCar'
+import { getCarsMode } from '../lib/db'
+import { fetchCarsForTerms } from '../lib/useCloudRows'
 
 // keep re-export so UnitDetail.tsx can still import it from here
 export { zoneLabel } from '../components/CarDiagramMultiView'
@@ -459,8 +461,19 @@ function EditQueueVinsModal({ q, rows, modelByVin, dismissedRows, onClose }: {
     return () => window.removeEventListener('keydown', h)
   }, [onClose])
 
-  const doAdd = () => {
-    const { found, notFound } = matchVins(text, rows)
+  const doAdd = async () => {
+    let { found, notFound } = matchVins(text, rows)
+    // โหมด yard_cars: รถที่ยังอยู่ยาร์ดต้นทาง (ย้ายมาที่นี่) ไม่อยู่ในเครื่อง — ถามคลาวด์ก่อนตอบ "ไม่พบ"
+    if (notFound.length && getCarsMode() === 'yard_cars') {
+      try {
+        const cloud = await fetchCarsForTerms(notFound)
+        if (cloud.length) {
+          const more = matchVins(notFound.join('\n'), cloud)
+          found = [...found, ...more.found]
+          notFound = more.notFound
+        }
+      } catch { toast('err', 'เช็คกับระบบกลางไม่สำเร็จ — ลองใหม่เมื่อสัญญาณดี'); return }
+    }
     if (!found.length) {
       toast('err', notFound.length ? `ไม่พบเลขวิน: ${notFound.slice(0, 5).join(', ')}` : 'ยังไม่ได้ใส่เลขวิน')
       return

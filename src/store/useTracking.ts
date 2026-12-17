@@ -187,6 +187,21 @@ async function mergeBeforePush(rows: TrackRow[]): Promise<TrackRow[]> {
 // (ฉบับในเครื่องเป็นของไฟล์ ถ้าคลาวด์มีรถคันนั้นอยู่แล้ว upsert จะเขียนทับ) แต่ส่งซ้ำทาง pushNewRows แทน
 const pendingInsert = new Map<string, TrackRow>()
 /**
+ * โหมด yard_cars: แถวของยาร์ดอื่นที่ดึงมาจากคลาวด์ (adoptCloudRows — สแกนไม่เจอ / เช็คก่อนนำเข้า / DN)
+ * เป็นแถวนอกขอบเขตของยาร์ดนี้ ถ้าไม่กันไว้ yardOutOfScope ทิ้งตั้งแต่รอบซิงก์ถัดไป — การ์ดรับรถ/หน้ายืนยันนำเข้า
+ * ที่กำลังเปิดอยู่จะเสียแถวกลางทาง จึงให้อยู่ได้ ADOPT_GRACE_MS นับจากที่ดึงมา
+ */
+const adoptedAt = new Map<string, number>()
+const ADOPT_GRACE_MS = 15 * 60_000
+function yardKeep(vin: string): boolean {
+  if (failedPush.has(vin) || pendingInsert.has(vin)) return true
+  const at = adoptedAt.get(vin)
+  if (at == null) return false
+  if (Date.now() - at < ADOPT_GRACE_MS) return true
+  adoptedAt.delete(vin)
+  return false
+}
+/**
  * ทางส่งของการนำเข้าไฟล์: "ใหม่" ในเครื่องไม่ได้แปลว่าใหม่ในคลาวด์ — เครื่องโหลดแถวเฉพาะยาร์ดตัวเอง
  * (27 ต.ค.: นำเข้าที่เครื่อง NYB2 เขียนทับ 466 คันที่อยู่ 3D LCB / 3D THUNGKRAT) จึงเพิ่มแบบไม่ทับ
  * ผู้เรียกต้อง "ไม่" ใส่แถวเหล่านี้ลงเครื่องเอง — แถวเข้าเครื่อง/IDB เมื่อคลาวด์ตอบแล้วเท่านั้น: VIN ที่เพิ่มได้ = ฉบับไฟล์
@@ -859,7 +874,7 @@ export const useTracking = create<TrackingState>()(
         const live = () => siteLoadToken === token
         // โหมด yard_cars: เครื่องถือยาร์ดเดียว — เปลี่ยนยาร์ดแล้วทิ้งแถวของยาร์ดเดิม (ยกเว้นที่ยังมีงานเขียนค้าง)
         if (db.getCarsMode() === 'yard_cars') {
-          const gone = yardOutOfScope(get().rows, null, siteId, get().lastSync ?? 0, (vin) => failedPush.has(vin) || pendingInsert.has(vin))
+          const gone = yardOutOfScope(get().rows, null, siteId, get().lastSync ?? 0, yardKeep)
           if (gone.length) {
             set((s) => { const rows = { ...s.rows }; for (const v of gone) delete rows[v]; return { rows } })
             idbDelete(gone).catch(() => {})
@@ -1057,7 +1072,7 @@ export const useTracking = create<TrackingState>()(
         // โหมด yard_cars: แถวที่ไม่ใช่ของยาร์ดนี้แล้วทิ้งจากเครื่อง (ไม่ส่งขึ้น — ดู yardOutOfScope)
         if (yardSite) {
           const aged = yardOutOfScope(local, incremental ? null : new Set(cloudByVin.keys()), yardSite, lastSync,
-            (vin) => failedPush.has(vin) || pendingInsert.has(vin))
+            yardKeep)
           for (const vin of aged) if (merged[vin] && !pull.some((r) => r.vin === vin)) { delete merged[vin]; drop.push(vin); outOfScope.add(vin) }
         }
         if (phantom.length) db.deleteTrackingRows(phantom).catch(() => {})
@@ -2129,6 +2144,8 @@ export const useTracking = create<TrackingState>()(
           return adopted ? { rows } : s
         })
         if (fresh.length) { seedShared(fresh); idbBulkPut(fresh).catch(() => {}); loadSharedForRows(fresh) }
+        const now = Date.now()
+        for (const r of fresh) adoptedAt.set(r.vin, now) // โหมด yard_cars: แถวยาร์ดอื่นที่ดึงมาใช้ อยู่ได้ ADOPT_GRACE_MS
         return adopted
       },
 

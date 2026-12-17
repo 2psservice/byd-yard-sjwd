@@ -296,7 +296,7 @@ export default function App() {
     const t = setTimeout(() => {
       const rows = useTracking.getState().rows
       const ys = useYard.getState()
-      const todo = tripsToBackfill(ys.trips, (vin) => !!rows[vin])
+      const todo = tripsToBackfill(ys.trips, (vin) => !!rows[vin] || (getCarsMode() === 'yard_cars' && !!ys.units[vin])) // yard_cars: เครื่องไม่ถือแถวยาร์ดอื่น
       if (!todo.length) return
       void upsertDriverTrips(todo.map((trip) => ({ trip, site: ys.units[trip.vin]?.site ?? rows[trip.vin]?.site ?? ys.currentSite })))
         .then((ok) => { if (ok) console.info(`[trips] uploaded ${todo.length} earlier drive(s) from this device`) })
