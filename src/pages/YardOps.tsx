@@ -23,7 +23,7 @@ import { overlayInspection } from '../lib/inspectionStatus'
 import { overlayShared } from '../lib/stationChecks'
 import { useSharedChecks } from '../store/useSharedChecks'
 import { isDamaged, deriveCarStatus, hasLeftGate, IN_YARD_STATUSES, CAR_STATUS_META, GATE_OUT_ORIGIN_SITE_KEY, GATE_OUT_ORIGIN_AT_KEY, returningGateOut, fmtGateOutStamp, gateScannedThisRound } from '../lib/carStatus'
-import { useOps, useActiveQueues, useSiteQueues, activeProcess, itemPendingIn, stageOf, isSequenceQueue, isPreGateInQueue, seqStageOf, isQueueComplete, isEmptyQueue, isStationWorkComplete, queueTypeOf, stampStationDate, stationProgress, drivingNow, gateInArrived, gateInPendingItems, isIncomingLotItem, isSelfDriveQueue, selfDriveDest, selfDriveDestName, selfDriveItemState, selfDriveToDrive, selfDriveOffer } from '../store/useOps'
+import { useOps, useActiveQueues, useSiteQueues, activeProcess, itemPendingIn, stageOf, isSequenceQueue, isPreGateInQueue, seqStageOf, isQueueComplete, isEmptyQueue, isStationWorkComplete, queueTypeOf, stampStationDate, stationProgress, drivingNow, gateInArrived, gateInPendingItems, isIncomingLotItem, isSelfDriveQueue, selfDriveDest, selfDriveDestName, selfDriveItemState, selfDriveToDrive, selfDriveOffer, remoteRowOf } from '../store/useOps'
 import type { WorkQueue, QueueItem, QueueType, QueueStage } from '../store/useOps'
 import { CarTopView } from '../components/CarTopView'
 import { LogoMark } from '../components/Logo'
@@ -2422,7 +2422,7 @@ function WalkView() {
     const rowByVin = new Map(allTrackingRows.map(r => [r.vin, r]))
     const unitByVin = new Map(allUnits.map(u => [u.vin, u]))
     return selectedQueue.items.map(i => {
-      const row = rowByVin.get(i.vin)
+      const row = rowByVin.get(i.vin) ?? remoteRowOf(i.vin) // yard_cars: รถที่ยังอยู่ยาร์ดต้นทาง (ระเบียนจากคลาวด์)
       const u = unitByVin.get(i.vin)
       // when the car was gate-in scanned: the queue item's doneAt, or the
       // "Gate In Time" cell that doTrackingGateIn stamps on the tracking row

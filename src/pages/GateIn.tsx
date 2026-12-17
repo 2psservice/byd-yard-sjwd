@@ -3,7 +3,7 @@ import { ScanLine, LogOut, ChevronDown, ChevronRight, CheckCircle2, Clock, Calen
 import { useYard, useUnits } from '../store/useYard'
 import { PageHead, cx } from '../components/ui'
 import { useTracking, useTrackingRows } from '../store/useTracking'
-import { useActiveQueues, useOps, queueProgress, isSequenceQueue, isQueueComplete, isPreGateInQueue, gateInArrived, gateInPendingItems } from '../store/useOps'
+import { useActiveQueues, useOps, queueProgress, isSequenceQueue, isQueueComplete, isPreGateInQueue, gateInArrived, gateInPendingItems, remoteRowOf } from '../store/useOps'
 import type { WorkQueue } from '../store/useOps'
 import { deriveCarStatus, CAR_STATUS_META } from '../lib/carStatus'
 import { rowInSite } from '../lib/siteScope'
@@ -631,8 +631,14 @@ function PreGateInQueues({ filterDate }: { filterDate: string | null }) {
   const modelByVin = useMemo(() => {
     const m = new Map<string, string>()
     for (const r of rows) m.set(r.vin, r.cells['Model name'] || r.cells['Model'] || '')
+    // yard_cars: รถในล็อตที่ยังอยู่ยาร์ดต้นทาง — รุ่นจากระเบียนปัจจุบันบนคลาวด์ (โหมดเดิมไม่มีอะไรเพิ่ม)
+    for (const q of all) if (isPreGateInQueue(q)) for (const i of q.items) {
+      if (m.has(i.vin)) continue
+      const r = remoteRowOf(i.vin)
+      if (r) m.set(i.vin, r.cells['Model name'] || r.cells['Model'] || '')
+    }
     return m
-  }, [rows])
+  }, [rows, all])
   // inspector fallback: auto-reconciled gate-ins don't set the item's doneBy, but
   // doTrackingGateIn stamps the operator into the 'Gate In Inspector' cell.
   const inspectorByVin = useMemo(() => {

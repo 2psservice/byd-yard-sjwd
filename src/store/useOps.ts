@@ -2092,7 +2092,7 @@ export function hasArrived(cells: Record<string, string>): boolean {
  * falls back to the flag; there is nothing else to read.
  */
 export function gateInArrived(i: QueueItem, q?: WorkQueue): boolean {
-  const row = useTracking.getState().rows[i.vin]
+  const row = useTracking.getState().rows[i.vin] ?? remoteRows.get(i.vin) // yard_cars: รถที่ยังอยู่ยาร์ดต้นทาง
   // แถวยังเป็นของยาร์ดอื่น (รถที่กำลังย้ายมา ยังไม่ผ่านประตูยาร์ดของล็อตนี้) — "In Yard" / "Pre Gate-out" ของแถวนั้น
   // เป็นสถานะที่ยาร์ดเดิม ไม่ใช่การมาถึงที่นี่ (เดิมล็อต NYB2 นับรถ Rayong 103 คันว่ามาถึงแล้วตั้งแต่สร้างล็อต)
   // มาถึงที่นี่แล้วจริงก็ต่อเมื่อมีรอยออกจากยาร์ดของล็อตนี้ (มาแล้วและไปต่อแล้ว) — หลังรถเข้าล็อต หรือรอยเก่าที่ล็อตจดไว้แล้ว
@@ -2114,7 +2114,7 @@ export function gateInArrived(i: QueueItem, q?: WorkQueue): boolean {
  *  หรือยิงออกแล้วแต่ยังไม่ถึง) ประตูของยาร์ดนี้ยิงรับได้ และ Dashboard นับเป็นรถรอรับ */
 export function isIncomingLotItem(i: QueueItem, q: WorkQueue): boolean {
   if (!q.site || !isPreGateInQueue(q)) return false
-  const row = useTracking.getState().rows[i.vin]
+  const row = useTracking.getState().rows[i.vin] ?? remoteRows.get(i.vin)
   return !!row && !siteWorksWith(row, q.site, useYard.getState().sites) && !gateInArrived(i, q)
 }
 
@@ -2276,32 +2276,41 @@ const sameYardName = (a?: string, b?: string) => (a ?? '').trim().toLowerCase().
  *               without having been received anywhere — it is to be driven again
  */
 /**
- * โหมด yard_cars: ยาร์ดต้นทางถือแค่ระเบียนปิดของตัวเอง (Gate-out ไม่เกิน 48 ชม.) — การมาถึง (inAt) อยู่ในระเบียนของ
- * ยาร์ดปลายทาง จึงอ่านระเบียนปัจจุบันของรถจากคลาวด์แทน (refreshSelfDriveRemote ทุก 2 นาที เฉพาะคันที่ออกไปแล้ว)
+ * โหมด yard_cars: เครื่องถือเฉพาะระเบียนของยาร์ดที่เลือก — รถในคิวที่ "อยู่ที่อื่น" อ่านระเบียนปัจจุบันจากคลาวด์
+ * (refreshRemoteRows ทุก 2 นาที เฉพาะคันที่ต้องใช้):
+ *  - Self drive: ยาร์ดต้นทางถือแค่ระเบียนปิดของตัวเอง การมาถึง (inAt) อยู่ในระเบียนของยาร์ดปลายทาง
+ *  - ล็อตรับรถ (Pre Gate-in) ของยาร์ดนี้: รถที่ยังอยู่ยาร์ดต้นทางไม่มีระเบียนที่นี่ — สถานะ/รุ่น/สีอยู่ที่ต้นทาง
+ * ระเบียนในเครื่องชนะเสมอเมื่อมี (ยกเว้นระเบียนปิดของ Self drive ข้างล่าง)
  */
-const sdRemote = new Map<string, { site: string | null; cells: Record<string, string> }>()
-let sdRemoteBusy = false
-export async function refreshSelfDriveRemote(): Promise<void> {
-  if (db.getCarsMode() !== 'yard_cars' || sdRemoteBusy) return
+const remoteRows = new Map<string, TrackRow>()
+let remoteBusy = false
+/** ระเบียนปัจจุบันของรถจากคลาวด์ (โหมด yard_cars) — undefined = ไม่รู้ */
+export const remoteRowOf = (vin: string): TrackRow | undefined => remoteRows.get(vin)
+export async function refreshRemoteRows(): Promise<void> {
+  if (db.getCarsMode() !== 'yard_cars' || remoteBusy) return
   const rows = useTracking.getState().rows
+  const here = useYard.getState().currentSite
   const vins = new Set<string>()
   for (const q of useOps.getState().queues) {
-    if (!isSelfDriveQueue(q)) continue
-    for (const i of q.items) {
-      const r = rows[i.vin]
-      if (!r ? i.done : (r.site === q.site && (r.cells['Car Status'] ?? '').trim() === 'Gate-out')) vins.add(i.vin)
+    if (isSelfDriveQueue(q)) {
+      for (const i of q.items) {
+        const r = rows[i.vin]
+        if (!r ? i.done : (r.site === q.site && (r.cells['Car Status'] ?? '').trim() === 'Gate-out')) vins.add(i.vin)
+      }
+    } else if (isPreGateInQueue(q) && here && q.site === here) {
+      for (const i of q.items) if (!rows[i.vin] && !i.gatedOut && !i.done) vins.add(i.vin)
     }
   }
   if (!vins.size) return
-  sdRemoteBusy = true
+  remoteBusy = true
   try {
-    const got = await db.fetchTrackingCellsByVins([...vins].slice(0, 1000))
-    if (got) for (const r of got) sdRemote.set(r.vin, { site: r.site, cells: r.cells })
-  } finally { sdRemoteBusy = false }
+    const got = await db.fetchTrackingCellsByVins([...vins].slice(0, 2000))
+    if (got) for (const r of got) remoteRows.set(r.vin, { vin: r.vin, site: r.site ?? undefined, cells: r.cells })
+  } finally { remoteBusy = false }
 }
 if (typeof window !== 'undefined') {
-  setTimeout(() => { void refreshSelfDriveRemote() }, 15_000)
-  setInterval(() => { void refreshSelfDriveRemote() }, 120_000)
+  setTimeout(() => { void refreshRemoteRows() }, 15_000)
+  setInterval(() => { void refreshRemoteRows() }, 120_000)
 }
 
 function readSelfDriveItem(
@@ -2310,7 +2319,7 @@ function readSelfDriveItem(
   const is = (state: 'queued' | 'onRoad' | 'arrived') => ({ state, cancelled: false })
   if (db.getCarsMode() === 'yard_cars') {
     // ระเบียนในเครื่องเป็นระเบียนปิดของยาร์ดต้นทาง (หรือไม่มีแล้ว) → ใช้ระเบียนปัจจุบันจากคลาวด์ถ้ามี
-    const rem = sdRemote.get(i.vin)
+    const rem = remoteRows.get(i.vin)
     const closedHere = !!cells && !!queueSite && rowSite === queueSite && (cells['Car Status'] ?? '').trim() === 'Gate-out'
     if (rem && (!cells || closedHere)) { cells = rem.cells; rowSite = rem.site }
     // ไม่มีระเบียนในเครื่อง ≠ ยังไม่ได้ขับ: คันที่ติ๊กแล้ว (ออกไปแล้ว) ห้ามอ่านเป็น queued (Grouping ลบออกจากแผน)
