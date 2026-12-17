@@ -204,3 +204,15 @@ export async function idbDeleteVisits(ids: string[]): Promise<void> {
     t.onabort = () => reject(t.error ?? new Error('idb transaction aborted'))
   })
 }
+
+/** ล้างแถวรอบในเครื่อง (สลับโหมด cars_mode) */
+export async function idbClearVisits(): Promise<void> {
+  const db = await openDB()
+  return new Promise((resolve, reject) => {
+    const t = db.transaction(VISITS, 'readwrite')
+    t.objectStore(VISITS).clear()
+    t.oncomplete = () => resolve()
+    t.onerror = () => reject(t.error)
+    t.onabort = () => reject(t.error ?? new Error('idb transaction aborted'))
+  })
+}

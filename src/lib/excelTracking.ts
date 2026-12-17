@@ -46,6 +46,8 @@ export interface TrackRow {
   /** ตั้งเมื่อแถวนี้คือ "แถวรอบที่ปิดแล้ว" ของยาร์ดต้นทาง (ดู lib/visits) — ไม่ใช่
    *  แถวสดของรถ การแก้ไขต้องวิ่งไปที่แถวรอบ ไม่ใช่แถวสดของยาร์ดปลายทาง */
   visitId?: string
+  /** โหมด yard_cars: รอบที่ของระเบียนนี้ (คีย์ site, vin, seq) — โหมดเดิมไม่ใช้ ไม่ถูกส่งขึ้น tracking_rows */
+  seq?: number
 }
 
 /** One defect/NG record from the Defect-Yard / Defect-Factory sheets. */

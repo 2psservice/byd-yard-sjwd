@@ -82,6 +82,89 @@ begin
   end if;
 end $$;
 
+-- ── 1c) yard_cars_put — ทางเขียนเดียวของแอป (แถวที่ไม่รู้ seq หาระเบียนเป้าหมายให้) ───────────────────
+-- แต่ละแถว: {site_id, vin, seq?, cells, history, car_status?, updated_at?, deleted_at?}
+--   มี seq                 → เขียนระเบียนนั้นตรง ๆ (ย้ายยาร์ด/ปิดรอบ แอปรู้เลขรอบ)
+--   ไม่มี seq              → ระเบียนเปิดของ (ยาร์ด, VIN) › ถ้าแถวเป็น Gate-out ใช้ระเบียนล่าสุดของยาร์ดนั้น ›
+--                            ไม่มีเลย = ระเบียนใหม่ seq = รอบสูงสุดของ VIN + 1
+--   seq ต่ำกว่าระเบียนเปิดของยาร์ดเดียวกัน (สำเนารอบเก่า) และไม่ใช่ Gate-out → ข้าม (คืน seq = null)
+--   ระเบียนเปิด seq ใหม่ที่ยาร์ดเดิม → ปิดระเบียนเปิดรอบก่อนของยาร์ดนั้น
+--   ระเบียนที่จะ "เข้าลาน" → ปิดระเบียนเข้าลานของยาร์ดอื่นที่ค้างอยู่ก่อน (ช่อง Car Status = Gate-out)
+--                            แบบเดียวกับแถวเดียวที่ย้ายยาร์ดในโหมดเดิม — ไม่ต้องพึ่งลำดับการส่งของเครื่อง
+--   close_only (ปิดรอบ)    → ระเบียนที่ปิดแล้วไม่ถูกทับ (คืน seq ตามปกติ = ถือว่าถึงแล้ว)
+--   แถวไม่มี site_id       → ข้าม (คืน seq = null ให้แอปรู้)
+-- security invoker: RLS ของตารางใช้ตามปกติ
+create or replace function public.yard_cars_put(rows jsonb)
+returns table(site_id text, vin text, seq integer)
+language plpgsql security invoker as $$
+declare
+  r        jsonb;
+  s        text;
+  v        text;
+  q        integer;
+  st       text;
+  arriving boolean;
+begin
+  for r in select * from jsonb_array_elements(rows) loop
+    s := nullif(r->>'site_id', '');
+    v := r->>'vin';
+    if s is null or coalesce(v, '') = '' then
+      site_id := s; vin := v; seq := null; return next; continue;
+    end if;
+    st := coalesce(nullif(trim(r->'cells'->>'Car Status'), ''), nullif(trim(r->>'car_status'), ''), 'Pre Gate-in');
+    q := (r->>'seq')::integer;
+    if q is null then
+      select y.seq into q from public.yard_cars y
+       where y.site_id = s and y.vin = v and y.departed_at is null and y.deleted_at is null;
+    end if;
+    if q is null and st = 'Gate-out' then
+      select y.seq into q from public.yard_cars y where y.site_id = s and y.vin = v order by y.seq desc limit 1;
+    end if;
+    if q is null then
+      select coalesce(max(y.seq), 0) + 1 into q from public.yard_cars y where y.vin = v;
+    end if;
+
+    -- ปิดรอบ (close_only): ระเบียนที่ปิดไปแล้วคือบันทึกจริงของครั้งที่รถออก — ไม่ปิดซ้ำทับ (เหมือน visits insert-if-absent)
+    if (r->>'close_only')::boolean and exists (select 1 from public.yard_cars y where y.site_id = s and y.vin = v and y.seq = q
+                                                and y.departed_at is not null) then
+      site_id := s; vin := v; seq := q; return next; continue;
+    end if;
+    -- เครื่องที่ค้างสำเนารอบเก่า (seq ต่ำกว่าระเบียนเปิดของยาร์ดนี้) ห้ามเปิดรอบเก่ากลับมา — ข้าม (คืน seq ว่าง)
+    if st <> 'Gate-out' and exists (select 1 from public.yard_cars y where y.site_id = s and y.vin = v and y.seq > q
+                                     and y.departed_at is null and y.deleted_at is null) then
+      site_id := s; vin := v; seq := null; return next; continue;
+    end if;
+    -- รอบใหม่ที่ยาร์ดเดิม (ปิดรอบแล้วเปิดรอบถัดไป): ปิดระเบียนเปิดรอบก่อนของยาร์ดนี้ ไม่ต้องรอแถวรอบถึงก่อน
+    if st <> 'Gate-out' and (r->>'deleted_at') is null then
+      update public.yard_cars y
+         set cells = y.cells || jsonb_build_object('Car Status', 'Gate-out',
+                                  'Car Status Set At', (extract(epoch from now()) * 1000)::bigint::text),
+             departed_at = now(), updated_at = now()
+       where y.site_id = s and y.vin = v and y.seq < q and y.departed_at is null and y.deleted_at is null;
+    end if;
+
+    arriving := st not in ('Gate-out', 'Pre Gate-in') and (r->>'deleted_at') is null;
+    if arriving then
+      update public.yard_cars y
+         set cells = y.cells || jsonb_build_object('Car Status', 'Gate-out',
+                                  'Car Status Set At', (extract(epoch from now()) * 1000)::bigint::text),
+             departed_at = now(), updated_at = now()
+       where y.vin = v and y.site_id <> s
+         and y.arrived_at is not null and y.departed_at is null and y.deleted_at is null;
+    end if;
+
+    insert into public.yard_cars as y (site_id, vin, seq, cells, history, car_status, updated_at, deleted_at)
+    values (s, v, q,
+            coalesce(r->'cells', '{}'::jsonb), coalesce(r->'history', '[]'::jsonb), st,
+            coalesce((r->>'updated_at')::timestamptz, now()), (r->>'deleted_at')::timestamptz)
+    on conflict on constraint yard_cars_pkey do update
+       set cells = excluded.cells, history = excluded.history, car_status = excluded.car_status,
+           updated_at = excluded.updated_at, deleted_at = excluded.deleted_at;
+    site_id := s; vin := v; seq := q; return next;
+  end loop;
+end $$;
+grant execute on function public.yard_cars_put(jsonb) to anon, authenticated;
+
 -- ── 2) RLS เหมือน tracking_rows ตอนนี้ (allow-all) + นโยบาย security phase 2 ───────────────────
 alter table public.yard_cars enable row level security;
 drop policy if exists "allow all yard_cars" on public.yard_cars;
