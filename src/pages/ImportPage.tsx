@@ -16,7 +16,7 @@ import { pos, blockKeyOfTag, blockTag, resolveBlockByName } from '../lib/format'
 import { yardLocFull } from '../lib/groupingImport'
 import { parseAccessoryWorkbook, resolveAccessoryItem, STOCK_TAB_LABEL, type AccessoryParseResult } from '../lib/accessoryImport'
 import { parseShuttleWorkbook, type ShuttleParseResult } from '../lib/shuttleImport'
-import { fetchTrackingRowsByVins, fetchUnitsByVins, isConfigured } from '../lib/db'
+import { fetchTrackingRowsByVins, fetchUnitsByVins, isConfigured, getCarsMode } from '../lib/db'
 import { MasterDefectAdmin } from '../components/MasterDefectAdmin'
 import { coFileFrom, useCoFile } from '../store/useCoFile'
 import type { Block, Unit } from '../types'
@@ -458,6 +458,24 @@ export function ImportPage() {
     setCoSaving(true)
     setCoProg({ pct: 0, label: 'กำลังรวมข้อมูลลงตารางหลัก…' })
     try {
+      // โหมด yard_cars: เครื่องถือเฉพาะรถของยาร์ดนี้ (รถที่ออกเกิน 48 ชม./อยู่ยาร์ดอื่นไม่อยู่ในเครื่อง)
+      // ไฟล์มีประวัติทั้งยาร์ด — ถ้าไม่ถามคลาวด์ก่อน คันที่เครื่องไม่มีจะถูกนับเป็น "ใหม่": สร้างระเบียน In Yard ซ้ำ
+      // ให้รถที่ออกไปแล้ว/อยู่ยาร์ดอื่น หรือเขียนช่องจากไฟล์ทับระเบียนที่ปิดแล้วทั้งก้อน → ดึงระเบียนปัจจุบันมาก่อน
+      if (getCarsMode() === 'yard_cars' && isConfigured()) {
+        const local = useTracking.getState().rows
+        const fileVins = [...new Set([...coParsed.rows, ...(coParsed.gateOutRows ?? [])].map((r) => r.vin))]
+        const missing = fileVins.filter((v) => !local[v])
+        if (missing.length) {
+          setCoProg({ pct: 0, label: `กำลังเช็ครถ ${missing.length.toLocaleString()} คันกับระบบกลาง…` })
+          let cloudRows: Awaited<ReturnType<typeof fetchTrackingRowsByVins>>
+          try { cloudRows = await fetchTrackingRowsByVins(missing) } catch {
+            toast('err', 'เช็คกับระบบกลางไม่สำเร็จ — ยังไม่ได้นำเข้า ลองใหม่เมื่อสัญญาณดี')
+            return
+          }
+          useTracking.getState().adoptCloudRows(cloudRows)
+          setCoProg({ pct: 0, label: 'กำลังรวมข้อมูลลงตารางหลัก…' })
+        }
+      }
       const { updated, added, skipped, gateOut, moved, otherYard, heldInYard } = commitCoInspection(coParsed)
       // rows AFTER the merge — this file may have just gated cars out, and those
       // count as gone for the defect pass below

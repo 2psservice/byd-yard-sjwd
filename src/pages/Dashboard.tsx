@@ -3,6 +3,7 @@ import { Car, Hourglass, AlertTriangle, Truck, Activity, X, Search, LogOut, Penc
 import * as db from '../lib/db'
 import { useYard, useUnits, useBlocks } from '../store/useYard'
 import { useTrackingRows, useTracking } from '../store/useTracking'
+import { useSiteClosedCount } from '../lib/useSiteHistory'
 import { useVisits } from '../store/useVisits'
 import { visitToTrackRow } from '../lib/visits'
 import { makeT } from '../i18n'
@@ -12,7 +13,7 @@ import { rowsForSite, rowInSite, departedFromSite } from '../lib/siteScope'
 import type { TrackRow } from '../lib/excelTracking'
 import { pct, pos, timeAgo } from '../lib/format'
 import { defectLabel } from '../lib/damageLabel'
-import { useOps, isPreGateInQueue, isQueueComplete, queueProgress, gateInArrived, isIncomingLotItem } from '../store/useOps'
+import { useOps, isPreGateInQueue, isQueueComplete, queueProgress, gateInArrived, isIncomingLotItem, useRemoteRowsVersion } from '../store/useOps'
 import { PageHead, ProgressBar, Stat } from '../components/ui'
 import { YardSummary } from '../components/YardSummary'
 import { STATUS_META } from '../lib/format'
@@ -225,6 +226,8 @@ export function Dashboard() {
   // จึงตกไปใช้สาขาสำรองที่นับจากรายการรถ แล้วได้ 0 ทั้งที่รถออกไปหลายร้อยคัน
   // ย้ายออกมาไว้ข้างนอกให้ทั้งสองสาขาใช้ตัวเดียวกัน
   const visitsMap = useVisits((st) => st.visits)
+  // โหมด yard_cars: เครื่องถือรถที่ออกไม่เกิน 48 ชม. — การ์ด Gate-out (ไม่มีกรอบเวลา) นับจากคลาวด์ (โหมดเดิมได้ null)
+  const closedCount = useSiteClosedCount(currentSite)
   const gateOutRows = useMemo(() => {
     const live = trackingRows.filter((r) => deriveCarStatus(r.cells) === 'Gate-out')
     if (!currentSite) return live
@@ -375,6 +378,7 @@ export function Dashboard() {
   }, [opsQueues, opsClosed, currentSite, trackingRows, dismissedPreGateIn])
   // รถในล็อตรับรถของยาร์ดนี้ที่แถวยังเป็นของยาร์ดอื่น (กำลังย้ายมา ยังไม่ผ่านประตูนี้) — ไม่อยู่ในแถวของยาร์ดนี้
   // ตัวเลข Pre Gate-in ด้านบนจึงไม่เคยนับ ทั้งที่การ์ดล็อตด้านล่างนับว่ายังไม่มาถึง (NYB2 210: ล็อต 107/210 แต่หัวการ์ดขึ้น 107)
+  const remoteV = useRemoteRowsVersion((st) => st.v) // yard_cars: รถที่ยังอยู่ยาร์ดต้นทาง (แคชคลาวด์) — วาดใหม่เมื่อเติม
   const incomingCount = useMemo(() => {
     if (!currentSite) return 0
     const vins = new Set<string>()
@@ -383,7 +387,7 @@ export function Dashboard() {
       for (const i of q.items) if (!dismissedPreGateIn[i.vin] && isIncomingLotItem(i, q)) vins.add(i.vin)
     }
     return vins.size
-  }, [opsQueues, opsClosed, currentSite, dismissedPreGateIn, allTrackingRows, sites]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [opsQueues, opsClosed, currentSite, dismissedPreGateIn, allTrackingRows, sites, remoteV]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const events = useMemo(() => {
     type Ev = { ts: number; vin: string; kind: string; text: string; color: string }
@@ -457,7 +461,9 @@ export function Dashboard() {
   const openGateOut = () => {
     const vins = s.gateOutRows.map((r) => r.vin)
     setView('units') // clears any filter first, so the VIN set goes on after
-    if (vins.length) setUnitVinFilter({ label: `Gate-out · ${vins.length.toLocaleString()} คัน`, vins })
+    // yard_cars: ตัวเลขบนการ์ดนับทั้งหมดจากคลาวด์ แต่เครื่องถือรายคันแค่ 48 ชม. — บอกให้ชัดว่ารายการคือช่วงล่าสุด
+    const recentOnly = closedCount != null && closedCount !== vins.length
+    if (vins.length) setUnitVinFilter({ label: `Gate-out · ${vins.length.toLocaleString()} คัน${recentOnly ? ' (48 ชม. ล่าสุด)' : ''}`, vins })
     else setUnitPreset('gateOut')
   }
   // imported data is row-based (not Unit) → jump to the Unit List, pre-filtered by
@@ -523,7 +529,7 @@ export function Dashboard() {
         <Stat label="Pre Gate-out" value={<Num n={s.preGateOut} />} accent="#f59e0b" icon={<LogOut size={17} />}
           sub={lang === 'th' ? 'รอออก (flush 09:30)' : 'awaiting 09:30'} image="/car-top.png" imageVariant="top"
           onClick={kpiClick('Pre Gate-out', '#f59e0b', () => false, 'preGateOut')} />
-        <Stat label="Gate-out" value={<Num n={s.gateOut} />} accent="#64748b" icon={<LogOut size={17} />}
+        <Stat label="Gate-out" value={<Num n={closedCount ?? s.gateOut} />} accent="#64748b" icon={<LogOut size={17} />}
           sub={lang === 'th' ? 'ออกจากลานแล้ว' : 'departed'} image="/car-top.png" imageVariant="top"
           onClick={openGateOut} />
         <Stat label="Preload" value={<Num n={s.preload} />} accent="#0d9488" icon={<Truck size={17} />}

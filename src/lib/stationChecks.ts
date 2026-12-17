@@ -10,7 +10,7 @@
  * ไปตารางด้วย การอ่านยังมาจากชีตเหมือนเดิม — เครื่องมือตรวจใน Settings ใช้ดูว่าตารางตรงกับ
  * ชีตแล้วก่อนสลับการอ่านในขั้นถัดไป
  */
-import { PDI_KEYS, PM_KEYS } from './trackingColumns'
+import { PDI_KEYS, PM_KEYS, defaultColumns } from './trackingColumns'
 import type { TrackRow, RowEvent } from './excelTracking'
 
 /** ช่องร่วมต่อคัน — ต้องตรงกับรายการใน supabase-station-checks.sql (backfill) */
@@ -45,12 +45,42 @@ export function sharedCellsOf(row: TrackRow): Record<string, string> {
   return out
 }
 
+// ประวัติเก็บ "ชื่อหัวคอลัมน์" (label) ไม่ใช่ key — ส่วนใหญ่ตรงกัน แต่ RE-PDI ต่างกัน
+// ("RE PDI  Date #1" → "RE PDI #1") เดิมเทียบแค่ key จึงหาประวัติของ RE-PDI ไม่เจอ
+let labelOf: Map<string, string> | undefined
+const labelFor = (key: string): string => {
+  if (!labelOf) labelOf = new Map(defaultColumns().map((c) => [c.key, c.label]))
+  return labelOf.get(key) ?? key
+}
+
 /** บรรทัดประวัติล่าสุดของช่องนั้น — บอกว่าใคร/เมื่อไร/จากสถานีหรือแอดมิน */
 function lastEvent(row: TrackRow, key: string): RowEvent | undefined {
   const h = row.history
   if (!h?.length) return undefined
-  for (let i = h.length - 1; i >= 0; i--) if (h[i].field === key) return h[i]
+  const label = labelFor(key)
+  for (let i = h.length - 1; i >= 0; i--) if (h[i].field === key || h[i].field === label) return h[i]
   return undefined
+}
+
+/** เวลาที่ชีตเขียนช่องนี้ล่าสุด (จากประวัติ) · 0 = ไม่รู้ (ไม่มีบรรทัดประวัติ) */
+export const sharedEventAt = (row: TrackRow, key: string): number => lastEvent(row, key)?.at ?? 0
+
+/**
+ * "ค่าในชีตตอนนี้" ได้มาเมื่อไร — บรรทัดประวัติล่าสุดของช่องนี้ที่ to ตรงกับค่าปัจจุบัน
+ * (บรรทัด from=to ของ logScan ที่จดค่าอื่นไว้จึงไม่นับ) · ไม่มีบรรทัดตรง แต่ช่องมีค่า = ค่ามาทางอื่น
+ * (นำเข้า / แก้ด้วย SQL ซึ่งตั้ง updated_at) → ใช้เวลาแถว · ช่องว่างและไม่มีบรรทัดตรง = 0 (ให้ตารางเติม)
+ */
+export function sheetValueAt(row: TrackRow, key: string): number {
+  const cur = (row.cells[key] ?? '').trim()
+  const h = row.history
+  if (h?.length) {
+    const label = labelFor(key)
+    for (let i = h.length - 1; i >= 0; i--) {
+      const e = h[i]
+      if ((e.field === key || e.field === label) && (e.to ?? '').trim() === cur) return e.at
+    }
+  }
+  return cur ? row.updatedAt ?? 0 : 0
 }
 
 /**
@@ -103,4 +133,40 @@ export function auditStationChecks(rows: TrackRow[], table: StationCheck[]): Sta
     for (const [key, v] of tbl) if (v && !sheet[key]) { a.onlyInTable++; push({ vin: r.vin, key, sheet: '', table: v }) }
   }
   return a
+}
+
+// ── แยกยาร์ด ขั้น 1b: อ่านช่องร่วมจากตาราง station_checks ──────────────────────────────
+// ค่าในตารางซ้อนทับ "ตอนแสดงผล/ตอนตัดสินใจ" เท่านั้น ไม่เขียนลง row.cells (ไม่งั้นการแก้ครั้งถัดไป
+// จะส่งค่าตารางกลับขึ้น tracking_rows และส่งซ้ำเข้า station_checks ด้วยเวลา/ชื่อคนผิด)
+/** ค่าในตารางของรถ 1 คัน: key → ค่า + เวลาที่เขียน (ms · 0 = ไม่รู้) */
+export type SharedEntries = Record<string, { value: string; at: number }>
+
+const overlayCache = new WeakMap<TrackRow, { entries: SharedEntries | undefined; out: TrackRow }>()
+
+/**
+ * แถวสำหรับแสดงผล/ตัดสินใจ: ช่องร่วมเป็น "ค่าใหม่สุด" ระหว่างชีตกับตาราง (ผู้ใช้เลือก 16 ธ.ค.)
+ * - ตารางเขียนหลังบรรทัดประวัติล่าสุดของช่องนั้นในชีต → ใช้ค่าตาราง (รวมค่าว่าง = ถูกล้าง)
+ * - เวลาเท่ากัน → ชีต (คือการเขียนเดียวกันที่สะท้อนไปตาราง) · เวลาของชีต = sheetValueAt
+ * - ตารางไม่รู้เวลา → ใช้เฉพาะเติมช่องที่ชีตว่าง
+ * คืน object เดิมเมื่อไม่มีอะไรเปลี่ยน
+ */
+export function overlayShared(row: TrackRow, entries: SharedEntries | undefined): TrackRow {
+  if (!entries) return row
+  const hit = overlayCache.get(row)
+  if (hit && hit.entries === entries) return hit.out
+  let patch: Record<string, string> | undefined
+  for (const key in entries) {
+    if (!SHARED.has(key)) continue
+    const t = entries[key]
+    const tv = (t.value ?? '').trim()
+    const sv = (row.cells[key] ?? '').trim()
+    if (tv === sv) continue
+    let take: boolean
+    if (!t.at) take = !sv
+    else take = t.at > sheetValueAt(row, key)
+    if (take) (patch ??= {})[key] = tv
+  }
+  const out = patch ? { ...row, cells: { ...row.cells, ...patch } } : row
+  overlayCache.set(row, { entries, out })
+  return out
 }

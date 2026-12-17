@@ -39,3 +39,7 @@ Thumbs.db
 
 # สำรองฐานข้อมูล (scripts/backup-supabase.mjs) — มีข้อมูลจริง ห้ามขึ้น git
 backups/
+
+# yard_cars migration output (contains VINs)
+.yard-cars/
+yard-cars-dryrun/

@@ -15,7 +15,9 @@ import { useActiveQueues, queueTypeOf, isSequenceQueue, type QueueType, type Wor
 import { PageHead, Segmented } from '../components/ui'
 import { partLabel, defectLabel, partBilingual, defectBilingual } from '../lib/damageLabel'
 import { stationLabelOf } from '../lib/carHistory'
-import { deriveCarStatus } from '../lib/carStatus'
+import { deriveCarStatus, gateOutScanMs } from '../lib/carStatus'
+import { getCarsMode } from '../lib/db'
+import { useSiteHistoryRows, mergeHistory } from '../lib/useSiteHistory'
 import { rowsForSite, departureFromSite, DEPARTURE_SETTLE_MS } from '../lib/siteScope'
 import { realDefects } from '../lib/finalCheckList'
 import { downloadBlob } from '../lib/defectReport'
@@ -171,7 +173,11 @@ export function Report2ps() {
   // ไม่เคยสแกน (เช่น Defect ที่นำเข้ามาจากไฟล์ Co-Inspection ของอีกยาร์ด)
   // ใช้กติกากลางของระบบแทน (rowsForSite): ดูแท็บยาร์ดของแถวหลักก่อน ถ้าไม่มี
   // ก็เทียบ "Location yard" กับชื่อยาร์ด — กติกาเดียวกับ Unit List/Dashboard
-  const rows = useMemo(() => rowsForSite(allRows, currentSite, sites), [allRows, currentSite, sites])
+  // โหมด yard_cars: เครื่องถือแถวของยาร์ดนี้อย่างเดียว (รถที่ออกเกิน 48 ชม. ไม่อยู่) — ดึงระเบียนปิดของยาร์ดนี้
+  // ตั้งแต่วันเริ่มที่เลือก (ไม่เลือก = 90 วันล่าสุด ไม่ดึงประวัติทั้งยาร์ดทุกครั้งที่เปิดหน้า) · โหมดเดิมได้ []
+  const yardMode = getCarsMode() === 'yard_cars'
+  const hist = useSiteHistoryRows(currentSite, from ? dayStart(from) : Date.now() - 90 * 24 * 3600_000, true) // เหตุการณ์สถานีอ่านประวัติของแถว
+  const rows = useMemo(() => mergeHistory(rowsForSite(allRows, currentSite, sites), hist.rows), [allRows, hist.rows, currentSite, sites])
   const rowByVin = useMemo(() => new Map(rows.map((r) => [r.vin, r])), [rows])
   // แถวหลักเป็นตัวตัดสินยาร์ดของรถ · unit ที่ไม่มีแถวหลักเลย (ของเก่า/กำพร้า)
   // ยังใช้กติกาเดิม จะได้ไม่มีข้อมูลหายไปเงียบๆ
@@ -182,17 +188,28 @@ export function Report2ps() {
   const departedCut = useMemo(() => {
     const m = new Map<string, number>()
     if (!currentSite) return m
+    if (yardMode) {
+      // ระเบียนปิดของยาร์ดนี้ (site = ที่นี่) — ตัดที่เวลาที่รถออก งานหลังจากนั้นเป็นของปลายทาง
+      for (const r of rows) {
+        if (deriveCarStatus(r.cells) !== 'Gate-out') continue
+        const at = gateOutScanMs(r.cells) || Number(r.cells['Car Status Set At'] || 0)
+        if (at > 0) m.set(r.vin, at + DEPARTURE_SETTLE_MS)
+      }
+      return m
+    }
     for (const r of allRows) {
       if (rowByVin.has(r.vin)) continue
       const d = departureFromSite(r.cells, currentSite, sites)
       if (d) m.set(r.vin, d.at + DEPARTURE_SETTLE_MS)
     }
     return m
-  }, [allRows, rowByVin, currentSite, sites])
+  }, [allRows, rows, rowByVin, currentSite, sites, yardMode])
   const units = useMemo(() => {
     if (!currentSite) return allUnits
+    // yard_cars: "ไม่มีแถวในเครื่อง" ไม่ได้แปลว่ารถไม่มีแถว — นับเฉพาะรถที่มีระเบียนของยาร์ดนี้ หรือ unit ที่ติดป้ายยาร์ดนี้
+    if (yardMode) return allUnits.filter((u) => rowByVin.has(u.vin) || u.site === currentSite)
     return allUnits.filter((u) => (hasRow.has(u.vin) ? rowByVin.has(u.vin) || departedCut.has(u.vin) : !u.site || u.site === currentSite))
-  }, [allUnits, currentSite, rowByVin, hasRow, departedCut])
+  }, [allUnits, currentSite, rowByVin, hasRow, departedCut, yardMode])
   const queues = useMemo(() => (currentSite ? allQueues.filter((q) => !q.site || q.site === currentSite) : allQueues), [allQueues, currentSite])
 
   // รถทุกคันที่เคยเข้ายาร์ดนี้ ทั้งที่ยังอยู่และที่ออกไปแล้ว (09/11: LC0CE4CBXT4335837 สแกน

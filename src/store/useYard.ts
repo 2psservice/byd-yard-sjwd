@@ -13,7 +13,8 @@ import type { RawRow } from '../lib/excel'
 import type { DefectRow, TrackRow } from '../lib/excelTracking'
 import * as db from '../lib/db'
 import { useUnitsView } from './useUnitsView'
-import { idbGetAllUnits, idbPutUnits, idbDeleteUnits, idbClearUnits } from '../lib/idb'
+import { REHEARSING, REHEARSE_TOGGLED } from '../lib/rehearse'
+import { idbGetAllUnits, idbPutUnits, idbDeleteUnits, idbClearUnits, idbClear, idbClearVisits } from '../lib/idb'
 import { onSync, sendSync, type MoveMsg, type MovesPayload } from '../lib/syncBus'
 import { verifyPassword } from '../lib/password'
 import { resolvePart, resolveDefect } from '../lib/masterDefect'
@@ -53,20 +54,65 @@ function persistedUnitsMode(): db.UnitsMode {
   try { return localStorage.getItem(UNITS_MODE_KEY) === 'yard_units' ? 'yard_units' : 'units' } catch { return 'units' }
 }
 db.setUnitsMode(persistedUnitsMode())
+// ขั้นที่ 3: โหมดตารางแถวรถ (สวิตช์ app_config 'cars_mode') — กติกาเดียวกัน ตรวจพร้อมกันใน checkUnitsMode
+const CARS_MODE_KEY = 'sjwd-cars-mode'
+if (REHEARSE_TOGGLED && typeof window !== 'undefined') {
+  // สลับเข้า/ออกโหมดซ้อม = แคชรถในเครื่องเป็นของอีกโหมด → ล้าง แล้วโหลดใหม่ (ไม่มีพารามิเตอร์)
+  try {
+    const raw = localStorage.getItem('sjwd-tracking')
+    if (raw) { const j = JSON.parse(raw); if (j?.state) { j.state.lastSync = 0; localStorage.setItem('sjwd-tracking', JSON.stringify(j)) } }
+  } catch { /* ไม่มีสำเนา */ }
+  const url = new URL(window.location.href); url.searchParams.delete('rehearse')
+  // ออกจากโหมดซ้อม: งานค้างส่งของทุก store (คิว ช่องจอด ตำหนิ …) ถูกกันไว้ระหว่างซ้อม — ห้ามหลุดขึ้นฐานจริงทีหลัง → ล้างเครื่องทั้งหมด
+  const wipeAll = async () => {
+    if (REHEARSING) return
+    try { localStorage.clear(); sessionStorage.clear() } catch { /* */ }
+    const dbs = await indexedDB.databases?.().catch(() => []) ?? []
+    await Promise.all(dbs.map((d) => d.name ? new Promise((r) => { const q = indexedDB.deleteDatabase(d.name!); q.onsuccess = q.onerror = q.onblocked = () => r(null) }) : null))
+  }
+  Promise.all([idbClear().catch(() => {}), idbClearVisits().catch(() => {})]).then(wipeAll).finally(() => window.location.replace(url.toString()))
+}
+function persistedCarsMode(): db.CarsMode {
+  if (REHEARSING) return 'yard_cars'
+  try { return localStorage.getItem(CARS_MODE_KEY) === 'yard_cars' ? 'yard_cars' : 'tracking' } catch { return 'tracking' }
+}
+db.setCarsMode(persistedCarsMode())
+if (REHEARSING && typeof document !== 'undefined') {
+  const b = document.createElement('div')
+  b.textContent = 'ซ้อม yard_cars (เครื่องนี้เครื่องเดียว) · ปิด: ?rehearse=off'
+  b.setAttribute('style', 'position:fixed;left:8px;bottom:8px;z-index:99999;background:#dc2626;color:#fff;font:600 12px sans-serif;padding:4px 8px;border-radius:6px;pointer-events:none')
+  document.addEventListener('DOMContentLoaded', () => document.body.appendChild(b))
+  if (document.body) document.body.appendChild(b)
+}
 let unitsModeChecked = false
 /**
  * เทียบโหมดกับสวิตช์บนคลาวด์ — 'same' ตรงกัน · 'changed' ต่างกัน (จำโหมดใหม่ + ล้างแคชรถแล้ว รอรีโหลด) ·
  * 'unknown' อ่านไม่ได้ (ออฟไลน์/ล้ม — ใช้โหมดที่จำไว้ต่อ ไม่เดา)
  */
 export async function checkUnitsMode(): Promise<'same' | 'changed' | 'unknown'> {
-  const flag = await db.fetchUnitsModeFlag()
-  if (flag === undefined) return 'unknown'
+  const [flag, carsFlag] = await Promise.all([db.fetchUnitsModeFlag(), db.fetchCarsModeFlag()])
+  if (flag === undefined || carsFlag === undefined) return 'unknown'
   unitsModeChecked = true
   const cloud: db.UnitsMode = flag ?? 'units'
-  if (cloud === db.getUnitsMode()) return 'same'
-  try { localStorage.setItem(UNITS_MODE_KEY, cloud) } catch { /* เก็บไม่ได้ — ตัวกันรีโหลดวนอยู่ใน reloadForUnitsMode */ }
-  await idbClearUnits().catch(() => {})
-  return 'changed'
+  const cloudCars: db.CarsMode = REHEARSING ? 'yard_cars' : carsFlag ?? 'tracking'
+  let changed = false
+  if (cloud !== db.getUnitsMode()) {
+    try { localStorage.setItem(UNITS_MODE_KEY, cloud) } catch { /* เก็บไม่ได้ — ตัวกันรีโหลดวนอยู่ใน reloadForUnitsMode */ }
+    await idbClearUnits().catch(() => {})
+    changed = true
+  }
+  if (cloudCars !== db.getCarsMode()) {
+    // แถวรถในเครื่องเป็นของโหมดเก่า (ทั้งบริษัท / ไม่มี seq) — ล้าง + ให้รอบแรกหลังรีโหลดดึงเต็ม
+    try { localStorage.setItem(CARS_MODE_KEY, cloudCars) } catch { /* เหมือนข้างบน */ }
+    await Promise.all([idbClear().catch(() => {}), idbClearVisits().catch(() => {})])
+    try {
+      const k = 'sjwd-tracking'
+      const raw = localStorage.getItem(k)
+      if (raw) { const j = JSON.parse(raw); if (j?.state) { j.state.lastSync = 0; localStorage.setItem(k, JSON.stringify(j)) } }
+    } catch { /* ไม่มีสำเนาในเครื่อง = ดึงเต็มอยู่แล้ว */ }
+    changed = true
+  }
+  return changed ? 'changed' : 'same'
 }
 /** รีโหลดแอปเพื่อใช้โหมดใหม่ — ครั้งเดียวต่อเซสชัน (ถ้าเครื่องจำโหมดไม่ได้ จะไม่รีโหลดวน) คืน false = รีโหลดไม่ได้ (ให้แสดงป้ายแทน) */
 export function reloadForUnitsMode(): boolean {
@@ -2413,7 +2459,9 @@ export const useYard = create<YardState>()(
             if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
               set({ unitsRealtimeConnected: false })
               unitsHadDrop = true
-              if (unitsChannel) { supabase.removeChannel(unitsChannel); unitsChannel = null }
+              // ปล่อยตัวแปรก่อนลบ — removeChannel ยิง CLOSED กลับมาที่ callback นี้ทันที เดิมวนลบซ้ำจน stack ล้น
+              // (เห็นตอนซ้อม 17 ธ.ค.: RangeError ทุกครั้งที่สลับยาร์ด)
+              if (unitsChannel) { const ch = unitsChannel; unitsChannel = null; supabase.removeChannel(ch) }
               setTimeout(() => {
                 // still logged in and nobody resubscribed already (site switch)?
                 if (!unitsChannel && get().loggedInUserId) get().subscribeRealtime()
@@ -2423,7 +2471,7 @@ export const useYard = create<YardState>()(
       },
 
       unsubscribeRealtime: () => {
-        if (unitsChannel) { supabase.removeChannel(unitsChannel); unitsChannel = null; unitTs.clear() }
+        if (unitsChannel) { const ch = unitsChannel; unitsChannel = null; unitTs.clear(); supabase.removeChannel(ch) }
         set({ unitsRealtimeConnected: false })
       },
 
@@ -2747,7 +2795,8 @@ function flushUnitsIdb() {
 }
 // ยาร์ดที่เลือกอยู่ → db (โหมด yard_units ใช้กรอง/เขียนแถวของยาร์ดนี้เมื่อผู้เรียกไม่ได้ระบุ)
 db.setUnitsSite(useYard.getState().currentSite)
-useYard.subscribe((s, prev) => { if (s.currentSite !== prev.currentSite) db.setUnitsSite(s.currentSite) })
+db.setCarsSite(useYard.getState().currentSite)
+useYard.subscribe((s, prev) => { if (s.currentSite !== prev.currentSite) { db.setUnitsSite(s.currentSite); db.setCarsSite(s.currentSite) } })
 useYard.subscribe((s) => {
   if (s.units === unitsIdbLastRef) return
   unitsIdbLastRef = s.units

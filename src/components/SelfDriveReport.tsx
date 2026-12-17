@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Car, FileSpreadsheet } from 'lucide-react'
 import { useYard } from '../store/useYard'
 import { useTrackingRows } from '../store/useTracking'
 import { allSelfDrives, awaitingArrival, type SelfDrive } from '../lib/selfDrive'
 import { downloadBlob } from '../lib/defectReport'
 import { rowInSite } from '../lib/siteScope'
+import * as db from '../lib/db'
+import { mergeHistory, useSiteHistoryRows } from '../lib/useSiteHistory'
 import { useCarDetail } from './CarDetailLink'
 import type { TrackRow } from '../lib/excelTracking'
 
@@ -25,10 +27,32 @@ export function SelfDriveReport() {
   const [lightbox, setLightbox] = useState<string | null>(null)
   const car = useCarDetail()
 
+  // yard_cars: เครื่องถือเฉพาะรถของยาร์ดนี้ — (1) รถที่ขับออกไปเกิน 48 ชม. อ่านระเบียนปิดของยาร์ดนี้ย้อนหลัง 90 วัน
+  // (2) เวลาถึง/ไมล์ถึงอยู่ในระเบียนของยาร์ดปลายทาง → รถที่ขับออกจากที่นี่แต่ยังไม่มีเวลาถึง ถามระเบียนปัจจุบันจากคลาวด์
+  const yardMode = db.getCarsMode() === 'yard_cars'
+  const hist = useSiteHistoryRows(currentSite, yardMode ? Date.now() - 90 * 86_400_000 : null)
+  const base = useMemo(() => mergeHistory(rows, hist.rows), [rows, hist.rows])
+  const [remote, setRemote] = useState<Map<string, TrackRow>>(new Map())
+  // รายการ VIN เป็นข้อความ — แถวเปลี่ยน (realtime) แต่ชุดรถเดิม = ไม่ถามคลาวด์ซ้ำ
+  const awaitingKey = useMemo(() => {
+    if (!yardMode || !here) return ''
+    const names = new Set([here.name, here.code].filter(Boolean).map((x) => norm(x)))
+    return base.filter((r) => allSelfDrives(r.cells).some((d) => names.has(norm(d.from)) && !d.inAt)).map((r) => r.vin).sort().join(',')
+  }, [yardMode, here, base])
+  useEffect(() => {
+    if (!awaitingKey) return
+    let live = true
+    db.fetchTrackingRowsByVins(awaitingKey.split(',').slice(0, 1000))
+      .then((got) => { if (live) setRemote(new Map(got.filter((r) => !r.deletedAt).map((r) => [r.vin, r]))) })
+      .catch(() => {})
+    return () => { live = false }
+  }, [awaitingKey])
+
   const lines = useMemo<Line[]>(() => {
     const names = new Set([here?.name, here?.code].filter(Boolean).map((x) => norm(x)))
     const out: Line[] = []
-    for (const row of rows) {
+    for (const row0 of base) {
+      const row = remote.get(row0.vin) ?? row0
       // every drive of the car (its log + the current one), not only the latest — each judged by its own
       // from / to: a drive belongs to this yard's report when it left from here or came here
       const all = allSelfDrives(row.cells)
@@ -40,7 +64,7 @@ export function SelfDriveReport() {
       })
     }
     return out.sort((a, b) => (b.d.inAt ?? b.d.outAt ?? 0) - (a.d.inAt ?? a.d.outAt ?? 0))
-  }, [rows, sites, currentSite, here])
+  }, [base, remote, sites, currentSite, here])
 
   /** arrived · still on the road · or started and never recorded as arrived (cancelled / received another way) */
   const stateOf = (l: Line) => (l.d.inAt ? 'ถึงแล้ว' : awaitingArrival(l.row.cells) ? 'กำลังเดินทาง' : 'ไม่ได้บันทึกถึง')

@@ -3,7 +3,7 @@ import { ScanLine, LogOut, ChevronDown, ChevronRight, CheckCircle2, Clock, Calen
 import { useYard, useUnits } from '../store/useYard'
 import { PageHead, cx } from '../components/ui'
 import { useTracking, useTrackingRows } from '../store/useTracking'
-import { useActiveQueues, useOps, queueProgress, isSequenceQueue, isQueueComplete, isPreGateInQueue, gateInArrived, gateInPendingItems } from '../store/useOps'
+import { useActiveQueues, useOps, queueProgress, isSequenceQueue, isQueueComplete, isPreGateInQueue, gateInArrived, gateInPendingItems, remoteRowOf, useRemoteRowsVersion } from '../store/useOps'
 import type { WorkQueue } from '../store/useOps'
 import { deriveCarStatus, CAR_STATUS_META } from '../lib/carStatus'
 import { rowInSite } from '../lib/siteScope'
@@ -11,6 +11,8 @@ import { MONTH_ABBR, parseLooseDate, dateKey, todayKey, fmtDateTh, gateInDateKey
 import { SeqQueuePicker } from '../components/SeqQueueList'
 import type { TrackRow } from '../lib/excelTracking'
 import { matchVins } from '../lib/findCar'
+import { getCarsMode } from '../lib/db'
+import { fetchCarsForTerms } from '../lib/useCloudRows'
 
 // keep re-export so UnitDetail.tsx can still import it from here
 export { zoneLabel } from '../components/CarDiagramMultiView'
@@ -459,8 +461,19 @@ function EditQueueVinsModal({ q, rows, modelByVin, dismissedRows, onClose }: {
     return () => window.removeEventListener('keydown', h)
   }, [onClose])
 
-  const doAdd = () => {
-    const { found, notFound } = matchVins(text, rows)
+  const doAdd = async () => {
+    let { found, notFound } = matchVins(text, rows)
+    // โหมด yard_cars: รถที่ยังอยู่ยาร์ดต้นทาง (ย้ายมาที่นี่) ไม่อยู่ในเครื่อง — ถามคลาวด์ก่อนตอบ "ไม่พบ"
+    if (notFound.length && getCarsMode() === 'yard_cars') {
+      try {
+        const cloud = await fetchCarsForTerms(notFound)
+        if (cloud.length) {
+          const more = matchVins(notFound.join('\n'), cloud)
+          found = [...found, ...more.found]
+          notFound = more.notFound
+        }
+      } catch { toast('err', 'เช็คกับระบบกลางไม่สำเร็จ — ลองใหม่เมื่อสัญญาณดี'); return }
+    }
     if (!found.length) {
       toast('err', notFound.length ? `ไม่พบเลขวิน: ${notFound.slice(0, 5).join(', ')}` : 'ยังไม่ได้ใส่เลขวิน')
       return
@@ -615,11 +628,18 @@ function PreGateInQueues({ filterDate }: { filterDate: string | null }) {
   const [moving, setMoving] = useState<{ fromId: string; vin: string } | null>(null)
   const [editingVins, setEditingVins] = useState<string | null>(null)
   const longPress = useRef<number | null>(null)
+  const remoteV = useRemoteRowsVersion((s) => s.v)
   const modelByVin = useMemo(() => {
     const m = new Map<string, string>()
     for (const r of rows) m.set(r.vin, r.cells['Model name'] || r.cells['Model'] || '')
+    // yard_cars: รถในล็อตที่ยังอยู่ยาร์ดต้นทาง — รุ่นจากระเบียนปัจจุบันบนคลาวด์ (โหมดเดิมไม่มีอะไรเพิ่ม)
+    for (const q of all) if (isPreGateInQueue(q)) for (const i of q.items) {
+      if (m.has(i.vin)) continue
+      const r = remoteRowOf(i.vin)
+      if (r) m.set(i.vin, r.cells['Model name'] || r.cells['Model'] || '')
+    }
     return m
-  }, [rows])
+  }, [rows, all, remoteV]) // eslint-disable-line react-hooks/exhaustive-deps
   // inspector fallback: auto-reconciled gate-ins don't set the item's doneBy, but
   // doTrackingGateIn stamps the operator into the 'Gate In Inspector' cell.
   const inspectorByVin = useMemo(() => {

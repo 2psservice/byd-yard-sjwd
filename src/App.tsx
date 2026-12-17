@@ -22,7 +22,7 @@ import { yardLocCode, LAST_LOCATION_KEY } from './lib/groupingImport'
 import { matchModel } from './lib/sampleData'
 import { isPhone } from './lib/device'
 import { buildHeartbeat, deviceId, shouldSendHeartbeat } from './lib/heartbeat'
-import { reportHeartbeat, logDeviceReport, upsertDriverTrips } from './lib/db'
+import { reportHeartbeat, logDeviceReport, upsertDriverTrips, getCarsMode } from './lib/db'
 import { tripsToBackfill } from './lib/driverTrips'
 import { readDeviceInfo, dailyReportDue, markDailyReport, compactMarks, getLongTasks, startWedgeWatch } from './lib/deviceInfo'
 import { getBootMarks } from './lib/loadMarks'
@@ -296,7 +296,7 @@ export default function App() {
     const t = setTimeout(() => {
       const rows = useTracking.getState().rows
       const ys = useYard.getState()
-      const todo = tripsToBackfill(ys.trips, (vin) => !!rows[vin])
+      const todo = tripsToBackfill(ys.trips, (vin) => !!rows[vin] || (getCarsMode() === 'yard_cars' && !!ys.units[vin])) // yard_cars: เครื่องไม่ถือแถวยาร์ดอื่น
       if (!todo.length) return
       void upsertDriverTrips(todo.map((trip) => ({ trip, site: ys.units[trip.vin]?.site ?? rows[trip.vin]?.site ?? ys.currentSite })))
         .then((ok) => { if (ok) console.info(`[trips] uploaded ${todo.length} earlier drive(s) from this device`) })
@@ -602,13 +602,21 @@ export default function App() {
       if (st.lastSync <= 0) return
       const vins = Object.values(st.rows).map((r) => r.vin)
       if (!vins.length) return
+      if (getCarsMode() === 'yard_cars' && !useYard.getState().currentSite) return // ยังไม่ได้เลือกยาร์ด — รอ
       purgedRef.current = true
       // data fix: tombstone-delete leaked placeholder codes so they never
       // resurface from another device's cache, and keep them OUT of the
       // keep-set below so any stray unit of theirs is purged the same pass
       const junk = vins.filter((v) => isJunkVin(v))
       if (junk.length) useTracking.getState().deleteRows(junk)
-      purgeNonTracking(new Set(vins.filter((v) => !isJunkVin(v))))
+      const keep = new Set(vins.filter((v) => !isJunkVin(v)))
+      // โหมด yard_cars: เครื่องถือแถวรถเฉพาะยาร์ดที่เลือก — "ไม่มีแถว" ไม่ได้แปลว่ารถไม่มีจริง
+      // ตัดได้เฉพาะรถบนผังของยาร์ดนี้ที่ไม่มีระเบียนของยาร์ดนี้ · รถบนผังยาร์ดอื่น (ถ้าเครื่องถืออยู่) ไม่แตะ
+      if (getCarsMode() === 'yard_cars') {
+        const here = useYard.getState().currentSite!
+        for (const u of Object.values(useYard.getState().units)) if (u.site !== here) keep.add(u.vin)
+      }
+      purgeNonTracking(keep)
     }
     tryPurge()
     return useTracking.subscribe(tryPurge)

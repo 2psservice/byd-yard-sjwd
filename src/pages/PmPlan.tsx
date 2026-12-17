@@ -27,6 +27,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { CalendarClock, Send, Table2, ClipboardList, Search, Download, Upload, Loader2, FileSpreadsheet, CheckCircle2, AlertTriangle } from 'lucide-react'
 import { useTracking, useTrackingRows } from '../store/useTracking'
+import * as db from '../lib/db'
 import { useYard } from '../store/useYard'
 import { useOps } from '../store/useOps'
 import { parseCellDate, pmCountFrom, PM_KEYS } from '../lib/trackingColumns'
@@ -124,7 +125,11 @@ export function PmPlan() {
   const { ctx, dayCounts, dayLabel } = useStationCtx(day)
   const [ym, setYm] = useState<string>(ymNow)
   // which yard to show — the active site by default, or every yard
-  const [siteSel, setSiteSel] = useState<string>(() => currentSite ?? 'all')
+  const [siteSel0, setSiteSel] = useState<string>(() => currentSite ?? 'all')
+  // yard_cars: เครื่องถือรถเฉพาะยาร์ดที่เลือก — "ทุก site" ตอบไม่ได้ · เลือกยาร์ดอื่น = สลับยาร์ดของแอป (โหลดรถยาร์ดนั้น)
+  const yardMode = db.getCarsMode() === 'yard_cars'
+  const siteSel = yardMode ? (currentSite ?? 'all') : siteSel0
+  const pickSite = (v: string) => { if (yardMode) { if (v !== 'all' && v !== currentSite) setCurrentSite(v) } else setSiteSel(v) }
   const [q, setQ] = useState('') // PM Status tab: vin / model filter
   const car = useCarDetail() // PM STATUS rows open the car's popup (07/12)
 
@@ -445,8 +450,9 @@ export function PmPlan() {
         {/* yard selector — own site or all */}
         <label className="flex items-center gap-2 px-3 py-2 rounded-xl" style={{ background: 'var(--chip)' }}>
           <span className="text-[12.5px] font-semibold" style={{ color: 'var(--muted)' }}>Site:</span>
-          <select className="bg-transparent outline-none text-[13px] font-bold" style={{ color: 'var(--brand)' }} value={siteSel} onChange={(e) => setSiteSel(e.target.value)}>
-            <option value="all">ทุก site งาน</option>
+          <select className="bg-transparent outline-none text-[13px] font-bold" style={{ color: 'var(--brand)' }} value={siteSel} onChange={(e) => pickSite(e.target.value)}
+            title={yardMode ? 'เลือกยาร์ด = สลับยาร์ดของแอป (เครื่องโหลดรถทีละยาร์ด)' : undefined}>
+            {!yardMode && <option value="all">ทุก site งาน</option>}
             {siteList.map((r) => <option key={r.id} value={r.id}>{r.short}</option>)}
           </select>
         </label>

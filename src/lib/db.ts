@@ -12,6 +12,7 @@ import type { TrackRow } from './excelTracking'
 import { rowToDamage, DAMAGE_LIGHT_COLS, DAMAGE_LIGHT_COLS_BASIC } from './damageRow'
 import type { StationCheck } from './stationChecks'
 import type { WorkQueue } from '../store/useOps'
+import * as yc from './yardCarsDb'
 
 export { isConfigured } from './supabase'
 
@@ -134,6 +135,38 @@ function yardRows(units: Unit[]): Record<string, unknown>[] {
     out.push(r)
   }
   return out
+}
+
+// ── แยกข้อมูลรายยาร์ด ขั้นที่ 3: โหมดตารางแถวรถ (docs/site-separation-design.md §5.2) ─────────────────
+// 'tracking'  = เดิม: tracking_rows 1 แถวต่อ VIN ทั้งบริษัท + visits แถวรอบ
+// 'yard_cars' = ใหม่: yard_cars 1 ระเบียนต่อ (ยาร์ด, VIN, รอบ) — เครื่องอ่านเฉพาะยาร์ดที่เลือก (lib/yardCarsDb.ts)
+// สลับด้วย app_config 'cars_mode' ตอน cutover · ก่อนสลับทุกอย่างทำงานเหมือนเดิมทุกบรรทัด
+export type CarsMode = 'tracking' | 'yard_cars'
+let carsMode: CarsMode = 'tracking'
+/** ยาร์ดที่เลือกอยู่ (store ตั้งให้) — โหมด yard_cars อ่าน/ลบเฉพาะยาร์ดนี้ */
+let carsSite: string | null = null
+export const getCarsMode = (): CarsMode => carsMode
+export function setCarsMode(m: CarsMode): void { carsMode = m }
+export function setCarsSite(siteId: string | null): void { carsSite = siteId }
+export const getCarsSite = (): string | null => carsSite
+const carsYard = () => carsMode === 'yard_cars'
+/** ตาราง + ตัวกรอง realtime ของแถวรถ ณ โหมดปัจจุบัน */
+export function carsRealtimeTarget(siteId: string | null): { table: string; filter?: string } {
+  if (carsYard()) return { table: yc.YARD_CARS, filter: siteId ? `site_id=eq.${siteId}` : undefined }
+  return { table: 'tracking_rows', filter: siteId ? `site=eq.${siteId}` : undefined }
+}
+export { knownSeq, shouldApplyYardCar, yardCarToTrackRow, noteMoveFrom, noteForce, yardLocalCount } from './yardCarsDb'
+/** โหมด yard_cars: ยาร์ดอื่นที่รถอยู่ในลานตอนนี้ (null = ไม่มี / โหมดเดิม) · โยน error เมื่อถามคลาวด์ไม่ได้ */
+export const arrivedElsewhere = (vin: string, siteId: string): Promise<string | null> =>
+  carsYard() ? yc.arrivedElsewhere(vin, siteId) : Promise.resolve(null)
+
+/** สวิตช์จากคลาวด์: null = ยังไม่ได้ตั้ง (ใช้ 'tracking') · undefined = อ่านไม่ได้ (ออฟไลน์/ล้ม) */
+export async function fetchCarsModeFlag(): Promise<CarsMode | null | undefined> {
+  if (!isConfigured()) return undefined
+  const { data, error } = await supabase.from('app_config').select('value').eq('id', 'cars_mode').maybeSingle()
+  if (error) { if (error.code !== '42P01') console.error('[db] fetchCarsModeFlag', error); return error.code === '42P01' ? null : undefined }
+  const m = (data?.value as { mode?: string } | null | undefined)?.mode
+  return m === 'yard_cars' ? 'yard_cars' : m === 'tracking' ? 'tracking' : null
 }
 
 // ── domain → row ─────────────────────────────────────────────────────────
@@ -1263,6 +1296,7 @@ const toTrackRow = (r: TrackRowRow): TrackRow => ({
  * declares a car not found, it asks the cloud for that one car.
  */
 export async function fetchTrackingRowsByVin(q: string): Promise<TrackRow[]> {
+  if (carsYard()) return yc.fetchCarsByVinQuery(q)
   if (!isConfigured() || q.length < 3) return []
   const run = (cols: string) => {
     let query = supabase.from('tracking_rows').select(cols)
@@ -1289,6 +1323,11 @@ export async function fetchTrackingRowsByVin(q: string): Promise<TrackRow[]> {
  *   instead of 8 sequential ones → ~10s becomes ~1s).
  */
 export async function fetchTrackingRows(sinceMs?: number): Promise<TrackRow[]> {
+  if (carsYard()) {
+    // ยาร์ดเดียวเสมอ — ยังไม่ได้เลือกยาร์ด = ไม่มีอะไรให้ดึง (ไม่ดึงทั้งบริษัทมาปน)
+    if (!carsSite) return []
+    return sinceMs ? yc.fetchSiteCarsSince(carsSite, sinceMs) : yc.fetchSiteCars(carsSite)
+  }
   if (!isConfigured()) return []
   const PAGE = 1000
   const sinceIso = sinceMs ? new Date(sinceMs).toISOString() : null
@@ -1410,6 +1449,7 @@ export const SITE_PULL_CONCURRENCY = 4
  * never as zero.
  */
 export async function countTrackingRows(): Promise<number | null> {
+  if (carsYard()) return carsSite ? yc.countSiteCars(carsSite) : null
   if (!isConfigured()) return null
   let res = await supabase.from('tracking_rows').select('vin', { count: 'exact', head: true }).is('deleted_at', null)
   if (res.error && isMissingColumn(res.error)) {
@@ -1441,6 +1481,7 @@ export async function fetchTrackingRowsForSite(
    *  (the full list is still returned at the end) */
   onBatch?: (batch: TrackRow[]) => void,
 ): Promise<TrackRow[]> {
+  if (carsYard()) return yc.fetchSiteCars(site.id, onBatch)
   if (!isConfigured()) return []
   const PAGE = 1000
   const seen = new Set<string>()
@@ -1510,6 +1551,7 @@ export async function fetchTrackingRowsForSite(
  * without a target.
  */
 export async function countTrackingRowsForSite(site: { id: string; name?: string; code?: string }): Promise<number | null> {
+  if (carsYard()) return yc.countSiteCars(site.id)
   if (!isConfigured()) return null
   const count = async (apply: (q: any) => any): Promise<number | null> => {
     let res: any = await apply(supabase.from('tracking_rows').select('vin', { count: 'exact', head: true }).is('deleted_at', null))
@@ -1530,9 +1572,11 @@ export async function countTrackingRowsForSite(site: { id: string; name?: string
   } catch { return null }
 }
 
-/** บันทึก/อัปเดตรายการรถ (batch ทีละ 500 แถว) */
-export async function upsertTrackingRows(rows: TrackRow[]): Promise<void> {
-  if (!isConfigured() || !rows.length) return
+/** บันทึก/อัปเดตรายการรถ (batch ทีละ 500 แถว) · คืนแถวที่ฐานข้อมูลไม่รับ (โหมด yard_cars เท่านั้น — โหมดเดิมคืน []) */
+export type PutSkip = yc.PutSkip
+export async function upsertTrackingRows(rows: TrackRow[]): Promise<PutSkip[]> {
+  if (carsYard()) return rows.length ? yc.putYardCars(rows.map(yc.trackRowToPut)) : []
+  if (!isConfigured() || !rows.length) return []
   const CHUNK = 500
   for (let i = 0; i < rows.length; i += CHUNK) {
     const slice = rows.slice(i, i + CHUNK)
@@ -1563,6 +1607,7 @@ export async function upsertTrackingRows(rows: TrackRow[]): Promise<void> {
     }
     if (error) { console.error('[db] upsertTrackingRows chunk', i, error); throw error }
   }
+  return []
 }
 
 /**
@@ -1573,6 +1618,14 @@ export async function upsertTrackingRows(rows: TrackRow[]): Promise<void> {
  */
 export async function insertTrackingRowsIfAbsent(rows: TrackRow[]): Promise<Set<string>> {
   const inserted = new Set<string>()
+  if (carsYard() && isConfigured() && rows.length) {
+    // "ยังไม่มี" = VIN นี้ไม่มีระเบียนที่ยาร์ดไหนเลย (ความหมายเดียวกับแถวเดียวต่อ VIN ของโหมดเดิม)
+    const have = await yc.existingVins(rows.map((r) => r.vin))
+    const fresh = rows.filter((r) => !have.has(r.vin))
+    const skipped = new Set((await yc.putYardCars(fresh.map(yc.trackRowToPut))).map((x) => x.vin))
+    for (const r of fresh) if (!skipped.has(r.vin)) inserted.add(r.vin)
+    return inserted
+  }
   if (!isConfigured() || !rows.length) return inserted
   const CHUNK = 500
   for (let i = 0; i < rows.length; i += CHUNK) {
@@ -1595,6 +1648,11 @@ export async function insertTrackingRowsIfAbsent(rows: TrackRow[]): Promise<Set<
 /** The cars' cells and yard only (no history) — the Driver list reads where a Self drive queue's cars are now
  *  (16/12). One light read by primary key per 200 VINs; null = could not read (keep what the list shows). */
 export async function fetchTrackingCellsByVins(vins: string[]): Promise<{ vin: string; site: string | null; cells: Record<string, string> }[] | null> {
+  if (carsYard()) {
+    try {
+      return (await yc.fetchCarsByVins(vins)).filter((r) => !r.deletedAt).map((r) => ({ vin: r.vin, site: r.site ?? null, cells: r.cells }))
+    } catch { return null }
+  }
   if (!isConfigured() || !vins.length) return []
   const out: { vin: string; site: string | null; cells: Record<string, string> }[] = []
   try {
@@ -1608,6 +1666,7 @@ export async function fetchTrackingCellsByVins(vins: string[]): Promise<{ vin: s
 }
 
 export async function fetchTrackingRowsByVins(vins: string[]): Promise<TrackRow[]> {
+  if (carsYard()) return yc.fetchCarsByVins(vins)
   if (!isConfigured() || !vins.length) return []
   const out: TrackRow[] = []
   const CHUNK = 200
@@ -1661,10 +1720,45 @@ export async function fetchStationChecksByVins(vins: string[]): Promise<StationC
   return out
 }
 
+/** ช่องร่วมที่เปลี่ยนหลังเวลา since (ms) — ดึงส่วนต่างตามรอบซิงก์ (ขั้น 1b) · คืนพร้อม updated_at ล่าสุด
+ *  ไล่หน้าแบบ keyset (updated_at, vin, key) — SQL แก้ทีละมากทำให้หลายพันช่องมีเวลาเดียวกันได้ */
+export async function fetchStationChecksSince(since: number): Promise<{ items: StationCheck[]; maxUpdated: number }> {
+  if (!isConfigured()) return { items: [], maxUpdated: since }
+  const items: StationCheck[] = []
+  let maxUpdated = since
+  let cur: { u: string; vin: string; key: string } | null = null
+  const sinceIso = new Date(since).toISOString()
+  for (let guard = 0; guard < 200; guard++) {
+    let q: any = supabase.from('station_checks').select('vin, key, value, at, by, src, site_id, updated_at')
+    if (!cur) q = q.gt('updated_at', sinceIso)
+    else {
+      const k = (v: string) => `"${v.replace(/"/g, '\\"')}"`
+      q = q.or(`updated_at.gt.${k(cur.u)},and(updated_at.eq.${k(cur.u)},vin.gt.${k(cur.vin)}),and(updated_at.eq.${k(cur.u)},vin.eq.${k(cur.vin)},key.gt.${k(cur.key)})`)
+    }
+    const { data, error } = await q.order('updated_at').order('vin').order('key').limit(1000)
+    if (error) { console.error('[db] fetchStationChecksSince', error); throw error }
+    const batch = (data ?? []) as DbStationCheck[]
+    for (const r of batch) {
+      items.push({ vin: r.vin, key: r.key, value: r.value ?? '', at: r.at ? new Date(r.at).getTime() : undefined, by: r.by ?? undefined, src: r.src ?? undefined, site: r.site_id ?? undefined })
+      const u = r.updated_at ? new Date(r.updated_at).getTime() : 0
+      if (u > maxUpdated) maxUpdated = u
+    }
+    if (batch.length < 1000) break
+    const last = batch[batch.length - 1]
+    cur = { u: last.updated_at ?? sinceIso, vin: last.vin, key: last.key }
+  }
+  return { items, maxUpdated }
+}
+
 /** ลบรถออกจาก Unit List — soft-delete (tombstone): เขียน `deleted_at` แทนการลบแถวจริง
  *  เพื่อให้ทุกเครื่อง (แม้เครื่องที่ยัง cache แถวนี้ไว้ใน IndexedDB) รู้ว่าถูกลบแล้ว
  *  และจะไม่อัปโหลดกลับขึ้น cloud อีก (ต้นเหตุ "ลบแล้วเด้งกลับมา"). */
 export async function deleteTrackingRows(vins: string[]): Promise<void> {
+  if (carsYard()) {
+    if (!isConfigured() || !vins.length) return
+    if (!carsSite) throw new Error('deleteTrackingRows: no yard selected')
+    return yc.tombstoneSiteCars(carsSite, vins)
+  }
   if (!isConfigured() || !vins.length) return
   const nowIso = new Date().toISOString()
   const CHUNK = 500
@@ -1711,6 +1805,7 @@ export async function deleteTrackingRows(vins: string[]): Promise<void> {
 export async function fetchDeletedVins(vins: string[]): Promise<Set<string>> {
   const dead = new Set<string>()
   if (!isConfigured() || !vins.length) return dead
+  if (carsYard()) return yc.deletedVins(vins)
   for (let i = 0; i < vins.length; i += 200) {
     const slice = vins.slice(i, i + 200)
     const { data, error } = await supabase
@@ -1728,6 +1823,7 @@ export async function fetchDeletedVins(vins: string[]): Promise<Set<string>> {
 
 /** ล้าง tombstone เก่าทิ้งถาวร (แถวที่ถูก soft-delete นานเกิน `olderThanMs`) เพื่อไม่ให้ตารางบวม */
 export async function purgeTrackingTombstones(olderThanMs: number): Promise<void> {
+  if (carsYard()) return yc.purgeYardCarTombstones(olderThanMs)
   if (!isConfigured()) return
   const cutoff = new Date(Date.now() - olderThanMs).toISOString()
   const { error } = await supabase.from('tracking_rows').delete().not('deleted_at', 'is', null).lt('deleted_at', cutoff)
@@ -1735,6 +1831,7 @@ export async function purgeTrackingTombstones(olderThanMs: number): Promise<void
 }
 
 export async function clearTrackingRows(): Promise<void> {
+  if (carsYard()) { console.error('[db] clearTrackingRows: not available in yard_cars mode'); return }
   if (!isConfigured()) return
   const { error } = await supabase.from('tracking_rows').delete().neq('vin', '')
   if (error) console.error('[db] clearTrackingRows', error)
@@ -1766,6 +1863,8 @@ function rowToVisit(r: any): Visit {
 /** null = fetch failed (table not created yet / offline) — caller keeps local state. */
 /** แถวรอบ — ทั้งหมด หรือเฉพาะที่แก้หลัง `sinceIso` / เฉพาะ id ที่ระบุ (ทั้งตาราง ~1 MB ต่อครั้ง) */
 export async function fetchVisits(opts: { sinceIso?: string; ids?: string[] } = {}): Promise<Visit[] | null> {
+  // โหมด yard_cars: รอบที่ปิดเป็นระเบียนของยาร์ด — รถที่เพิ่งออกมากับ fetchTrackingRows แล้ว ไม่ถือแถวรอบทั้งบริษัท
+  if (carsYard()) return []
   if (!isConfigured()) return null
   const out: Visit[] = []
   const PAGE = 1000
@@ -1783,6 +1882,7 @@ export async function fetchVisits(opts: { sinceIso?: string; ids?: string[] } = 
 
 /** id ของแถวรอบทั้งหมดในคลาวด์ (เบา) — ใช้หาแถวที่ถูกลบ/แถวที่เครื่องนี้ยังไม่มี ตอนดึงส่วนต่าง */
 export async function fetchVisitIds(): Promise<string[] | null> {
+  if (carsYard()) return []
   if (!isConfigured()) return null
   const out: string[] = []
   const PAGE = 1000
@@ -1798,6 +1898,10 @@ export async function fetchVisitIds(): Promise<string[] | null> {
 /** true = landed (or nothing to do) · false = table missing / failed (caller keeps local copy and retries later) */
 export async function upsertVisits(visits: Visit[]): Promise<boolean> {
   if (!isConfigured() || !visits.length) return true
+  if (carsYard()) {
+    // แก้แถวรอบ (bulkUpdate) = เขียนระเบียนปิดตรง ๆ ไม่ใช่ close_only
+    try { await yc.putYardCars(visits.map((v) => ({ ...yc.visitToPut(v), close_only: false }))); return true } catch { return false }
+  }
   const rows = visits.map(visitToRow)
   for (let i = 0; i < rows.length; i += 200) {
     const chunk = rows.slice(i, i + 200)
@@ -1824,6 +1928,14 @@ export async function upsertVisits(visits: Visit[]): Promise<boolean> {
 export async function insertVisitsIfAbsent(visits: Visit[]): Promise<Set<string> | null> {
   const inserted = new Set<string>()
   if (!isConfigured() || !visits.length) return inserted
+  // โหมด yard_cars: ปิดระเบียนของรอบนั้น (close_only — ระเบียนที่ปิดแล้วไม่ถูกทับ) · ไม่มียาร์ด = เขียนไม่ได้ ไม่นับว่าถึง
+  if (carsYard()) {
+    try {
+      const skipped = new Set((await yc.putYardCars(visits.map(yc.visitToPut))).map((x) => `${x.vin}|${x.site}`))
+      for (const v of visits) if (!skipped.has(`${v.vin}|${v.site ?? null}`)) inserted.add(v.id)
+      return inserted
+    } catch { return null }
+  }
   const rows = visits.map(visitToRow)
   for (let i = 0; i < rows.length; i += 200) {
     const chunk = rows.slice(i, i + 200)
@@ -1845,8 +1957,9 @@ export async function insertVisitsIfAbsent(visits: Visit[]): Promise<Set<string>
 }
 
 /** true = landed · false = failed (caller keeps a tombstone-free local delete; the next load re-pulls the cloud copy) */
-export async function deleteVisits(ids: string[]): Promise<boolean> {
+export async function deleteVisits(ids: string[], siteOf: (id: string) => string | undefined = () => undefined): Promise<boolean> {
   if (!isConfigured() || !ids.length) return true
+  if (carsYard()) return yc.tombstoneVisits(ids, siteOf)
   for (let i = 0; i < ids.length; i += 200) {
     const { error } = await supabase.from('visits').delete().in('id', ids.slice(i, i + 200))
     if (error) { console.error('[db] deleteVisits', error); return false }

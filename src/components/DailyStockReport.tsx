@@ -14,6 +14,7 @@ import { rowInSite } from '../lib/siteScope'
 import { appendMasterSheets } from '../lib/masterSheets'
 import { dateKey, todayKey, addDays, fmtDateTh, gateInDateKey, gateOutDateKey } from '../lib/dayKey'
 import * as db from '../lib/db'
+import { useSiteHistoryRows, mergeHistory } from '../lib/useSiteHistory'
 import { YARD_CAPACITY_CONFIG_ID as CAP_CONFIG_ID, YARD_CAPACITY_CACHE_KEY as CAP_CACHE_KEY } from '../lib/yardCapacity'
 import type { TrackRow } from '../lib/excelTracking'
 
@@ -60,9 +61,12 @@ export function DailyStockReport() {
       .catch(() => toast('err', 'บันทึกความจุขึ้นคลาวด์ไม่สำเร็จ — เครื่องนี้ยังใช้ค่าใหม่ได้'))
   }
 
+  // โหมด yard_cars: วันที่ย้อนเกิน 48 ชม. — รถที่ออกหลังวันนั้นไม่อยู่ในเครื่องแล้ว ดึงระเบียนปิดของยาร์ดนี้มารวม
+  const histSince = useMemo(() => { const [y, m, d] = addDays(day, -1).split('-').map(Number); return new Date(y, m - 1, d).getTime() }, [day])
+  const hist = useSiteHistoryRows(currentSite, histSince)
   const rows = useMemo(
-    () => allRows.filter((r) => rowInSite(r, currentSite, sites)),
-    [allRows, currentSite, sites],
+    () => mergeHistory(allRows.filter((r) => rowInSite(r, currentSite, sites)), hist.rows),
+    [allRows, hist.rows, currentSite, sites],
   )
   const allUnits = useUnits()
   const scopedUnits = useMemo(

@@ -25,8 +25,11 @@ import { rowsToCsv, type TrackRow, type RowEvent } from '../lib/excelTracking'
 import { isAccessoryCheckEntry } from '../lib/finalCheckList'
 import { printFindList } from '../lib/groupingPrint'
 import { matchVins, toFindListRows } from '../lib/findCar'
+import { useCloudRows } from '../lib/useCloudRows'
 import { rowsForSite, siteWorksWith, departedFromSite, departedViewFrom, whereElse, rowYardName, gateOutReason, DEPARTURE_SETTLE_MS } from '../lib/siteScope'
 import { overlayInspection } from '../lib/inspectionStatus'
+import { overlayShared } from '../lib/stationChecks'
+import { useSharedChecks, ensureSharedFor } from '../store/useSharedChecks'
 import { zoneLabel } from '../components/CarDiagramMultiView'
 import { partLabel, defectLabel, partBilingual, defectBilingual, openDefectsFirst, REPAIR_STATUSES, canonRepairStatus } from '../lib/damageLabel'
 import { resolvePart, resolveDefect } from '../lib/masterDefect'
@@ -39,7 +42,9 @@ import { useVisits } from '../store/useVisits'
 import { visitToTrackRow, type Visit } from '../lib/visits'
 import { buildWorkRows, buildEventLog, readingsHist as libReadingsHist, histOf, fmtHistAt, filledDates, PDI_DATE_KEYS, PM_DATE_KEYS, stationReadingsHist } from '../lib/carHistory'
 import { roundHistory } from '../lib/tripHistory'
-import { fetchDamagePhotos } from '../lib/db'
+import { fetchDamagePhotos, getCarsMode } from '../lib/db'
+import { useSiteHistoryRows } from '../lib/useSiteHistory'
+import { fetchSiteCarsByVins } from '../lib/yardCarsDb'
 import { DriverTripsTab, useCarTrips } from '../components/DriverTripsTab'
 
 const DMG_SRC: Record<string, string> = { walkaround: 'Walk-around', pdi: 'PDI', mechanic: 'ช่าง', update: 'Update', yardDefect: 'Defect-Yard', factoryDefect: 'Defect-Factory', whaleDefect: 'Defect-Whale', manual: 'เพิ่มเอง' }
@@ -118,6 +123,8 @@ function masterPairs(list: { en: string; th: string }[], used: Set<string>): { v
 }
 
 // dashboard quick-filter presets (card → Unit List), matching the dashboard's KPI logic
+/** โหมด yard_cars: ตัวกรอง Gate-out ดึงรถที่ออกจากยาร์ดนี้ย้อนหลังกี่วัน */
+const GATE_OUT_HISTORY_DAYS = 90
 const PRESET_LABEL: Record<string, string> = { inYard: 'In Yard', parked: 'Parked', gatein: 'Gate In', expected: 'Pre Gate-in', damage: 'Waiting Repair', preGateOut: 'Pre Gate-out', gateOut: 'Gate-out', preload: 'Preload' }
 // Summary-table cell preset: "sum:<Model>|<Final Status>" ('' = blank-status
 // bucket, '*' = any — used by the รวม row/column totals). The match must mirror
@@ -265,6 +272,13 @@ export function Units() {
   // (lib/visits) แก้ได้ที่แถวนั้นตรง ๆ ไม่แตะแถวสดของยาร์ดปลายทาง · คันที่ยังไม่มีแถวรอบ
   // (ตัวแปลงย้อนหลังยังไม่ทัน / เครื่องยังไม่ซิงก์) ประกอบจากก้อน __trips ไปก่อน (อ่านอย่างเดียว)
   const visitsMap = useVisits((st) => st.visits)
+  // yard_cars: ตัวกรอง Gate-out ย้อนหลัง 90 วัน (เครื่องถือระเบียนปิดแค่ 48 ชม.) · ค้น VIN ข้ามยาร์ดใช้ useCloudRows อยู่แล้ว
+  const yardMode = getCarsMode() === 'yard_cars'
+  // เปิดเมื่อเลือก Gate-out จากตัวกรองคอลัมน์ Car Status ด้วย (ซ้อม 17 ธ.ค.: การ์ด Dashboard ส่งรายการ 48 ชม. มา
+  // ไม่ผ่าน preset — ตัวกรองนี้จึงเป็นทางเดียวที่แอดมินเปิดดูรถที่ออกเกิน 48 ชม.)
+  const statusColFilter = useUnitsView((s) => s.colFilters['Car Status'])
+  const gateOutHistSince = yardMode && (unitPreset === 'gateOut' || statusColFilter === 'Gate-out') ? Date.now() - GATE_OUT_HISTORY_DAYS * 86_400_000 : null
+  const gateOutHist = useSiteHistoryRows(currentSite, gateOutHistSince)
   const departedRows = useMemo(() => {
     if (!currentSite) return []
     const inSite = new Set(rows.map((r) => r.vin))
@@ -279,10 +293,13 @@ export function Units() {
     for (const r of allRows) {
       if (inSite.has(r.vin) || have.has(r.vin) || !departedFromSite(r.cells, currentSite, sites)) continue
       out.push(asDeparted(r))
+      have.add(r.vin)
     }
+    // yard_cars: รถที่ออกเกิน 48 ชม. ไม่อยู่ในเครื่อง — ระเบียนปิดของยาร์ดนี้จากคลาวด์ (โหลดเฉพาะเมื่อเลือก Gate-out)
+    for (const r of gateOutHist.rows) if (!inSite.has(r.vin) && !have.has(r.vin)) { out.push(r); have.add(r.vin) }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allRows, rows, currentSite, visitsMap])
+  }, [allRows, rows, currentSite, visitsMap, gateOutHist.rows])
   /** The whole list this yard shows: still here, plus just-gone. The counters
    *  above the grid stay on `rows` — "total / OK / Waiting" is the yard's
    *  standing work, and a car that left is no longer any of it. */
@@ -385,10 +402,12 @@ export function Units() {
   // แยกยาร์ด แยกงาน: ตารางนี้แสดงเฉพาะรถของยาร์ดที่ยืนอยู่ (รวมรถที่ออกจากยาร์ดนี้
   // ไปแล้ว ซึ่งโชว์เป็น Gate-out) เลขวินที่ค้นแล้วไม่อยู่ในนี้ ตอบได้แค่ว่า "อยู่ใน
   // Site ไหน" — ของเดิมดึงแถวของยาร์ดอื่นเข้ามาในตารางเลย (ป้าย "นอกลานนี้")
+  // โหมด yard_cars: รถของยาร์ดอื่นไม่อยู่ในเครื่อง — ถามคลาวด์ตามเลขที่ค้น (โหมดเดิมได้ [])
+  const cloudRows = useCloudRows([q])
   const elsewhere = useMemo(() => {
     if (!currentSite) return []
-    return whereElse(q, allRows, new Set(siteRows.map((r) => r.vin)), sites)
-  }, [q, allRows, siteRows, currentSite, sites])
+    return whereElse(q, cloudRows.length ? [...cloudRows, ...allRows] : allRows, new Set(siteRows.map((r) => r.vin)), sites)
+  }, [q, allRows, cloudRows, siteRows, currentSite, sites])
 
   const filtered = useMemo(() => {
     const query = normKey(q)
@@ -525,7 +544,7 @@ export function Units() {
           {departedShown > 0 && (
             <span className="badge shrink-0" title={'รถที่ยิง Gate-out ออกจากลานนี้ไปแล้ว — ไม่ได้จอดอยู่ (ไม่นับใน total) แต่ยังดูได้ว่าออกวันไหนกี่โมง ที่ช่อง Car Status'}
               style={{ color: '#64748b', background: 'rgba(100,116,139,0.14)' }}>
-              ออกไปแล้ว {departedShown.toLocaleString()}
+              ออกไปแล้ว {departedShown.toLocaleString()}{gateOutHistSince != null && ` (ย้อนหลัง ${GATE_OUT_HISTORY_DAYS} วัน${gateOutHist.loading ? ' · กำลังโหลด…' : ''})`}
             </span>
           )}
           {elsewhere.length > 0 && (
@@ -1347,16 +1366,18 @@ function MylistView({ rows, allRows, visCols, sel, setSel, sortKey, sortDir, tog
   // แยกยาร์ด แยกงาน: จับคู่ได้เฉพาะรถของยาร์ดที่ยืนอยู่ (รวมรถที่ออกจากยาร์ดนี้
   // ไปแล้ว) เลขที่ไม่เจอในนี้แต่มีอยู่ที่ยาร์ดอื่น ตอบแค่ว่า "อยู่ใน Site ไหน"
   const { found, notFound, asked } = useMemo(() => matchVins(text, rows), [text, rows])
+  const cloudRows = useCloudRows(notFound) // โหมด yard_cars: เลขที่ไม่เจอในยาร์ดนี้ ถามคลาวด์ว่าอยู่ไหน
   const elsewhere = useMemo(() => {
     if (!currentSite || !notFound.length) return [] as { tok: string; yard: string }[]
     const listed = new Set(rows.map((r) => r.vin))
     const out: { tok: string; yard: string }[] = []
     for (const tok of notFound) {
-      const r = allRows.find((x) => !listed.has(x.vin) && (x.vin === tok || x.vin.endsWith(tok)))
+      const hit = (x: TrackRow) => !listed.has(x.vin) && (x.vin === tok || x.vin.endsWith(tok))
+      const r = cloudRows.find(hit) ?? allRows.find(hit)
       if (r) out.push({ tok, yard: rowYardName(r, sites) || 'ยาร์ดอื่น' })
     }
     return out
-  }, [notFound, rows, allRows, currentSite, sites])
+  }, [notFound, rows, allRows, cloudRows, currentSite, sites])
   const elsewhereToks = useMemo(() => new Set(elsewhere.map((e) => e.tok)), [elsewhere])
   const trulyMissing = useMemo(() => notFound.filter((t) => !elsewhereToks.has(t)), [notFound, elsewhereToks])
 
@@ -1421,9 +1442,18 @@ function MylistView({ rows, allRows, visCols, sel, setSel, sortKey, sortDir, tog
       .filter((x) => !!x.why),
     [irTargets, currentSite, sites],
   )
-  const doUndoGateOut = () => {
+  const doUndoGateOut = async () => {
     if (!currentSite || !backTargets.length) return
-    const { restored, elsewhere } = useTracking.getState().undoGateOut(backTargets.map((x) => x.row.vin), currentSite)
+    // yard_cars: คันจากประวัติย้อนหลัง (ออกเกิน 48 ชม.) ไม่อยู่ในเครื่อง — ดึงระเบียนเต็ม (รวมประวัติ) ของยาร์ดนี้
+    // เข้าเครื่องก่อน (แถวที่แสดงในรายการเป็นฉบับย่อไม่มีประวัติ ห้ามเขียนกลับ)
+    const st = useTracking.getState()
+    const notHeld = backTargets.map((x) => x.row.vin).filter((v) => !st.rows[v])
+    if (notHeld.length) {
+      try { st.adoptCloudRows(await fetchSiteCarsByVins(currentSite, notHeld)) }
+      catch { toast('err', 'ดึงข้อมูลรถจากระบบไม่ได้ (ออฟไลน์?) ลองใหม่'); return }
+    }
+    const { restored, elsewhere, missing } = useTracking.getState().undoGateOut(backTargets.map((x) => x.row.vin), currentSite)
+    if (missing.length) toast('err', `ข้าม ${missing.length.toLocaleString()} คันที่ไม่มีข้อมูลในเครื่อง: ${missing.slice(0, 3).map((v) => '…' + v.slice(-6)).join(', ')}${missing.length > 3 ? ' …' : ''}`)
     if (restored) toast('ok', `ดึงกลับเป็น In Yard ที่ ${siteName} แล้ว ${restored.toLocaleString()} คัน`)
     if (elsewhere.length) toast('err', `ข้าม ${elsewhere.length.toLocaleString()} คันที่อยู่ยาร์ดอื่น: ${elsewhere.slice(0, 3).join(', ')}${elsewhere.length > 3 ? ' …' : ''}`)
     setBackOpen(false); setSel(new Set())
@@ -1502,7 +1532,7 @@ function MylistView({ rows, allRows, visCols, sel, setSel, sortKey, sortDir, tog
             </div>
             <div className="flex justify-end gap-2 pt-1">
               <button className="btn btn-ghost" onClick={() => setBackOpen(false)}>ยกเลิก</button>
-              <button className="btn btn-blue" disabled={!backTargets.length} onClick={doUndoGateOut}>ยืนยันดึงกลับ {backTargets.length.toLocaleString()} คัน</button>
+              <button className="btn btn-blue" disabled={!backTargets.length} onClick={() => void doUndoGateOut()}>ยืนยันดึงกลับ {backTargets.length.toLocaleString()} คัน</button>
             </div>
           </div>
         </div>
@@ -1877,7 +1907,10 @@ export function RowDetail({ vin, onClose }: { vin: string; onClose: () => void }
   const liveUnit = useYard((s) => s.units[vin])
   // ช่อง Final Status / Vin Of Status ตามความจริงหน้างาน เหมือนที่ตารางแสดง
   // (Defect ตัวถังค้าง → Waiting Repair / NG — ดู lib/inspectionStatus)
-  const liveRow = useMemo(() => (storedRow ? overlayInspection(storedRow, liveUnit) : storedRow), [storedRow, liveUnit])
+  // ช่องร่วม PDI/PM/FINAL/ค่าวัด = ค่าใหม่สุดระหว่างชีตกับ station_checks (ขั้น 1b) — คันที่ยังไม่ได้โหลด (เช่นรถที่ออกไปแล้ว) ขอรายคัน
+  const sharedEntries = useSharedChecks((s) => s.byVin[vin])
+  useEffect(() => { if (vin) void ensureSharedFor([vin]) }, [vin])
+  const liveRow = useMemo(() => (storedRow ? overlayInspection(overlayShared(storedRow, sharedEntries), liveUnit) : storedRow), [storedRow, sharedEntries, liveUnit])
   const sites = useYard((s) => s.sites)
   const currentSite = useYard((s) => s.currentSite)
   // แยกยาร์ด แยกงาน: รถที่ลานนี้ยิงออกไปแล้ว (และไม่ได้กลับมายืนอยู่ในลานนี้)

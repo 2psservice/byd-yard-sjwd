@@ -7,7 +7,8 @@
 //   401 wrong / missing key · 501 not set up
 //
 // The key in the sticker is HMAC(EV_QR_SECRET, yard + head) (src/lib/evQr.ts). A sticker works for its own yard only,
-// and only finishes rounds that are still charging there. ev_charges and tracking_rows are written with the
+// and only finishes rounds that are still charging there. ev_charges and tracking_rows (yard_cars once cars_mode
+// is flipped — the car's open record at this yard) are written with the
 // anon key exactly like the app does (same table policies); the photo goes to R2 like every other photo.
 //
 // Uses: SUPABASE_URL, SUPABASE_ANON_KEY (already set) · PHOTOS (R2 binding, already bound)
@@ -134,9 +135,17 @@ export const onRequestPost = async ({ request, env }: Ctx): Promise<Response> =>
   if (!((await upd.json()) as unknown[]).length) return json({ error: 'รถคันนี้บันทึกหลังชาร์จไปแล้ว' }, 409)
 
   // the car's sheet: EV summary + % SOC, so Units and the readings alert see the charged battery (best effort)
+  // cars_mode = yard_cars (แยกยาร์ดขั้น 3): แถวชีตคือระเบียนเปิดของรถที่ยาร์ดนี้ · tracking_rows ถูกปิดการเขียนแล้ว
   try {
-    const tr = await db.get(`tracking_rows?vin=eq.${encodeURIComponent(c.vin)}&select=vin,cells,history`)
-    const t = tr.ok ? ((await tr.json()) as { cells: Record<string, string> | null; history?: unknown }[])[0] : undefined
+    const mr = await db.get('app_config?id=eq.cars_mode&select=value')
+    const mode = mr.ok ? ((await mr.json()) as { value?: { mode?: string } }[])[0]?.value?.mode : undefined
+    const yard = mode === 'yard_cars'
+    const v = encodeURIComponent(c.vin)
+    const key = yard
+      ? `yard_cars?site_id=eq.${encodeURIComponent(who.site)}&vin=eq.${v}&departed_at=is.null&deleted_at=is.null`
+      : `tracking_rows?vin=eq.${v}`
+    const tr = await db.get(`${key}&select=${yard ? 'seq,' : ''}cells,history`)
+    const t = tr.ok ? ((await tr.json()) as { seq?: number; cells: Record<string, string> | null; history?: unknown }[])[0] : undefined
     if (t) {
       const cells = { ...(t.cells ?? {}) }
       const next = qrSheetCells(c, BKK_MS)
@@ -146,7 +155,8 @@ export const onRequestPost = async ({ request, env }: Ctx): Promise<Response> =>
         hist?.push({ at, by: qrBy(who.head), field, from: cells[field] ?? '', to, src: 'scan' })
         cells[field] = to
       }
-      const p = await db.patch(`tracking_rows?vin=eq.${encodeURIComponent(c.vin)}`, { cells, updated_at: new Date(at).toISOString(), ...(hist ? { history: hist } : {}) })
+      const target = yard ? `yard_cars?site_id=eq.${encodeURIComponent(who.site)}&vin=eq.${v}&seq=eq.${t.seq}` : key
+      const p = await db.patch(target, { cells, updated_at: new Date(at).toISOString(), ...(hist ? { history: hist } : {}) })
       if (!p.ok) console.warn('[ev-qr] sheet update', p.status)
     }
   } catch (e) { console.warn('[ev-qr] sheet update failed', e) }

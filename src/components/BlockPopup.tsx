@@ -11,6 +11,8 @@ import { resolveSlotColor, type YardViewMode } from '../lib/yardView'
 import { useYard } from '../store/useYard'
 import { useTracking } from '../store/useTracking'
 import { overlayInspection } from '../lib/inspectionStatus'
+import { overlayShared } from '../lib/stationChecks'
+import { useSharedChecks } from '../store/useSharedChecks'
 
 const CELL = 18, GUTTER = 26, HEADER = 18
 
@@ -322,7 +324,8 @@ function SlotDetailCard({ u, label, onClose }: { u: Unit; label: string; onClose
   const stored = useTracking((s) => s.rows[u.vin])
   // the same live overlay the car popup's Overview uses: an open defect logged at Walk/PDI shows as Waiting Repair
   // here too, not the sheet's older OK (overlayInspection caches per row, so this is a stable value)
-  const row = useMemo(() => (stored ? overlayInspection(stored, u) : undefined), [stored, u])
+  const sharedEntries = useSharedChecks((s) => s.byVin[u.vin])
+  const row = useMemo(() => (stored ? overlayInspection(overlayShared(stored, sharedEntries), u) : undefined), [stored, sharedEntries, u])
   const ts = u.gateInAt ?? u.parkedAt ?? u.importedAt
   const days = ts ? Math.max(0, Math.floor((Date.now() - ts) / 86400000)) : null
   const cells = useMemo(() => {

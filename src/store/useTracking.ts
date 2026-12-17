@@ -37,6 +37,7 @@ export interface RestorePositionsResult {
 }
 import { idbBulkPut, idbClear, idbDelete, idbGetAllRows, idbPut } from '../lib/idb'
 import * as db from '../lib/db'
+import { yardOutOfScope } from '../lib/yardCarsDb'
 import { createKeyedQueue } from '../lib/keyedQueue'
 import { supabase } from '../lib/supabase'
 import { loadMark } from '../lib/loadMarks'
@@ -54,6 +55,8 @@ import { CAR_STATUS_ORDER, CAR_STATUS_KEY, CAR_STATUS_SET_AT_KEY, CAR_STATUS_SET
 import type { Site, Unit } from '../types'
 import { hasOpenBodyDefect } from '../lib/damageLabel'
 import { overlayInspection } from '../lib/inspectionStatus'
+import { useSharedChecks, ensureSharedFor, pullSharedChanges } from './useSharedChecks'
+import { overlayShared } from '../lib/stationChecks'
 import type { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/supabase-js'
 
 // รถ 24 คันที่ 60 RAI ถูกบั๊ก "ไฟล์ประกาศ Gate-out เอง" ย้ายไปเป็น Pre Gate-in
@@ -141,10 +144,60 @@ const pushQueue = createKeyedQueue()
 /** Fire-and-forget row push that REMEMBERS failures for syncCloud to retry. */
 function pushRows(rows: TrackRow[]): void {
   if (!rows.length) return
-  pushQueue(rows.map((r) => r.vin), async () => db.upsertTrackingRows(await mergeBeforePush(rows)))
-    .then(() => { for (const r of rows) failedPush.delete(r.vin) })
+  let skips: db.PutSkip[] = []
+  pushQueue(rows.map((r) => r.vin), async () => { skips = (await db.upsertTrackingRows(await mergeBeforePush(rows))) ?? [] })
+    .then(() => {
+      for (const r of rows) failedPush.delete(r.vin)
+      if (skips.length) void handleRefusedWrites(rows, skips)
+    })
     .catch(() => { for (const r of rows) failedPush.add(r.vin) })
   pushSharedCells(rows)
+}
+
+/** ข้อความภาษาไทยของเหตุที่ฐานข้อมูลไม่รับแถว (yard_cars_put) */
+export function refusedReasonText(reason: string, yardName?: string): string {
+  switch (reason) {
+    case 'arrived_elsewhere': return `รถยังอยู่ในลาน${yardName ? ` ${yardName}` : 'อื่น'} — ต้องยิง Gate-out ที่ลานนั้นก่อน (หรือให้แอดมินบังคับรับ)`
+    case 'stale_round': return 'ข้อมูลในเครื่องเป็นรอบเก่าของรถคันนี้'
+    case 'conflict': return 'มีเครื่องอื่นบันทึกรถคันนี้พร้อมกัน'
+    case 'no_site': return 'ไม่รู้ว่ารถคันนี้เป็นของลานไหน'
+    default: return 'ฐานข้อมูลไม่รับ'
+  }
+}
+
+/**
+ * โหมด yard_cars: แถวที่ฐานข้อมูลไม่รับ (ส่งซ้ำก็ได้ผลเดิม) ห้ามเงียบ — เครื่องนี้จะเห็นรถเข้าลาน/จอดแล้ว
+ * ทั้งที่ไม่มีเครื่องไหนเห็น (อาการเดียวกับ "ยิงขึ้นผังแต่ไม่ถึงระบบ") → แจ้งคนยิงทันที แล้วแทนฉบับในเครื่อง
+ * ด้วยฉบับคลาวด์ (ถ้ายังไม่ได้แก้ใหม่ระหว่างนั้น) ให้หน้าจอตรงกับที่ระบบมีจริง · ไม่เข้า failedPush (ไม่ส่งซ้ำวน)
+ */
+async function handleRefusedWrites(sent: TrackRow[], skips: db.PutSkip[]): Promise<void> {
+  const { toast, sites } = useYard.getState()
+  const vins = [...new Set(skips.map((x) => x.vin))]
+  let cloud: TrackRow[] = []
+  try { cloud = await db.fetchTrackingRowsByVins(vins) } catch { /* ยังแจ้งได้ — แถวในเครื่องค้างไว้จนซิงก์รอบหน้า */ }
+  const byVin = new Map(cloud.map((r) => [r.vin, r] as const))
+  const first = skips[0]
+  const where = byVin.get(first.vin)?.site
+  const yardName = where ? sites.find((x) => x.id === where)?.name : undefined
+  toast('err', `ไม่ได้บันทึก …${first.vin.slice(-8)}: ${refusedReasonText(first.reason, yardName)}${vins.length > 1 ? ` (และอีก ${vins.length - 1} คัน)` : ''}`)
+  console.error('[sync] refused by database', skips)
+  const sentBy = new Map(sent.map((r) => [r.vin, r] as const))
+  const replaced: TrackRow[] = []
+  const removed: string[] = []
+  useTracking.setState((s) => {
+    const next = { ...s.rows }
+    for (const vin of vins) {
+      const cur = next[vin]
+      if (cur && cur !== sentBy.get(vin) && (cur.updatedAt ?? 0) > (sentBy.get(vin)?.updatedAt ?? 0)) continue // แก้ใหม่ระหว่างนี้
+      const c = byVin.get(vin)
+      if (c && !c.deletedAt) { next[vin] = c; replaced.push(c) }
+      else if (cur) { delete next[vin]; removed.push(vin) }
+    }
+    return replaced.length || removed.length ? { rows: next } : {}
+  })
+  for (const r of replaced) adoptedAt.set(r.vin, Date.now()) // ฉบับยาร์ดอื่น — ให้อยู่ช่วงหนึ่งให้คนเห็นว่าอยู่ไหน
+  if (replaced.length) idbBulkPut(replaced).catch(() => {})
+  if (removed.length) idbDelete(removed).catch(() => {})
 }
 
 /**
@@ -155,7 +208,11 @@ function pushRows(rows: TrackRow[]): void {
 async function mergeBeforePush(rows: TrackRow[]): Promise<TrackRow[]> {
   let cloud: TrackRow[]
   try { cloud = await db.fetchTrackingRowsByVins(rows.map((r) => r.vin)) } catch { return rows }
-  const byVin = new Map(cloud.map((r) => [r.vin, r] as const))
+  // โหมด yard_cars: ฉบับคลาวด์คือ "ระเบียนปัจจุบัน" ของรถ ซึ่งอาจเป็นของยาร์ด/รอบอื่น — รวมได้เฉพาะระเบียนเดียวกัน
+  const yard = db.getCarsMode() === 'yard_cars'
+  const sameRecord = (r: TrackRow, c: TrackRow) => !yard || (c.site === r.site && (r.seq == null || c.seq === r.seq))
+  const sentBy = new Map(rows.map((r) => [r.vin, r] as const))
+  const byVin = new Map(cloud.filter((c) => { const r = sentBy.get(c.vin); return !r || sameRecord(r, c) }).map((r) => [r.vin, r] as const))
   const labelToKey = new Map(useTracking.getState().columns.map((c) => [c.label, c.key] as const))
   const keyOf = (field: string) => labelToKey.get(field) ?? field
   const changed: TrackRow[] = []
@@ -183,6 +240,21 @@ async function mergeBeforePush(rows: TrackRow[]): Promise<TrackRow[]> {
 // แถวจากการนำเข้าไฟล์ที่ยังรอ "เพิ่มเฉพาะถ้าคลาวด์ยังไม่มี" สำเร็จ — syncCloud ต้องไม่ส่งแถวเหล่านี้ด้วย upsert ปกติ
 // (ฉบับในเครื่องเป็นของไฟล์ ถ้าคลาวด์มีรถคันนั้นอยู่แล้ว upsert จะเขียนทับ) แต่ส่งซ้ำทาง pushNewRows แทน
 const pendingInsert = new Map<string, TrackRow>()
+/**
+ * โหมด yard_cars: แถวของยาร์ดอื่นที่ดึงมาจากคลาวด์ (adoptCloudRows — สแกนไม่เจอ / เช็คก่อนนำเข้า / DN)
+ * เป็นแถวนอกขอบเขตของยาร์ดนี้ ถ้าไม่กันไว้ yardOutOfScope ทิ้งตั้งแต่รอบซิงก์ถัดไป — การ์ดรับรถ/หน้ายืนยันนำเข้า
+ * ที่กำลังเปิดอยู่จะเสียแถวกลางทาง จึงให้อยู่ได้ ADOPT_GRACE_MS นับจากที่ดึงมา
+ */
+const adoptedAt = new Map<string, number>()
+const ADOPT_GRACE_MS = 15 * 60_000
+function yardKeep(vin: string): boolean {
+  if (failedPush.has(vin) || pendingInsert.has(vin)) return true
+  const at = adoptedAt.get(vin)
+  if (at == null) return false
+  if (Date.now() - at < ADOPT_GRACE_MS) return true
+  adoptedAt.delete(vin)
+  return false
+}
 /**
  * ทางส่งของการนำเข้าไฟล์: "ใหม่" ในเครื่องไม่ได้แปลว่าใหม่ในคลาวด์ — เครื่องโหลดแถวเฉพาะยาร์ดตัวเอง
  * (27 ต.ค.: นำเข้าที่เครื่อง NYB2 เขียนทับ 466 คันที่อยู่ 3D LCB / 3D THUNGKRAT) จึงเพิ่มแบบไม่ทับ
@@ -245,6 +317,24 @@ function pushSharedCells(rows: TrackRow[]): void {
     const w = window as unknown as { __stationChecksSent?: { vin: string; key: string; value: string }[] }
     ;(w.__stationChecksSent ??= []).push(...delta.map((d) => ({ vin: d.vin, key: d.key, value: d.value })))
   }
+}
+
+/** ขั้น 1b: ขอค่าช่องร่วมจาก station_checks ของรถที่ยังอยู่ในยาร์ดนี้ (ไม่รวม Gate-out) — เบื้องหลัง */
+function loadSharedForSite(siteId: string): void {
+  const { sites } = useYard.getState()
+  const vins: string[] = []
+  for (const r of Object.values(useTracking.getState().rows)) {
+    if (siteWorksWith(r, siteId, sites) && deriveCarStatus(r.cells) !== 'Gate-out') vins.push(r.vin)
+  }
+  void ensureSharedFor(vins).then(() => loadMark(`shared-done ${vins.length}`))
+}
+/** แถวที่เพิ่งมาจากคลาวด์: ขอค่าตารางเฉพาะคันที่อยู่ยาร์ดที่เลือกและยังไม่ออก (คันที่ขอแล้วถูกข้ามใน ensureSharedFor) */
+function loadSharedForRows(rows: TrackRow[]): void {
+  const siteId = useYard.getState().currentSite
+  if (!siteId || !rows.length) return
+  const { sites } = useYard.getState()
+  const vins = rows.filter((r) => siteWorksWith(r, siteId, sites) && deriveCarStatus(r.cells) !== 'Gate-out').map((r) => r.vin)
+  if (vins.length) void ensureSharedFor(vins)
 }
 
 /** A car that no longer exists must not keep sitting in a station's work queue.
@@ -431,7 +521,7 @@ interface TrackingState {
   reassignToYard: (vins: string[], destSiteId: string, purgeSiteId: string) => number
   /** แอดมินยืนยันว่ารถ "ยังจอดอยู่ยาร์ดนี้" ทั้งที่อ่านเป็น Gate-out → ยกเลิกการออก
    *  ล้างหลักฐานการออกของรอบนี้แล้วตั้งเป็น In Yard (ดู undoGateOut ด้านล่าง) */
-  undoGateOut: (vins: string[], siteId: string) => { restored: number; elsewhere: string[] }
+  undoGateOut: (vins: string[], siteId: string) => { restored: number; elsewhere: string[]; missing: string[] }
   /** ล้างค่า Final Status / Vin Of Status ที่ตัวเติมอัตโนมัติ (#518 ถอยไปแล้ว) เขียนไว้
    *  ในรถของยาร์ดนี้ — คืนค่าก่อนหน้า (ส่วนใหญ่คือว่าง) ดู revertAutoInspectionWrites */
   revertAutoInspectionWrites: (siteId: string) => Promise<number>
@@ -693,7 +783,9 @@ function closeRoundRow(
   r: TrackRow, next: { yard?: string; gateInDate?: string; movingDate?: string; lot?: string }, by: string, sites: Site[],
 ): { out: TrackRow; closing: number; movedTo?: string; visit: Visit } {
   const trips = tripsOf(r.cells)
-  const closing = trips.length + 1 // the round that ends here
+  // โหมด yard_cars: เลขรอบมากับระเบียน (seq) — ไม่มีก้อน __trips ให้นับ
+  const knownRound = r.seq ?? db.knownSeq(r.site, r.vin)
+  const closing = knownRound ?? trips.length + 1 // the round that ends here
   // ยาร์ดเจ้าของรอบที่กำลังปิด — ป้ายยาร์ดของแถว ณ ตอนนี้ (ก่อนที่แถวจะย้ายไปปลายทาง)
   const originSite = r.site ?? siteIdForLocation(r.cells, sites)
   // lift every cell of the round being closed OFF the row, so the next
@@ -722,7 +814,8 @@ function closeRoundRow(
     closedAt: Date.now(),
     cells: cleared,
   }
-  cells[TRIPS_CELL] = JSON.stringify([...trips, snap])
+  // โหมด yard_cars: รอบที่ปิดคือระเบียนของยาร์ดต้นทาง (แถวรอบ → close_only) — ไม่สะสมก้อน __trips ในแถวสด
+  if (knownRound == null) cells[TRIPS_CELL] = JSON.stringify([...trips, snap])
   // …and the new round begins, waiting at the gate like any other arrival
   cells['Car Status'] = 'Pre Gate-in'
   if (next.yard) cells['Location yard'] = next.yard
@@ -731,11 +824,17 @@ function closeRoundRow(
   if (next.lot) cells['Lot transfer'] = next.lot
   const entry: RowEvent = { at: Date.now(), by, field: 'รอบที่', from: String(closing), to: String(closing + 1) }
   let out: TrackRow = { ...r, cells, history: [...(r.history ?? []), entry].slice(-MAX_ROW_HISTORY), updatedAt: Date.now() }
+  // รอบใหม่ = ระเบียนใหม่ (yard_cars) · โหมดเดิมไม่มี seq
+  if (knownRound != null) out.seq = closing + 1
   // coming back to a DIFFERENT yard moves the car there (same rule as
   // applyYardMove, which this path bypasses by writing cells directly)
   const target = siteIdForLocation(cells, sites)
   let movedTo: string | undefined
   if (target && target !== out.site) { out = { ...out, site: target }; movedTo = target }
+  if (knownRound != null) {
+    out.seqSite = out.site
+    db.noteMoveFrom(r.vin, originSite, out.site) // ปลายทางบอกให้ปิดระเบียนของยาร์ดต้นทาง (close_from)
+  }
   // แถวรอบของยาร์ดต้นทาง (แยกยาร์ด แยกงาน ขั้นที่ 1 — ดู lib/visits): เป็นแถวจริง
   // ของยาร์ดนั้น ตั้งแต่วินาทีที่รอบปิด ไม่ต้องประกอบย้อนหลังจากก้อน __trips อีก
   const visit = visitFromTrip(r.vin, snap, r.cells, r.history, sites, originSite)
@@ -827,6 +926,14 @@ export const useTracking = create<TrackingState>()(
         const token = ++siteLoadToken
         loadMark('site-load-start')
         const live = () => siteLoadToken === token
+        // โหมด yard_cars: เครื่องถือยาร์ดเดียว — เปลี่ยนยาร์ดแล้วทิ้งแถวของยาร์ดเดิม (ยกเว้นที่ยังมีงานเขียนค้าง)
+        if (db.getCarsMode() === 'yard_cars') {
+          const gone = yardOutOfScope(get().rows, null, siteId, get().lastSync ?? 0, yardKeep)
+          if (gone.length) {
+            set((s) => { const rows = { ...s.rows }; for (const v of gone) delete rows[v]; return { rows } })
+            idbDelete(gone).catch(() => {})
+          }
+        }
         const { sites } = useYard.getState()
         const site = sites.find((s) => s.id === siteId)
         const countHere = () => {
@@ -845,8 +952,8 @@ export const useTracking = create<TrackingState>()(
         if (!live()) return
         // นับไม่ได้ ≠ ติดต่อคลาวด์ไม่ได้ (มักเป็นแค่คำขอนับหมดเวลาตอนฐานข้อมูลช้า): เครื่องที่ยังไม่มีแถวของยาร์ดเลยต้องดึงต่อ (ไม่มีเป้าหมาย
         // ก็แสดงจำนวนที่ได้แล้ว) เดิมหยุดตรงนี้ → ไม่ดึงแถวของยาร์ดเลย รอซิงก์ทั้งบริษัท · ถ้ามีแถวในเครื่องอยู่แล้ว ใช้ไปก่อนไม่ดึงซ้ำทั้งก้อนโดยไม่รู้จำนวน
-        if (total == null && base.have > 0) { set({ siteLoad: { ...base, status: 'offline' } }); return }
-        if (total != null && base.have >= total) { loadMark('site-rows-cached'); set({ siteLoad: { ...base, total, status: 'done' } }); return }
+        if (total == null && base.have > 0) { set({ siteLoad: { ...base, status: 'offline' } }); loadSharedForSite(siteId); return }
+        if (total != null && base.have >= total) { loadMark('site-rows-cached'); set({ siteLoad: { ...base, total, status: 'done' } }); loadSharedForSite(siteId); return }
         set({ siteLoad: { ...base, total } })
         try {
           await db.fetchTrackingRowsForSite(site, (batch) => {
@@ -877,6 +984,7 @@ export const useTracking = create<TrackingState>()(
           })
           loadMark('site-rows-done')
           if (!live()) return
+          loadSharedForSite(siteId)
           set((s) => s.siteLoad && s.siteLoad.siteId === siteId
             ? { siteLoad: { ...s.siteLoad, have: countHere(), status: 'done', progressAt: Date.now() } }
             : s)
@@ -967,12 +1075,18 @@ export const useTracking = create<TrackingState>()(
         if (incremental && shouldCheckCloudCount(startedAt, lastCloudCountAt)) {
           lastCloudCountAt = startedAt
           const cloudLive = await db.countTrackingRows().catch(() => null)
-          if (cloudLive != null && cloudLive - Object.keys(local).length > 20) incremental = false
+          // โหมด yard_cars: นับเฉพาะแถวในขอบเขตเดียวกับคลาวด์ (แถวที่ออกเกิน 48 ชม. ค้างในเครื่องจะบังการขาด)
+          const ys = db.getCarsMode() === 'yard_cars' ? db.getCarsSite() : null
+          const localN = ys ? db.yardLocalCount(local, ys) : Object.keys(local).length
+          if (cloudLive != null && cloudLive - localN > 20) incremental = false
         }
         const since = incremental ? lastSync - 120_000 : undefined
 
         let cloud: TrackRow[] = []
         try { cloud = await db.fetchTrackingRows(since) } catch { return }
+        // โหมด yard_cars (ยาร์ดเดียว): ส่วนต่างอาจมีการแก้ระเบียนรอบเก่าที่ปิดแล้ว — ไม่ทับแถวปัจจุบันของ VIN
+        const yardSite = db.getCarsMode() === 'yard_cars' ? db.getCarsSite() : null
+        if (yardSite && incremental) cloud = cloud.filter((cr) => db.shouldApplyYardCar(get().rows[cr.vin], cr, (cr.cells['Car Status'] ?? '').trim() === 'Gate-out'))
         const cloudByVin = new Map(cloud.map((r) => [r.vin, r]))
 
         // cloud → local: apply tombstones (remove) and pull rows missing locally
@@ -1008,6 +1122,13 @@ export const useTracking = create<TrackingState>()(
         }
         // also sweep any blank-Vin rows already sitting in local state
         for (const lr of Object.values(local)) if (!hasVin(lr) && !drop.includes(lr.vin)) { delete merged[lr.vin]; drop.push(lr.vin) }
+        const outOfScope = new Set<string>()
+        // โหมด yard_cars: แถวที่ไม่ใช่ของยาร์ดนี้แล้วทิ้งจากเครื่อง (ไม่ส่งขึ้น — ดู yardOutOfScope)
+        if (yardSite) {
+          const aged = yardOutOfScope(local, incremental ? null : new Set(cloudByVin.keys()), yardSite, lastSync,
+            yardKeep)
+          for (const vin of aged) if (merged[vin] && !pull.some((r) => r.vin === vin)) { delete merged[vin]; drop.push(vin); outOfScope.add(vin) }
+        }
         if (phantom.length) db.deleteTrackingRows(phantom).catch(() => {})
         purgeFromQueues(gone)
 
@@ -1021,6 +1142,7 @@ export const useTracking = create<TrackingState>()(
         const push: TrackRow[] = []
         for (const lr of Object.values(local)) {
           if (!hasVin(lr)) continue // never re-push phantom rows
+          if (outOfScope.has(lr.vin)) continue // โหมด yard_cars: ไม่ใช่ของยาร์ดนี้แล้ว
           if (pulled.has(lr.vin)) continue // superseded a moment ago — not ours to write
           // a row this device only heard ABOUT (broadcast, no history on the
           // wire) is not ours to write back — pushing it would erase the
@@ -1084,6 +1206,8 @@ export const useTracking = create<TrackingState>()(
         set({ lastSync: startedAt })
         loadMark('sync-done')
         cloudSyncedOnce = true
+        void pullSharedChanges() // ช่องร่วมที่ยาร์ดอื่น/เครื่องอื่นเขียนตั้งแต่รอบก่อน
+        loadSharedForRows(pull) // รถที่เพิ่งเข้ายาร์ด/เพิ่งเปลี่ยน (ขอเฉพาะคันใหม่)
         // a full run has now seen — and cleaned — every row; don't force another
         if (!incremental) set({ sysHistoryPurged: SYS_HISTORY_PURGE_V })
         // occasionally clear tombstones older than 30 days so the table stays lean
@@ -1108,7 +1232,15 @@ export const useTracking = create<TrackingState>()(
                 purgeFromQueues([vin])
                 return
               }
-              const r = payload.new as { vin?: string; cells?: Record<string, string> | null; updated_at?: string | null; site?: string | null; deleted_at?: string | null; history?: TrackRow['history'] | null }
+              const r = payload.new as { vin?: string; cells?: Record<string, string> | null; updated_at?: string | null; site?: string | null; deleted_at?: string | null; history?: TrackRow['history'] | null; site_id?: string | null; seq?: number | null; departed_at?: string | null }
+              // โหมด yard_cars: ระเบียน (ยาร์ด, VIN, รอบ) — แก้ระเบียนรอบเก่าที่ปิดแล้วไม่ทับแถวปัจจุบันของ VIN
+              const yard = db.getCarsMode() === 'yard_cars'
+              if (yard && r?.vin) {
+                const cur = get().rows[r.vin]
+                const inc = db.yardCarToTrackRow(r as Parameters<typeof db.yardCarToTrackRow>[0])
+                if (!db.shouldApplyYardCar(cur, inc, !!r.departed_at)) return
+                if (r.deleted_at && cur?.seq != null && r.seq != null && cur.seq !== r.seq) return
+              }
               // body stripped by the server (row over max_record_bytes): the VIN
               // is gone, so this device cannot know WHICH car changed. Silently
               // returning is what left one browser reading 2,200 In Yard while
@@ -1127,8 +1259,9 @@ export const useTracking = create<TrackingState>()(
                 vin: r.vin,
                 cells: r.cells ?? {},
                 updatedAt: r.updated_at ? new Date(r.updated_at).getTime() : Date.now(),
-                site: r.site ?? undefined,
+                site: (yard ? r.site_id : r.site) ?? undefined,
                 history: r.history ?? undefined,
+                ...(yard && r.seq != null ? { seq: r.seq } : {}),
               })
               set((s) => {
                 const cur = s.rows[incoming.vin]
@@ -1148,7 +1281,14 @@ export const useTracking = create<TrackingState>()(
         // to the few untagged legacy rows. DELETE carries only the key → never filtered.
         const sid = useYard.getState().currentSite
         let ch = supabase.channel('tracking_rows_changes')
-        if (sid) {
+        if (db.getCarsMode() === 'yard_cars') {
+          // ยาร์ดเดียวเสมอ: ไม่มียาร์ดที่เลือก = ไม่ฟัง (ไม่รับทั้งบริษัท) · ไม่ฟัง DELETE — ลบจริงมีแค่ล้าง tombstone เก่า
+          if (!sid) return
+          const { table, filter } = db.carsRealtimeTarget(sid)
+          ch = ch
+            .on('postgres_changes', { event: 'INSERT', schema: 'public', table, filter }, onRow)
+            .on('postgres_changes', { event: 'UPDATE', schema: 'public', table, filter }, onRow)
+        } else if (sid) {
           const filter = trackingRealtimeFilter(sid)
           ch = ch
             .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'tracking_rows', filter }, onRow)
@@ -1172,7 +1312,7 @@ export const useTracking = create<TrackingState>()(
             if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
               set({ realtimeConnected: false })
               trackingHadDrop = true
-              if (trackingChannel) { supabase.removeChannel(trackingChannel); trackingChannel = null }
+              if (trackingChannel) { const ch = trackingChannel; trackingChannel = null; supabase.removeChannel(ch) } // ปล่อยก่อนลบ — กัน CLOSED วนกลับ
               setTimeout(() => {
                 if (!trackingChannel && useYard.getState().loggedInUserId) get().subscribeRealtime()
               }, 4000)
@@ -1181,7 +1321,7 @@ export const useTracking = create<TrackingState>()(
       },
 
       unsubscribeRealtime: () => {
-        if (trackingChannel) { supabase.removeChannel(trackingChannel); trackingChannel = null }
+        if (trackingChannel) { const ch = trackingChannel; trackingChannel = null; supabase.removeChannel(ch) }
         if (truncatedSyncTimer) { clearTimeout(truncatedSyncTimer); truncatedSyncTimer = null } // no reconcile after logout / site switch
         set({ realtimeConnected: false })
       },
@@ -1399,15 +1539,16 @@ export const useTracking = create<TrackingState>()(
       undoGateOut: (vins, siteId) => {
         const { sites, currentUser: by } = useYard.getState()
         const site = sites.find((x) => x.id === siteId)
-        if (!site) return { restored: 0, elsewhere: [] }
+        if (!site) return { restored: 0, elsewhere: [], missing: [] }
         const rows = { ...get().rows }
         const changed: TrackRow[] = []
         const elsewhere: string[] = []
+        const missing: string[] = [] // ไม่มีแถวในเครื่อง — คนเรียกต้องแจ้ง ห้ามเงียบ
         const reseat: string[] = []
         const now = Date.now()
         for (const vin of vins) {
           const r = rows[vin]
-          if (!r) continue
+          if (!r) { missing.push(vin); continue }
           if (!siteWorksWith(r, siteId, sites)) { elsewhere.push(`${vin} (${rowYardName(r, sites) || 'ยาร์ดอื่น'})`); continue }
           const was = deriveCarStatus(r.cells)
           if (RELEASED_STATUSES.has(was)) reseat.push(vin)
@@ -1431,7 +1572,7 @@ export const useTracking = create<TrackingState>()(
           pushRows(changed)
         }
         if (siteId === useYard.getState().currentSite) queueReseat(reseat) // ยกเลิก Gate-out = รถยังอยู่ → คืนช่องที่ถูกปล่อยตอนยิงออก
-        return { restored: changed.length, elsewhere }
+        return { restored: changed.length, elsewhere, missing }
       },
 
       /**
@@ -2057,7 +2198,9 @@ export const useTracking = create<TrackingState>()(
           }
           return adopted ? { rows } : s
         })
-        if (fresh.length) { seedShared(fresh); idbBulkPut(fresh).catch(() => {}) }
+        if (fresh.length) { seedShared(fresh); idbBulkPut(fresh).catch(() => {}); loadSharedForRows(fresh) }
+        const now = Date.now()
+        for (const r of fresh) adoptedAt.set(r.vin, now) // โหมด yard_cars: แถวยาร์ดอื่นที่ดึงมาใช้ อยู่ได้ ADOPT_GRACE_MS
         return adopted
       },
 
@@ -2484,7 +2627,8 @@ useYard.subscribe(scheduleVinStatusReconcile)     // units changed (a damage's r
 export function useTrackingRows(): TrackRow[] {
   const rows = useTracking((s) => s.rows)
   const units = useYard((s) => s.units)
-  return useMemo(() => Object.values(rows).map((r) => overlayInspection(r, units[r.vin])), [rows, units])
+  const shared = useSharedChecks((s) => s.byVin)
+  return useMemo(() => Object.values(rows).map((r) => overlayInspection(overlayShared(r, shared[r.vin]), units[r.vin])), [rows, units, shared])
 }
 
 export function useVisibleColumns(): Column[] {

@@ -10,6 +10,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { useTrackingRows, useTracking } from '../store/useTracking'
 import { deriveCarStatus, IN_YARD_STATUSES } from '../lib/carStatus'
 import { rowInSite, rowsForSite, whereElse } from '../lib/siteScope'
+import { useCloudRows } from '../lib/useCloudRows'
 import { makeT } from '../i18n'
 import type { View } from '../types'
 import { Segmented, cx } from './ui'
@@ -315,6 +316,8 @@ function CommandPalette({ onClose, onGo }: { onClose: () => void; onGo: (v: View
   const rows = useMemo(() => rowsForSite(allRows, currentSite, sites), [allRows, currentSite, sites])
   const t = useMemo(() => makeT(lang), [lang])
   const [q, setQ] = useState('')
+  // โหมด yard_cars: รถของยาร์ดอื่นไม่อยู่ในเครื่อง — ถามคลาวด์ตามเลขที่พิมพ์ (โหมดเดิมได้ [] ใช้แถวในเครื่อง)
+  const cloudRows = useCloudRows([q])
 
   const results = useMemo(() => {
     const query = q.trim().toUpperCase()
@@ -328,9 +331,9 @@ function CommandPalette({ onClose, onGo }: { onClose: () => void; onGo: (v: View
         (r.cells['Color'] || '').toUpperCase().includes(query))
       .slice(0, 8)
       .map((r) => ({ vin: r.vin, model: r.cells['Model name'] || r.cells['Model'] || '—', status: r.cells['Car Status'] || 'Pre Gate-in' }))
-    const elsewhere = currentSite ? whereElse(query, allRows, new Set(rows.map((r) => r.vin)), sites) : []
+    const elsewhere = currentSite ? whereElse(query, cloudRows.length ? [...cloudRows, ...allRows] : allRows, new Set(rows.map((r) => r.vin)), sites) : []
     return { nav: navMatches, units: unitMatches, elsewhere }
-  }, [q, rows, allRows, currentSite, sites, t])
+  }, [q, rows, allRows, cloudRows, currentSite, sites, t])
 
   const openUnit = (vin: string) => { setFocus(vin); onGo('units'); onClose() }
 

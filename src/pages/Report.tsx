@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Download, ClipboardList } from 'lucide-react'
 import { useYard, useUnits } from '../store/useYard'
+import { useSiteHistoryRows, mergeHistory, dayKeyStartMs } from '../lib/useSiteHistory'
 import { useTrackingRows } from '../store/useTracking'
 import { useOps } from '../store/useOps'
 import { rowInSite } from '../lib/siteScope'
@@ -62,14 +63,16 @@ function OpsReportSection() {
     () => (from === 'all' || from === theDay ? undefined : daysInRange(from, theDay)),
     [from, theDay],
   )
+  // โหมด yard_cars: ช่วงที่ย้อนเกิน 48 ชม. — รถที่ออกไปแล้วไม่อยู่ในเครื่อง ดึงระเบียนปิดของยาร์ดนี้มารวม
+  const hist = useSiteHistoryRows(currentSite, dayKeyStartMs(from === 'all' ? theDay : from))
   const ctx = useMemo<ReportCtx>(() => ({
-    rows: currentSite ? allRows.filter((r) => rowInSite(r, currentSite, sites)) : allRows,
+    rows: mergeHistory(currentSite ? allRows.filter((r) => rowInSite(r, currentSite, sites)) : allRows, hist.rows),
     units: currentSite ? units.filter((u) => !u.site || u.site === currentSite) : units,
     queues: queues.filter((q) => !currentSite || !q.site || q.site === currentSite),
     day: theDay,
     days: range,
     siteLabel,
-  }), [allRows, units, queues, currentSite, sites, theDay, range, siteLabel])
+  }), [allRows, hist.rows, units, queues, currentSite, sites, theDay, range, siteLabel])
 
   // calendar marks: days that have queue activity or gate scans
   const dayCounts = useMemo(() => {
