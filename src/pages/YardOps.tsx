@@ -52,7 +52,7 @@ import { yardLocCode, yardLocFull, blockCode, byYardLocation, LAST_LOCATION_KEY,
 import { parseLane } from '../lib/laneImport'
 import { LOCATION_KEY, VIN_PHOTO_CELL, DASH_PHOTO_CELL } from '../lib/trackingColumns'
 import { blockTag, blockKeyOfTag, resolveBlockByName } from '../lib/format'
-import { fetchUnitsByVins, fetchUnitsInLane, fetchTrackingRowsByVin, fetchTrackingRowsByVins, fetchTrackingCellsByVins, isConfigured, logScanSession, updatePlacementIfUnchanged, fetchBlocks } from '../lib/db'
+import { fetchUnitsByVins, fetchUnitsInLane, fetchTrackingRowsByVin, fetchTrackingRowsByVins, fetchTrackingCellsByVins, isConfigured, logScanSession, updatePlacementIfUnchanged, fetchBlocks, arrivedElsewhere, noteMoveFrom, noteForce } from '../lib/db'
 import { refreshUnitFocus } from '../lib/unitFocus'
 import { laneFromCloudStrict } from '../lib/laneCloud'
 import { createScanDecoder, decodeImageFile, type ScanDecoder, IS_IOS, sampleFrame, BLANK_RANGE, nextScanStep, grabLuma, type FramePath, type ScanFault } from '../lib/scanDecoder'
@@ -2647,6 +2647,36 @@ function WalkView() {
     setDoneUnit(snap)
   }
 
+  /**
+   * โหมด yard_cars — ถามคลาวด์ก่อนเขียนอะไร: รถยังอยู่ในลานอื่นไหม (ระเบียนเปิดที่เข้าลานแล้ว)
+   * ยาร์ดนี้อาจถือระเบียน Pre Gate-in ของรถเอง (shuttle / ไฟล์ประกาศ) ขณะยาร์ดต้นทางยังไม่ Gate-out — การตรวจตอนสแกน
+   * (foreignRowOf) ไม่เห็น และถ้าปล่อยยิง ฐานข้อมูลปฏิเสธทีหลัง (arrived_elsewhere) แต่ช่องจอด/ทะเบียนรถ/ล็อตถูกเขียนไปแล้ว
+   *  - รถในล็อตรับรถของยาร์ดนี้ (ออฟฟิศประกาศแล้ว) → รับได้ ปิดระเบียนต้นทางให้ (กติกาเดียวกับโหมดเดิม 29 ต.ค.)
+   *  - อื่น ๆ → ห้าม (ข้อตัดสินใจ 6.4) · แอดมินบังคับรับเข้าได้ — จดประวัติทั้งสองยาร์ด
+   *  - ถามคลาวด์ไม่ได้ (สัญญาณหลุด) → ยิงต่อตามเดิม ฐานข้อมูลยังตรวจซ้ำ (และแจ้งเตือนถ้าไม่รับ)
+   */
+  const isAdmin = useYard((s) => s.appUsers.find((u) => u.id === s.loggedInUserId)?.role === 'admin')
+  const confirmTrackingGateIn = async () => {
+    if (!trackRow || !currentSite) { doTrackingGateIn(); return }
+    let other: string | null = null
+    try { other = await arrivedElsewhere(trackRow.vin, currentSite) } catch { other = null }
+    if (other) {
+      const otherName = sites.find(x => x.id === other)?.name ?? other
+      const inLot = queues.some(q => isPreGateInQueue(q) && q.site === currentSite && !opsClosed[q.id] && q.items.some(i => i.vin === trackRow.vin && !i.done))
+      if (inLot) noteMoveFrom(trackRow.vin, other, currentSite)
+      else if (isAdmin && confirm(`รถคันนี้ยังอยู่ในลาน ${otherName} (ยังไม่ Gate-out)\n\nบังคับรับเข้าลานนี้? ระบบจะปิดรถที่ ${otherName} ให้ และจดว่า ${currentUser} บังคับรับเข้า`)) {
+        noteForce(trackRow.vin, currentSite, currentUser)
+        useTracking.getState().appendHistory(trackRow.vin, { at: Date.now(), by: `${currentUser} · บังคับรับเข้า`, field: 'Car Status', from: otherName, to: 'In Yard' })
+      } else {
+        blockWith(trackRow.vin, trackRow.cells['Model name'] ?? trackRow.cells['Model'], 'รถอยู่ยาร์ดอื่น', (
+          <>รถคันนี้ยังอยู่ที่ <b style={{ color: 'var(--brand)' }}>{otherName}</b> และยังไม่ได้ Gate-out จากยาร์ดนั้น<br />
+          ให้ต้นทาง Gate-out ก่อน{isAdmin ? '' : ' หรือให้แอดมินบังคับรับเข้า'}</>
+        ))
+        return
+      }
+    }
+    doTrackingGateIn()
+  }
   const doTrackingGateIn = (damages?: DamageInput[]) => {
     if (!trackRow) return
     // self drive: the arrival — must be complete before the car is received
@@ -3113,7 +3143,7 @@ function WalkView() {
                     </>
                   )}
                   <button
-                    onClick={() => doTrackingGateIn()}
+                    onClick={() => void confirmTrackingGateIn()}
                     disabled={!canConfirm}
                     className="w-full h-14 rounded-2xl text-[16px] font-bold flex items-center justify-center gap-2 active:scale-95 transition-all"
                     style={canConfirm

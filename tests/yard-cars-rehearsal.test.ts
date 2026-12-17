@@ -60,10 +60,22 @@ describe.skipIf(!URL)('yard_cars กับ PostgREST จริง (ฐานซ�
     expect(closed.map((r) => r.vin)).toContain(v)
   })
 
+  it('ประตูถามก่อนยิง: รถยังอยู่ R1 → arrivedElsewhere = R1 · แอดมินบังคับ → R1 ปิดพร้อมประวัติ NYB2 เปิด', async () => {
+    const v = vin('RY1', 2)
+    expect(await Y.arrivedElsewhere(v, NYB)).toBe(R1)
+    expect(await Y.arrivedElsewhere(v, R1)).toBeNull()
+    Y.noteForce(v, NYB, 'admin1')
+    const [atR1] = await Y.fetchCarsByVins([v])
+    expect(await Y.putYardCars([Y.trackRowToPut({ vin: v, site: NYB, cells: { ...atR1.cells, 'Car Status': 'In Yard' }, history: [], updatedAt: Date.now() })])).toEqual([])
+    expect(await Y.arrivedElsewhere(v, NYB)).toBeNull()
+    const closed = (await Y.fetchSiteClosedCars(R1, Date.now() - 3600_000, true)).find((r) => r.vin === v)!
+    expect(closed.history?.at(-1)).toMatchObject({ by: 'admin1 · บังคับรับเข้า', to: 'Gate-out' })
+  })
+
   it('ประวัติยาร์ด: ระเบียนปิดจากแถวรอบเดิม (20 วันก่อน) อ่านได้ — เวลาปิดเดิมไม่ถูกเลื่อนเป็นตอน cutover', async () => {
     const closed = await Y.fetchSiteClosedCars(R1, Date.now() - 30 * 86400_000)
     expect(closed.length).toBeGreaterThanOrEqual(400)
-    expect(await Y.fetchSiteClosedCars(R1, Date.now() - 2 * 86400_000)).toHaveLength(1) // เฉพาะคันที่เพิ่งย้าย
+    expect(await Y.fetchSiteClosedCars(R1, Date.now() - 2 * 86400_000)).toHaveLength(2) // คันที่เพิ่งย้าย + คันที่แอดมินบังคับ
   })
 
   it('ซิงก์ส่วนต่าง: เฉพาะที่แก้หลังเวลาที่ให้', async () => {

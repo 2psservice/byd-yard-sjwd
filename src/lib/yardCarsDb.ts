@@ -74,6 +74,21 @@ function stripTrips(cells: Record<string, string>): Record<string, string> {
 
 /** แอปย้ายรถออกจากยาร์ด (ปิดรอบ) — แถวที่ส่งไปยาร์ดปลายทางบอก RPC ให้ปิดระเบียนของยาร์ดต้นทาง (close_from) */
 const moveFrom = new Map<string, { from: string; to: string }>()
+/** แอดมินบังคับรับเข้า (ข้อตัดสินใจ 6.4): แถวถัดไปของ VIN นี้ที่ยาร์ดนี้ส่ง force → ฐานข้อมูลปิดระเบียนที่ยาร์ดอื่นให้ */
+const forceFor = new Map<string, { site: string; by: string }>()
+export function noteForce(vin: string, site: string, by: string): void { forceFor.set(vin, { site, by }) }
+
+/**
+ * ยาร์ดอื่นที่รถคันนี้ "อยู่ในลาน" ตอนนี้ (ระเบียนเปิดที่เข้าลานแล้ว) — null = ไม่มี · โยน error เมื่อถามไม่ได้
+ * ประตูใช้ถามก่อนเขียนอะไรลงเครื่อง (Gate-in ที่ฐานข้อมูลปฏิเสธทีหลังจะทิ้งช่องจอด/ล็อต/ทะเบียนรถค้างไว้)
+ */
+export async function arrivedElsewhere(vin: string, siteId: string): Promise<string | null> {
+  if (!isConfigured()) return null
+  const { data, error } = await supabase.from('yard_cars').select('site_id')
+    .eq('vin', vin).neq('site_id', siteId).not('arrived_at', 'is', null).is('departed_at', null).is('deleted_at', null).limit(1)
+  if (error) throw error
+  return (data?.[0] as { site_id?: string } | undefined)?.site_id ?? null
+}
 export function noteMoveFrom(vin: string, from: string | undefined, to: string | undefined): void {
   if (from && to && from !== to) moveFrom.set(vin, { from, to })
 }
@@ -84,12 +99,14 @@ export function noteMoveFrom(vin: string, from: string | undefined, to: string |
 export function trackRowToPut(r: TrackRow): Record<string, unknown> {
   const cells = stripTrips(r.cells ?? {})
   const mv = moveFrom.get(r.vin)
+  const f = forceFor.get(r.vin)
   return {
     site_id: r.site ?? null,
     vin: r.vin,
     seq: r.seq != null && r.seqSite === r.site ? r.seq : null,
     car_status: deriveCarStatus(cells),
     ...(mv && mv.to === r.site ? { close_from: mv.from } : {}),
+    ...(f && f.site === r.site ? { force: true, forced_by: f.by } : {}),
     cells,
     history: r.history ?? [],
     updated_at: new Date(r.updatedAt ?? Date.now()).toISOString(),
@@ -145,7 +162,10 @@ export async function putYardCars(payload: Record<string, unknown>[]): Promise<P
     noteSeq(got)
     for (const r of got) {
       if (r.seq == null) skipped.push({ vin: r.vin, site: r.site_id, reason: r.reason ?? 'unknown' })
-      else { const mv = moveFrom.get(r.vin); if (mv && mv.to === r.site_id) moveFrom.delete(r.vin) }
+      else {
+        const mv = moveFrom.get(r.vin); if (mv && mv.to === r.site_id) moveFrom.delete(r.vin)
+        const f = forceFor.get(r.vin); if (f && f.site === r.site_id) forceFor.delete(r.vin)
+      }
     }
   }
   if (skipped.length) console.error('[db] yard_cars_put not written', skipped.length, skipped.slice(0, 5))

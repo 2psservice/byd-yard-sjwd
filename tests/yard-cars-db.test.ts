@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   pickCurrent, trackRowToPut, visitToPut, shouldApplyYardCar, yardOutOfScope, yardCarToTrackRow, type YardCarRow,
-  noteMoveFrom, yardLocalCount,
+  noteMoveFrom, noteForce, yardLocalCount,
 } from '../src/lib/yardCarsDb'
 import type { TrackRow } from '../src/lib/excelTracking'
 
@@ -55,6 +55,11 @@ describe('แปลงแถว', () => {
     noteMoveFrom('MV', 'A', 'B')
     expect(trackRowToPut({ vin: 'MV', site: 'B', cells: {} }).close_from).toBe('A')
     expect(trackRowToPut({ vin: 'MV', site: 'C', cells: {} }).close_from).toBeUndefined()
+  })
+  it('แอดมินบังคับรับเข้า → แถวของยาร์ดนั้นส่ง force + ชื่อคนบังคับ (ยาร์ดอื่นไม่ส่ง)', () => {
+    noteForce('FC', 'B', 'admin1')
+    expect(trackRowToPut({ vin: 'FC', site: 'B', cells: {} })).toMatchObject({ force: true, forced_by: 'admin1' })
+    expect(trackRowToPut({ vin: 'FC', site: 'C', cells: {} }).force).toBeUndefined()
   })
   it('แถวรอบ → ระเบียนปิด (Gate-out, seq = round, close_only)', () => {
     const p = visitToPut({ id: 'V#3', vin: 'V', round: 3, site: 'A', cells: { 'Car Status': 'In Yard' }, history: [], closedAt: 5, gateOutAt: 7, updatedAt: 9 })

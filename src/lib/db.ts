@@ -155,7 +155,10 @@ export function carsRealtimeTarget(siteId: string | null): { table: string; filt
   if (carsYard()) return { table: yc.YARD_CARS, filter: siteId ? `site_id=eq.${siteId}` : undefined }
   return { table: 'tracking_rows', filter: siteId ? `site=eq.${siteId}` : undefined }
 }
-export { knownSeq, shouldApplyYardCar, yardCarToTrackRow, noteMoveFrom, yardLocalCount } from './yardCarsDb'
+export { knownSeq, shouldApplyYardCar, yardCarToTrackRow, noteMoveFrom, noteForce, yardLocalCount } from './yardCarsDb'
+/** โหมด yard_cars: ยาร์ดอื่นที่รถอยู่ในลานตอนนี้ (null = ไม่มี / โหมดเดิม) · โยน error เมื่อถามคลาวด์ไม่ได้ */
+export const arrivedElsewhere = (vin: string, siteId: string): Promise<string | null> =>
+  carsYard() ? yc.arrivedElsewhere(vin, siteId) : Promise.resolve(null)
 
 /** สวิตช์จากคลาวด์: null = ยังไม่ได้ตั้ง (ใช้ 'tracking') · undefined = อ่านไม่ได้ (ออฟไลน์/ล้ม) */
 export async function fetchCarsModeFlag(): Promise<CarsMode | null | undefined> {

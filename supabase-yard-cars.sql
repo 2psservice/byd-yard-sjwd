@@ -158,7 +158,14 @@ begin
     begin
       -- ยาร์ดต้นทางที่แอปย้ายรถออกมา (หรือทุกยาร์ดเมื่อแอดมินบังคับ)
       if nullif(r->>'close_from', '') is not null or (arriving and coalesce((r->>'force')::boolean, false)) then
-        update public.yard_cars y set cells = y.cells || closing, departed_at = now(), updated_at = now()
+        update public.yard_cars y set cells = y.cells || closing, departed_at = now(), updated_at = now(),
+               -- แอดมินบังคับ (6.4): จดประวัติที่ยาร์ดต้นทางด้วยว่าใครบังคับ
+               history = case when coalesce((r->>'force')::boolean, false) and nullif(r->>'close_from', '') is null
+                 then y.history || jsonb_build_array(jsonb_build_object(
+                        'at', (extract(epoch from now()) * 1000)::bigint, 'by', coalesce(nullif(r->>'forced_by', ''), 'admin') || ' · บังคับรับเข้า',
+                        'field', 'Car Status', 'from', coalesce(y.cells->>'Car Status', ''), 'to', 'Gate-out',
+                        'note', 'บังคับรับเข้า ' || s || ' ก่อนต้นทางออก'))
+                 else y.history end
          where y.vin = v and y.site_id <> s
            and (y.site_id = nullif(r->>'close_from', '') or coalesce((r->>'force')::boolean, false))
            and y.departed_at is null and y.deleted_at is null;

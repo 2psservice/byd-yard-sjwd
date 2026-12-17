@@ -33,17 +33,20 @@ export function SelfDriveReport() {
   const hist = useSiteHistoryRows(currentSite, yardMode ? Date.now() - 90 * 86_400_000 : null)
   const base = useMemo(() => mergeHistory(rows, hist.rows), [rows, hist.rows])
   const [remote, setRemote] = useState<Map<string, TrackRow>>(new Map())
-  useEffect(() => {
-    if (!yardMode || !here) return
+  // รายการ VIN เป็นข้อความ — แถวเปลี่ยน (realtime) แต่ชุดรถเดิม = ไม่ถามคลาวด์ซ้ำ
+  const awaitingKey = useMemo(() => {
+    if (!yardMode || !here) return ''
     const names = new Set([here.name, here.code].filter(Boolean).map((x) => norm(x)))
-    const vins = base.filter((r) => allSelfDrives(r.cells).some((d) => names.has(norm(d.from)) && !d.inAt)).map((r) => r.vin)
-    if (!vins.length) return
+    return base.filter((r) => allSelfDrives(r.cells).some((d) => names.has(norm(d.from)) && !d.inAt)).map((r) => r.vin).sort().join(',')
+  }, [yardMode, here, base])
+  useEffect(() => {
+    if (!awaitingKey) return
     let live = true
-    db.fetchTrackingRowsByVins(vins.slice(0, 1000))
+    db.fetchTrackingRowsByVins(awaitingKey.split(',').slice(0, 1000))
       .then((got) => { if (live) setRemote(new Map(got.filter((r) => !r.deletedAt).map((r) => [r.vin, r]))) })
       .catch(() => {})
     return () => { live = false }
-  }, [yardMode, here, base])
+  }, [awaitingKey])
 
   const lines = useMemo<Line[]>(() => {
     const names = new Set([here?.name, here?.code].filter(Boolean).map((x) => norm(x)))
