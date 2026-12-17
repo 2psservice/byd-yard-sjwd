@@ -42,7 +42,8 @@ import { useVisits } from '../store/useVisits'
 import { visitToTrackRow, type Visit } from '../lib/visits'
 import { buildWorkRows, buildEventLog, readingsHist as libReadingsHist, histOf, fmtHistAt, filledDates, PDI_DATE_KEYS, PM_DATE_KEYS, stationReadingsHist } from '../lib/carHistory'
 import { roundHistory } from '../lib/tripHistory'
-import { fetchDamagePhotos } from '../lib/db'
+import { fetchDamagePhotos, getCarsMode } from '../lib/db'
+import { useSiteHistoryRows } from '../lib/useSiteHistory'
 import { DriverTripsTab, useCarTrips } from '../components/DriverTripsTab'
 
 const DMG_SRC: Record<string, string> = { walkaround: 'Walk-around', pdi: 'PDI', mechanic: 'ช่าง', update: 'Update', yardDefect: 'Defect-Yard', factoryDefect: 'Defect-Factory', whaleDefect: 'Defect-Whale', manual: 'เพิ่มเอง' }
@@ -121,6 +122,8 @@ function masterPairs(list: { en: string; th: string }[], used: Set<string>): { v
 }
 
 // dashboard quick-filter presets (card → Unit List), matching the dashboard's KPI logic
+/** โหมด yard_cars: ตัวกรอง Gate-out ดึงรถที่ออกจากยาร์ดนี้ย้อนหลังกี่วัน */
+const GATE_OUT_HISTORY_DAYS = 90
 const PRESET_LABEL: Record<string, string> = { inYard: 'In Yard', parked: 'Parked', gatein: 'Gate In', expected: 'Pre Gate-in', damage: 'Waiting Repair', preGateOut: 'Pre Gate-out', gateOut: 'Gate-out', preload: 'Preload' }
 // Summary-table cell preset: "sum:<Model>|<Final Status>" ('' = blank-status
 // bucket, '*' = any — used by the รวม row/column totals). The match must mirror
@@ -268,6 +271,10 @@ export function Units() {
   // (lib/visits) แก้ได้ที่แถวนั้นตรง ๆ ไม่แตะแถวสดของยาร์ดปลายทาง · คันที่ยังไม่มีแถวรอบ
   // (ตัวแปลงย้อนหลังยังไม่ทัน / เครื่องยังไม่ซิงก์) ประกอบจากก้อน __trips ไปก่อน (อ่านอย่างเดียว)
   const visitsMap = useVisits((st) => st.visits)
+  // yard_cars: ตัวกรอง Gate-out ย้อนหลัง 90 วัน (เครื่องถือระเบียนปิดแค่ 48 ชม.) · ค้น VIN ข้ามยาร์ดใช้ useCloudRows อยู่แล้ว
+  const yardMode = getCarsMode() === 'yard_cars'
+  const gateOutHistSince = yardMode && unitPreset === 'gateOut' ? Date.now() - GATE_OUT_HISTORY_DAYS * 86_400_000 : null
+  const gateOutHist = useSiteHistoryRows(currentSite, gateOutHistSince)
   const departedRows = useMemo(() => {
     if (!currentSite) return []
     const inSite = new Set(rows.map((r) => r.vin))
@@ -282,10 +289,13 @@ export function Units() {
     for (const r of allRows) {
       if (inSite.has(r.vin) || have.has(r.vin) || !departedFromSite(r.cells, currentSite, sites)) continue
       out.push(asDeparted(r))
+      have.add(r.vin)
     }
+    // yard_cars: รถที่ออกเกิน 48 ชม. ไม่อยู่ในเครื่อง — ระเบียนปิดของยาร์ดนี้จากคลาวด์ (โหลดเฉพาะเมื่อเลือก Gate-out)
+    for (const r of gateOutHist.rows) if (!inSite.has(r.vin) && !have.has(r.vin)) { out.push(r); have.add(r.vin) }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allRows, rows, currentSite, visitsMap])
+  }, [allRows, rows, currentSite, visitsMap, gateOutHist.rows])
   /** The whole list this yard shows: still here, plus just-gone. The counters
    *  above the grid stay on `rows` — "total / OK / Waiting" is the yard's
    *  standing work, and a car that left is no longer any of it. */
@@ -530,7 +540,7 @@ export function Units() {
           {departedShown > 0 && (
             <span className="badge shrink-0" title={'รถที่ยิง Gate-out ออกจากลานนี้ไปแล้ว — ไม่ได้จอดอยู่ (ไม่นับใน total) แต่ยังดูได้ว่าออกวันไหนกี่โมง ที่ช่อง Car Status'}
               style={{ color: '#64748b', background: 'rgba(100,116,139,0.14)' }}>
-              ออกไปแล้ว {departedShown.toLocaleString()}
+              ออกไปแล้ว {departedShown.toLocaleString()}{gateOutHistSince != null && ` (ย้อนหลัง ${GATE_OUT_HISTORY_DAYS} วัน${gateOutHist.loading ? ' · กำลังโหลด…' : ''})`}
             </span>
           )}
           {elsewhere.length > 0 && (
