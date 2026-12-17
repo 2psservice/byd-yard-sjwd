@@ -2459,7 +2459,9 @@ export const useYard = create<YardState>()(
             if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
               set({ unitsRealtimeConnected: false })
               unitsHadDrop = true
-              if (unitsChannel) { supabase.removeChannel(unitsChannel); unitsChannel = null }
+              // ปล่อยตัวแปรก่อนลบ — removeChannel ยิง CLOSED กลับมาที่ callback นี้ทันที เดิมวนลบซ้ำจน stack ล้น
+              // (เห็นตอนซ้อม 17 ธ.ค.: RangeError ทุกครั้งที่สลับยาร์ด)
+              if (unitsChannel) { const ch = unitsChannel; unitsChannel = null; supabase.removeChannel(ch) }
               setTimeout(() => {
                 // still logged in and nobody resubscribed already (site switch)?
                 if (!unitsChannel && get().loggedInUserId) get().subscribeRealtime()
@@ -2469,7 +2471,7 @@ export const useYard = create<YardState>()(
       },
 
       unsubscribeRealtime: () => {
-        if (unitsChannel) { supabase.removeChannel(unitsChannel); unitsChannel = null; unitTs.clear() }
+        if (unitsChannel) { const ch = unitsChannel; unitsChannel = null; unitTs.clear(); supabase.removeChannel(ch) }
         set({ unitsRealtimeConnected: false })
       },
 

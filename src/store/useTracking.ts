@@ -1312,7 +1312,7 @@ export const useTracking = create<TrackingState>()(
             if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
               set({ realtimeConnected: false })
               trackingHadDrop = true
-              if (trackingChannel) { supabase.removeChannel(trackingChannel); trackingChannel = null }
+              if (trackingChannel) { const ch = trackingChannel; trackingChannel = null; supabase.removeChannel(ch) } // ปล่อยก่อนลบ — กัน CLOSED วนกลับ
               setTimeout(() => {
                 if (!trackingChannel && useYard.getState().loggedInUserId) get().subscribeRealtime()
               }, 4000)
@@ -1321,7 +1321,7 @@ export const useTracking = create<TrackingState>()(
       },
 
       unsubscribeRealtime: () => {
-        if (trackingChannel) { supabase.removeChannel(trackingChannel); trackingChannel = null }
+        if (trackingChannel) { const ch = trackingChannel; trackingChannel = null; supabase.removeChannel(ch) }
         if (truncatedSyncTimer) { clearTimeout(truncatedSyncTimer); truncatedSyncTimer = null } // no reconcile after logout / site switch
         set({ realtimeConnected: false })
       },
