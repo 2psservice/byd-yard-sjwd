@@ -44,6 +44,7 @@ import { buildWorkRows, buildEventLog, readingsHist as libReadingsHist, histOf, 
 import { roundHistory } from '../lib/tripHistory'
 import { fetchDamagePhotos, getCarsMode } from '../lib/db'
 import { useSiteHistoryRows } from '../lib/useSiteHistory'
+import { backFromGateOut, reGateInToWcl } from '../lib/reGateIn'
 import { fetchSiteCarsByVins } from '../lib/yardCarsDb'
 import { DriverTripsTab, useCarTrips } from '../components/DriverTripsTab'
 
@@ -661,7 +662,15 @@ function DataGrid({ rows, visCols, sel, setSel, sortKey, sortDir, toggleSort, op
   // แถวรอบที่ปิดแล้วอ่านอย่างเดียว (locked กันไว้ที่เมนูแล้ว) — ที่เหลือคือแถวสดของยาร์ดนี้
   const bulkUpdate = (targets: string[], key: string, value: string) => {
     const live = targets.filter((v) => !locked?.has(v))
-    if (live.length) bulkUpdateLive(live, key, value)
+    if (!live.length) return
+    // Gate-out → In Yard ด้วยมือ = รถกลับเข้าลาน: ลงบล็อก WCL เหมือนยิง Gate-in (lib/reGateIn) — อ่านสถานะก่อนแก้
+    const now = useTracking.getState().rows
+    const back = backFromGateOut(key, value, live.map((v) => ({ vin: v, cells: now[v]?.cells ?? {} })))
+    bulkUpdateLive(live, key, value)
+    if (back.length) void reGateInToWcl(back).then((n) => {
+      if (n < back.length) toast('err', `กลับเข้าลาน ${back.length} คัน · ลง WCL ได้ ${n} คัน — ที่เหลือ WCL เต็มหรือยังไม่ได้ตั้งค่า ต้องยิงจอดเอง`, 8000)
+      else toast('ok', `กลับเข้าลาน ${n} คัน · ลงบล็อก WCL แล้ว — ย้ายไปช่องจริงด้วย Re-location`, 6000)
+    })
   }
   const deleteRows = useTracking((s) => s.deleteRows)
   const columns = useTracking((s) => s.columns)
