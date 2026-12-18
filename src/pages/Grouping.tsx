@@ -988,7 +988,7 @@ export function Grouping() {
                   <th className="c">Lane load</th>
                   <th className="c">วันที่ในการเข้ารับ</th>
                   <th>หมายเหตุ</th>
-                  <th className="c">Trailer Name</th>
+                  <th className="c" style={{ width: 84 }}>Trailer<br />Name</th>
                   <th className="c">พิมพ์แล้ว</th>
                   <th>Gate out</th>
                 </tr>
@@ -1065,10 +1065,10 @@ export function Grouping() {
                       {first && (
                         <td rowSpan={span} className={`${spanCls} tabular whitespace-nowrap`}>{r.receiveDate || sheetMeta.date}</td>
                       )}
-                      <td style={{ minWidth: 70 }}>{r.remark}</td>
+                      <td className="whitespace-nowrap" style={{ minWidth: 70 }}>{r.remark}</td>
                       {/* 18/12: the truck that takes the group — one per group, like the file's merged cell */}
                       {first && (
-                        <td rowSpan={span} className={`${spanCls} c whitespace-nowrap`} data-trailer>{(sheetRows ?? []).find((x) => x.grouping === r.grouping && x.trailerName)?.trailerName ?? ''}</td>
+                        <td rowSpan={span} className={`${spanCls} c text-[11px] leading-tight`} style={{ width: 84, maxWidth: 84 }} data-trailer>{(sheetRows ?? []).find((x) => x.grouping === r.grouping && x.trailerName)?.trailerName ?? ''}</td>
                       )}
                       {(() => {
                         // ✓ once this car's DN / IR has been printed for THIS grouping
