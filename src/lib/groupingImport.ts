@@ -21,6 +21,9 @@ export interface GroupingParseRow {
    *  survive the import and reach the printed ใบ Grouping / ใบหารถ the yard
    *  actually walks with. Empty when the sheet has no such column. */
   remark: string
+  /** Trailer Name (18/12) — the truck that takes the group ("Slide on - 2PS KEAW"). The file merges it down the
+   *  whole group, so every car of the group carries the group's one value. '' when the sheet has none. */
+  trailerName: string
 }
 
 export interface GroupingParseResult {
@@ -253,6 +256,7 @@ export async function parseGroupingWorkbook(file: File, siteName: string, sheetO
   const groupI = idx('grouppingnumber', 'groupingnumber', 'grouping')
   const dateI = idx('วันที่ในการเข้ารับ', 'วันที่รับ', 'date')
   const remarkI = idx('หมายเหตุ', 'remark', 'remarks', 'note', 'notes')
+  const trailerI = idx('trailername', 'trailer', 'ชื่อรถเทรลเลอร์', 'รถเทรลเลอร์')
 
   const rows: GroupingParseRow[] = []
   let skipNoGrouping = 0
@@ -282,8 +286,13 @@ export async function parseGroupingWorkbook(file: File, siteName: string, sheetO
       // Grouping Number — but unlike it, a blank there means "nothing to say
       // about this car", so it is read per row and never carried down.
       remark: remarkI >= 0 ? String(row[remarkI] ?? '').trim() : '',
+      trailerName: trailerI >= 0 ? String(row[trailerI] ?? '').trim() : '',
     })
   }
+  // a merged cell keeps its value in ONE row of the group (the first) — every car of the group takes it
+  const trailerOf = new Map<string, string>()
+  for (const r of rows) if (r.trailerName && !trailerOf.has(r.grouping)) trailerOf.set(r.grouping, r.trailerName)
+  for (const r of rows) if (!r.trailerName) r.trailerName = trailerOf.get(r.grouping) ?? ''
   if (!rows.length) throw new Error(`sheet "${sheetName}" ไม่พบแถวข้อมูล VIN`)
 
   // "( 124 Units / 25 Groups)" — the sheet's own claim, to check the read against

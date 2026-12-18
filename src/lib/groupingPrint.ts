@@ -28,6 +28,8 @@ export interface GroupPrintRow {
   laneAt?: number
   receiveDate: string
   remark: string
+  /** Trailer Name (18/12) — one per group, from the plan file */
+  trailerName?: string
 }
 
 /**
@@ -100,6 +102,7 @@ thead tr.hd th { background: #ffff00; height: 23.5pt; font-size: 9.8pt; font-wei
 td { height: 19.44pt; font-size: 11.6pt; font-weight: 400; }
 td.vin, td.lane { background: #ffffcc; color: #0000ff; }
 td.rm { text-align: left; }
+td.tr { font-size: 9pt; }
 tbody tr:nth-child(${FIND_ROWS_PER_PAGE}n) { page-break-after: always; break-after: page; }
 `
 /** column widths (pt, from the FIS sheet) as percentages of the table */
@@ -107,7 +110,8 @@ const findCols = (w: number[]): string => {
   const sum = w.reduce((a, b) => a + b, 0)
   return `<colgroup>${w.map((x) => `<col style="width:${((x / sum) * 100).toFixed(2)}%">`).join('')}</colgroup>`
 }
-const FIND_COLS_LANE = [38.5, 120, 76.5, 66, 98.5, 76.5, 120.5]
+// 18/12: + Trailer Name — หมายเหตุ gives up half its width, Model / Color / Location a little each
+const FIND_COLS_LANE = [34, 118, 70, 58, 90, 62, 70, 94.5]
 const FIND_COLS = [38.5, 120, 76.5, 66, 98.5, 197] // ใบหารถ without Lane load: หมายเหตุ takes its width
 
 const htmlDoc = (title: string, body: string, css: string): string =>
@@ -115,6 +119,9 @@ const htmlDoc = (title: string, body: string, css: string): string =>
 
 const titleLine = (m: GroupPrintMeta): string =>
   `${esc(m.siteLabel)} - Grouping to Dealer ( ${m.totalUnits} Units / ${m.groupCount} ${m.groupCount === 1 ? 'Group' : 'Groups'}) Date ${esc(m.date)}`
+
+/** a group's Trailer Name: the file merges it down the group, so any car of it carries the one value */
+const trailerOf = (rows: GroupPrintRow[]): string => rows.find((r) => r.trailerName)?.trailerName ?? ''
 
 /** ordered list of groups (grouping number → its rows), in first-seen order */
 function groupRows(rows: GroupPrintRow[]): { grouping: string; rows: GroupPrintRow[] }[] {
@@ -148,6 +155,7 @@ export function buildGroupingHtml(rows: GroupPrintRow[], meta: GroupPrintMeta): 
       ${first ? `<td class="c" rowspan="${span}"><b>${esc(r.laneLoad)}</b></td>` : ''}
       ${first ? `<td class="c" rowspan="${span}">${esc(r.receiveDate || meta.date)}</td>` : ''}
       <td>${esc(r.remark)}</td>
+      ${first ? `<td class="c" rowspan="${span}">${esc(trailerOf(g.rows))}</td>` : ''}
     </tr>`
   }).join('')).join('')
 
@@ -155,11 +163,11 @@ export function buildGroupingHtml(rows: GroupPrintRow[], meta: GroupPrintMeta): 
     <thead><tr>
       <th>No</th><th>Vin</th><th>Model</th><th>Color</th><th>Delivery Location</th>
       <th>Groupping Number</th><th>Grouping (Unit)</th><th>Location</th><th>Lane load</th>
-      <th>วันที่ในการเข้ารับ</th><th>หมายเหตุ</th>
+      <th>วันที่ในการเข้ารับ</th><th>หมายเหตุ</th><th>Trailer Name</th>
     </tr></thead>
     <tbody>${body}</tbody>
     <tfoot><tr class="tot">
-      <td colspan="6">Total</td><td>${meta.totalUnits}</td><td>Cars.</td><td colspan="3"></td>
+      <td colspan="6">Total</td><td>${meta.totalUnits}</td><td>Cars.</td><td colspan="4"></td>
     </tr></tfoot>
   </table>
   <div class="note">( ${meta.groupCount} Group )</div>`
@@ -183,13 +191,14 @@ export function buildFindCarHtml(rows: GroupPrintRow[], meta: GroupPrintMeta): s
     <td>${esc(locOf(r.yardLocation) || '—')}</td>
     <td class="lane">${esc(r.laneLoad)}</td>
     <td class="rm">${esc(r.remark)}</td>
+    <td class="tr">${esc(r.trailerName ?? '')}</td>
   </tr>`).join('')
 
   // title + header sit in <thead> so every printed page repeats both, like the FIS sheet
   const table = `<table>${findCols(FIND_COLS_LANE)}
     <thead>
-      <tr class="ttl"><th colspan="7">${titleLine(meta)}</th></tr>
-      <tr class="hd"><th>No</th><th>Vin</th><th>Model</th><th>Color</th><th>Location</th><th>Lane load</th><th>หมายเหตุ</th></tr>
+      <tr class="ttl"><th colspan="8">${titleLine(meta)}</th></tr>
+      <tr class="hd"><th>No</th><th>Vin</th><th>Model</th><th>Color</th><th>Location</th><th>Lane load</th><th>หมายเหตุ</th><th>Trailer Name</th></tr>
     </thead>
     <tbody>${body}</tbody>
   </table>`
@@ -346,8 +355,8 @@ export async function exportGroupingXlsx(rows: GroupPrintRow[], meta: GroupPrint
   const ws = wb.addWorksheet('Grouping', { views: [{ state: 'frozen', ySplit: 2 }] })
 
   const headers = ['No', 'Vin', 'Model', 'Color', 'Delivery Location', 'Groupping Number',
-    'Grouping (Unit)', 'Location', 'Lane load', 'วันที่ในการเข้ารับ', 'หมายเหตุ']
-  const widths = [5, 21, 13, 10, 42, 18, 13, 10, 10, 18, 16]
+    'Grouping (Unit)', 'Location', 'Lane load', 'วันที่ในการเข้ารับ', 'หมายเหตุ', 'Trailer Name']
+  const widths = [5, 21, 13, 10, 42, 18, 13, 10, 10, 18, 16, 22]
   ws.columns = widths.map((w) => ({ width: w, style: { font: { name: 'Tahoma', size: 10 } } }))
 
   const titleRow = ws.addRow([titleLine(meta)])
@@ -374,7 +383,7 @@ export async function exportGroupingXlsx(rows: GroupPrintRow[], meta: GroupPrint
     for (const r of g.rows) {
       n++
       const row = ws.addRow([n, r.vin, r.model, r.color, r.deliveryLocation, r.grouping,
-        g.rows.length, r.yardLocation, r.laneLoad, r.receiveDate || meta.date, r.remark])
+        g.rows.length, r.yardLocation, r.laneLoad, r.receiveDate || meta.date, r.remark, trailerOf(g.rows)])
       row.height = 16
       row.eachCell({ includeEmpty: true }, (c: any, col: number) => {
         c.border = border
@@ -384,10 +393,10 @@ export async function exportGroupingXlsx(rows: GroupPrintRow[], meta: GroupPrint
       })
       rowIdx++
     }
-    if (g.rows.length > 1) for (const col of [7, 9, 10]) ws.mergeCells(start, col, rowIdx - 1, col)
+    if (g.rows.length > 1) for (const col of [7, 9, 10, 12]) ws.mergeCells(start, col, rowIdx - 1, col)
   }
 
-  const tot = ws.addRow(['Total', '', '', '', '', '', meta.totalUnits, 'Cars.', '', '', ''])
+  const tot = ws.addRow(['Total', '', '', '', '', '', meta.totalUnits, 'Cars.', '', '', '', ''])
   ws.mergeCells(rowIdx, 1, rowIdx, 6)
   tot.height = 18
   tot.eachCell({ includeEmpty: true }, (c: any) => {
@@ -412,10 +421,10 @@ export async function exportFindCarXlsx(rows: GroupPrintRow[], meta: GroupPrintM
   const ws = wb.addWorksheet('ใบหารถ', { views: [{ state: 'frozen', ySplit: 2 }] })
 
   const sheet = styleFindSheet(ws, titleLine(meta),
-    ['No', 'Vin', 'Model', 'Color', 'Location', 'Lane load', 'หมายเหตุ'], [6.9, 21.5, 13.7, 11.8, 17.7, 13.7, 21.6], [2, 6], [7])
+    ['No', 'Vin', 'Model', 'Color', 'Location', 'Lane load', 'หมายเหตุ', 'Trailer Name'], [6.9, 21.5, 13.7, 11.8, 17.7, 13.7, 21.6, 22], [2, 6], [7])
   const sorted = [...rows].sort((a, b) => byYardLocation(a.yardLocation, b.yardLocation))
   const locOf = (l: string) => (l && meta.locPrefix ? `${meta.locPrefix}-${l}` : l)
-  sorted.forEach((r, i) => sheet.addRow([i + 1, r.vin, r.model, r.color, locOf(r.yardLocation) || '—', r.laneLoad, r.remark]))
+  sorted.forEach((r, i) => sheet.addRow([i + 1, r.vin, r.model, r.color, locOf(r.yardLocation) || '—', r.laneLoad, r.remark, r.trailerName ?? '']))
 
   const stamp = new Date().toISOString().slice(0, 10)
   await downloadXlsx(wb, `SJWD-ใบหารถ-${meta.siteLabel}-${rows.length}คัน-${stamp}.xlsx`)

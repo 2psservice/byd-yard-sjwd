@@ -189,6 +189,7 @@ export function Grouping() {
           yardLocation: loc, laneLoad: laneOf.get(r.grouping) ?? '', laneBy: lanes.get(r.grouping)?.by, laneAt: lanes.get(r.grouping)?.at,
           receiveDate: r.receiveDate || res.headerDate,
           remark: r.remark,
+          trailerName: r.trailerName,
         }
       })
 
@@ -378,7 +379,7 @@ export function Grouping() {
         // the หมายเหตุ rides on the run's own item, so a reprint days later
         // still carries what the planner wrote — the tracking sheet is never
         // touched (its หมายเหตุ column is the PM note, a different thing)
-        laneLoad: i.laneLoad ?? '', laneBy: i.laneBy, laneAt: i.laneAt, receiveDate: '', remark: i.remark ?? '',
+        laneLoad: i.laneLoad ?? '', laneBy: i.laneBy, laneAt: i.laneAt, receiveDate: '', remark: i.remark ?? '', trailerName: i.trailer ?? '',
       }
     })
     const m: GroupPrintMeta = {
@@ -680,7 +681,7 @@ export function Grouping() {
     try {
       const before = sdJoin?.items.length ?? 0
       const id = createSelfDriveRun(seqName.trim(), currentUser, fileSdDest,
-        sheetRows.map((r) => ({ vin: r.vin, group: r.grouping, remark: r.remark, model: r.model, color: r.color })), { day: planDay })
+        sheetRows.map((r) => ({ vin: r.vin, group: r.grouping, remark: r.remark, model: r.model, color: r.color, trailer: r.trailerName })), { day: planDay })
       if (!id) { toast('err', 'สร้างคิว Self drive ไม่สำเร็จ'); return }
       const run = useOps.getState().queues.find((q) => q.id === id)
       const n = run?.items.length ?? sheetRows.length
@@ -709,7 +710,7 @@ export function Grouping() {
       const items = sheetRows.map((r) => {
         const typed = laneEdits[r.grouping] != null
         return { vin: r.vin, laneLoad: r.laneLoad, laneBy: typed ? currentUser || undefined : r.laneBy, laneAt: typed ? at : r.laneAt,
-          dest: r.deliveryLocation, group: r.grouping, remark: r.remark, model: r.model, color: r.color }
+          dest: r.deliveryLocation, group: r.grouping, remark: r.remark, model: r.model, color: r.color, trailer: r.trailerName }
       })
       // dealer cars and yard-move (shuttle) cars are different work: each kind goes to its own run of the day
       const kinds = new Map<string, typeof items>()
@@ -987,6 +988,7 @@ export function Grouping() {
                   <th className="c">Lane load</th>
                   <th className="c">วันที่ในการเข้ารับ</th>
                   <th>หมายเหตุ</th>
+                  <th className="c">Trailer Name</th>
                   <th className="c">พิมพ์แล้ว</th>
                   <th>Gate out</th>
                 </tr>
@@ -1064,6 +1066,10 @@ export function Grouping() {
                         <td rowSpan={span} className={`${spanCls} tabular whitespace-nowrap`}>{r.receiveDate || sheetMeta.date}</td>
                       )}
                       <td style={{ minWidth: 70 }}>{r.remark}</td>
+                      {/* 18/12: the truck that takes the group — one per group, like the file's merged cell */}
+                      {first && (
+                        <td rowSpan={span} className={`${spanCls} c whitespace-nowrap`} data-trailer>{(sheetRows ?? []).find((x) => x.grouping === r.grouping && x.trailerName)?.trailerName ?? ''}</td>
+                      )}
                       {(() => {
                         // ✓ once this car's DN / IR has been printed for THIS grouping
                         const cells = printedCells(r.vin)
@@ -1098,7 +1104,7 @@ export function Grouping() {
                 <tr>
                   <td colSpan={editingVins ? 8 : 7}>รวม</td>
                   <td className="c tabular">{sheetMeta.totalUnits} คัน</td>
-                  <td colSpan={6} style={{ fontWeight: 600 }}>{sheetMeta.groupCount} กลุ่ม</td>
+                  <td colSpan={7} style={{ fontWeight: 600 }}>{sheetMeta.groupCount} กลุ่ม</td>
                 </tr>
               </tfoot>
             </table>
