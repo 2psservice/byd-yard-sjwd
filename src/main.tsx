@@ -28,6 +28,8 @@ import { markAutoUpdate, readLastAutoUpdate, shouldAutoUpdate, shouldAutoUpdateO
 import { isLiteFx } from './lib/device'
 import { driveInProgress } from './lib/driveSession'
 import { armAlarmSound } from './lib/alarm'
+import { belowMinBuild, mayForceReload, markForce, readLastForce, MIN_BUILD_POLL_MS, type BuildGuard } from './lib/minBuild'
+import { supabase, isConfigured } from './lib/supabase'
 import './index.css'
 armAlarmSound() // the readings warning can beep: phones need one tap first to allow sound (07/12)
 // the charger QR page (/ev-qr, its own ev-qr.html) must never open as the app with its login screen — if the host ever
@@ -156,6 +158,38 @@ function showUpdateBanner(auto = false) {
     void applyUpdate(btn)
   }
 }
+
+// เครื่องต่ำกว่า build ขั้นต่ำ (ผู้ดูแลระบบยก min_build) = ฐานข้อมูลไม่รับการบันทึกแล้ว → ปิดหน้าจอแล้วโหลดเวอร์ชันใหม่ทันที (lib/minBuild)
+// เช็กตอนเปิดแอป · ทุก 3 นาที · ทุกครั้งที่กลับมาที่แอป
+async function checkMinBuild() {
+  if (!isConfigured() || document.getElementById('sw-force-update')) return
+  try {
+    const { data, error } = await supabase.from('app_config').select('value').eq('id', 'client_build_guard').maybeSingle()
+    if (error || !belowMinBuild(__BUILD_AT__, data?.value as BuildGuard | undefined)) return
+  } catch { return }
+  showForcedUpdate()
+}
+
+function showForcedUpdate() {
+  if (document.getElementById('sw-force-update')) return
+  document.getElementById('sw-update-banner')?.remove()
+  const wall = document.createElement('div')
+  wall.id = 'sw-force-update'
+  wall.style.cssText = 'position:fixed;inset:0;z-index:100001;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;background:#0f172a;color:#fff;text-align:center;font-family:inherit;font-size:16px'
+  wall.innerHTML = `<div style="font-size:40px">🚀</div><div style="font-weight:700;font-size:18px">แอปเวอร์ชันเก่า กำลังอัปเดตเป็นเวอร์ชันใหม่…</div><div style="font-size:13px;opacity:.7">ระบบไม่รับการบันทึกจากเวอร์ชันนี้แล้ว รอสักครู่ แอปจะเปิดใหม่เอง</div><div style="font-size:11px;opacity:.5;font-family:monospace">เครื่องนี้: build ${__BUILD__}</div>`
+  const btn = document.createElement('button')
+  btn.textContent = 'อัปเดตเลย'
+  btn.style.cssText = 'padding:12px 24px;border:none;border-radius:12px;background:#2563eb;color:#fff;font-weight:700;font-size:15px;cursor:pointer'
+  btn.onclick = () => { markForce(Date.now()); void applyUpdate(btn) }
+  wall.append(btn)
+  document.body.appendChild(wall)
+  const now = Date.now()
+  // เพิ่งบังคับไปแล้วยังเก่า (ไฟล์ชุดใหม่ยังไม่ถึง) → ไม่รีโหลดวน ให้กดปุ่มเอง
+  if (mayForceReload(now, readLastForce())) { markForce(now); void applyUpdate(btn) }
+}
+void checkMinBuild()
+setInterval(() => { void checkMinBuild() }, MIN_BUILD_POLL_MS)
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void checkMinBuild() })
 
 // คลื่นตอนกดปุ่มทั้งแอป (lib/ripple.ts)
 installRipple()
