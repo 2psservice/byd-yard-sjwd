@@ -32,6 +32,19 @@ describe('Trailer Name', () => {
     expect(plain.rows.every((r) => r.trailerName === '')).toBe(true)
   })
 
+  it('one truck merged over two neighbouring groups reaches the cars of both', async () => {
+    const head = ['No', 'Vin', 'Model', 'Color', 'Delivery Location', 'Grouping Number', 'หมายเหตุ', 'Trailer Name']
+    const aoa = [
+      ['SOI 5 - Grouping to Dealer ( 3 Units / 2 Groups) Date 18 December 2026'],
+      head,
+      [1, V(1), 'DOLPHIN', 'GREY', 'Dealer B', 'G1', '', 'Slide on - 24Carfix'],
+      [2, V(2), 'DOLPHIN', 'GREY', 'Dealer B', '', '', ''],
+      [3, V(3), 'DOLPHIN', 'GREY', 'Dealer C', 'G2', '', ''],
+    ]
+    const res = await parseGroupingWorkbook(await fileOf(aoa, [{ s: { r: 2, c: 7 }, e: { r: 4, c: 7 } }]), 'SOI 5')
+    expect(res.rows.map((r) => r.trailerName)).toEqual(['Slide on - 24Carfix', 'Slide on - 24Carfix', 'Slide on - 24Carfix'])
+  })
+
   it('both printouts carry the column: ใบ Grouping once per group, ใบหารถ on every car', () => {
     const row = (n: number, g: string, t: string): GroupPrintRow => ({ no: n, vin: V(n), modelName: 'BYD DOLPHIN', model: 'DOLPHIN', color: 'GREY',
       deliveryLocation: 'Dealer B', grouping: g, groupUnit: 2, yardLocation: `A0${n}`, laneLoad: 'O1', receiveDate: '', remark: '', trailerName: t })
