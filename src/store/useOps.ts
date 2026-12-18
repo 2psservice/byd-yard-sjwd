@@ -81,6 +81,8 @@ export interface QueueItem {
   /** หมายเหตุ from the grouping plan — what the office wrote against this car.
    *  Kept on the item so a reprint of the run still carries it. */
   remark?: string
+  /** Trailer Name from the grouping plan (18/12) — the truck that takes the car's group */
+  trailer?: string
   /** Grouping code this car was imported under ("ATL260803-071"). Records which
    *  codes the run covers, so a car re-stamped with one joins it even after the
    *  last car of that group was taken out. Absent on pre-existing queues. */
@@ -403,12 +405,12 @@ interface OpsState {
   // ── delivery sequence (Grouping to Dealer) ──
   /** `day` (yyyy-mm-dd) = the plan's day when the file's title carries another (a title copied from an older
    *  plan): the run is filed — and matched — on it, and its name says it. */
-  createSequence: (name: string, by: string, items: { vin: string; laneLoad?: string; laneBy?: string; laneAt?: number; dest?: string; group?: string; remark?: string; model?: string; color?: string }[], opts?: { day?: string }) => string
+  createSequence: (name: string, by: string, items: { vin: string; laneLoad?: string; laneBy?: string; laneAt?: number; dest?: string; group?: string; remark?: string; model?: string; color?: string; trailer?: string }[], opts?: { day?: string }) => string
   /** A Self drive queue from a "Plan Shuttle … self drive" file uploaded on the Grouping page (15/12): one queue
    *  per plan day and destination yard — a re-upload of the same plan joins it (cars already on the road keep their
    *  progress; new cars are added). Items carry `toSite` + the file's group / remark / model / color, never `dest`
    *  or `laneLoad` (those make a Wash → lane delivery run). Returns the queue id ('' = nothing to create). */
-  createSelfDriveRun: (name: string, by: string, toSite: string, items: { vin: string; group?: string; remark?: string; model?: string; color?: string }[], opts?: { day?: string }) => string
+  createSelfDriveRun: (name: string, by: string, toSite: string, items: { vin: string; group?: string; remark?: string; model?: string; color?: string; trailer?: string }[], opts?: { day?: string }) => string
   markAtWash: (id: string, vin: string, by?: string) => void        // driver scan #1
   markAtLane: (id: string, vin: string, by?: string) => void        // driver scan #2
   confirmSeqGateOut: (id: string, vin: string, by?: string) => void // gate-out confirmed
@@ -996,13 +998,14 @@ export const useOps = create<OpsState>()(
         const site = useYard.getState().currentSite ?? undefined
         const now = Date.now()
         const rows: QueueItem[] = items
-          .map((it) => ({ vin: it.vin.trim().toUpperCase(), laneLoad: it.laneLoad, laneBy: it.laneBy, laneAt: it.laneAt, dest: it.dest, group: it.group?.trim().toUpperCase() || undefined, remark: it.remark?.trim() || undefined, model: it.model?.trim() || undefined, color: it.color?.trim() || undefined }))
+          .map((it) => ({ vin: it.vin.trim().toUpperCase(), laneLoad: it.laneLoad, laneBy: it.laneBy, laneAt: it.laneAt, dest: it.dest, group: it.group?.trim().toUpperCase() || undefined, remark: it.remark?.trim() || undefined, model: it.model?.trim() || undefined, color: it.color?.trim() || undefined, trailer: it.trailer?.trim() || undefined }))
           .filter((it) => it.vin)
           .map((it) => {
             const row: QueueItem = { vin: it.vin, addedAt: now, done: false, laneLoad: it.laneLoad, dest: it.dest, group: it.group, remark: it.remark }
             if (it.laneBy) { row.laneBy = it.laneBy; row.laneAt = it.laneAt }
             if (it.model) row.model = it.model
             if (it.color) row.color = it.color
+            if (it.trailer) row.trailer = it.trailer
             return row
           })
         // the run(s) this upload belongs to: the same name, or the same yard's plan for the same day
@@ -1052,6 +1055,7 @@ export const useOps = create<OpsState>()(
           const remark = it.remark?.trim(); if (remark) row.remark = remark
           const model = it.model?.trim(); if (model) row.model = model
           const color = it.color?.trim(); if (color) row.color = color
+          const trailer = it.trailer?.trim(); if (trailer) row.trailer = trailer
           rows.push(row)
         }
         if (!rows.length) return ''
@@ -1067,7 +1071,7 @@ export const useOps = create<OpsState>()(
           const started = (i: QueueItem) => i.done || i.gatedOut || !!i.drivingBy
           const kept = target.items.filter((i) => fresh.has(i.vin) || started(i) || !fileGroups.has(gk(i.group))).map((i) => {
             const r = fresh.get(i.vin)
-            return r ? { ...i, toSite, group: r.group ?? i.group, remark: r.remark ?? i.remark, model: r.model ?? i.model, color: r.color ?? i.color } : i
+            return r ? { ...i, toSite, group: r.group ?? i.group, remark: r.remark ?? i.remark, model: r.model ?? i.model, color: r.color ?? i.color, trailer: r.trailer ?? i.trailer } : i
           })
           const have = new Set(kept.map((i) => i.vin))
           const merged = [...kept, ...rows.filter((r) => !have.has(r.vin))]

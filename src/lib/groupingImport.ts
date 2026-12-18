@@ -21,6 +21,9 @@ export interface GroupingParseRow {
    *  survive the import and reach the printed ใบ Grouping / ใบหารถ the yard
    *  actually walks with. Empty when the sheet has no such column. */
   remark: string
+  /** Trailer Name (18/12) — the truck that takes the group ("Slide on - 2PS KEAW"). The file merges it down the
+   *  whole group, so every car of the group carries the group's one value. '' when the sheet has none. */
+  trailerName: string
 }
 
 export interface GroupingParseResult {
@@ -228,7 +231,29 @@ export async function parseGroupingWorkbook(file: File, siteName: string, sheetO
     throw new Error(`ไม่พบ sheet สำหรับ site "${siteName}" (มองหา: ${[siteName, ...sheetKeys.map((k) => k.toUpperCase())].join(', ')}) — sheet ในไฟล์: ${wb.SheetNames.join(', ')}`)
   }
 
-  const aoa = XLSX.utils.sheet_to_json<any[]>(wb.Sheets[sheetName], { header: 1, defval: '', raw: false, blankrows: false })
+  const ws = wb.Sheets[sheetName]
+  // Trailer Name (18/12) is a merged cell: its value sits in the merge's first row only. Spread it over every row
+  // the merge covers — one truck may take two neighbouring groups — before the sheet is read row by row.
+  // Only that column: a merged หมายเหตุ keeps its own rule (read per row, never carried down).
+  {
+    const ref = ws?.['!ref'] ? XLSX.utils.decode_range(ws['!ref']) : null
+    const head = ref ? XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, defval: '', raw: false, blankrows: false }).slice(0, 6) : []
+    const hRow = head.find((r) => (r as any[]).some((h) => ['trailername'].includes(norm(String(h ?? '')))))
+    const tCol = hRow ? (hRow as any[]).findIndex((h) => norm(String(h ?? '')) === 'trailername') : -1
+    if (ref && tCol >= 0) {
+      const col = ref.s.c + tCol
+      for (const m of (ws['!merges'] ?? []) as { s: { r: number; c: number }; e: { r: number; c: number } }[]) {
+        if (m.s.c > col || m.e.c < col) continue
+        const top = ws[XLSX.utils.encode_cell({ r: m.s.r, c: m.s.c })]
+        if (!top || top.v == null || String(top.v).trim() === '') continue
+        for (let r = m.s.r + 1; r <= m.e.r; r++) {
+          const a = XLSX.utils.encode_cell({ r, c: col })
+          if (!ws[a] || String(ws[a].v ?? '').trim() === '') ws[a] = { t: 's', v: String(top.w ?? top.v) }
+        }
+      }
+    }
+  }
+  const aoa = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, defval: '', raw: false, blankrows: false })
 
   // title row (first non-empty cell) + the date embedded in it
   const title = String(aoa.find((r) => String(r?.[0] ?? '').trim())?.[0] ?? '').trim()
@@ -253,6 +278,8 @@ export async function parseGroupingWorkbook(file: File, siteName: string, sheetO
   const groupI = idx('grouppingnumber', 'groupingnumber', 'grouping')
   const dateI = idx('วันที่ในการเข้ารับ', 'วันที่รับ', 'date')
   const remarkI = idx('หมายเหตุ', 'remark', 'remarks', 'note', 'notes')
+  // "Trailer Name" first, wherever it stands — a plain "Trailer" column only when there is none
+  const trailerI = [idx('trailername'), idx('trailer', 'ชื่อรถเทรลเลอร์', 'รถเทรลเลอร์')].find((i) => i >= 0) ?? -1
 
   const rows: GroupingParseRow[] = []
   let skipNoGrouping = 0
@@ -282,8 +309,13 @@ export async function parseGroupingWorkbook(file: File, siteName: string, sheetO
       // Grouping Number — but unlike it, a blank there means "nothing to say
       // about this car", so it is read per row and never carried down.
       remark: remarkI >= 0 ? String(row[remarkI] ?? '').trim() : '',
+      trailerName: trailerI >= 0 ? String(row[trailerI] ?? '').trim() : '',
     })
   }
+  // a merged cell keeps its value in ONE row of the group (the first) — every car of the group takes it
+  const trailerOf = new Map<string, string>()
+  for (const r of rows) if (r.trailerName && !trailerOf.has(r.grouping)) trailerOf.set(r.grouping, r.trailerName)
+  for (const r of rows) if (!r.trailerName) r.trailerName = trailerOf.get(r.grouping) ?? ''
   if (!rows.length) throw new Error(`sheet "${sheetName}" ไม่พบแถวข้อมูล VIN`)
 
   // "( 124 Units / 25 Groups)" — the sheet's own claim, to check the read against
