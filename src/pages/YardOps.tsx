@@ -878,6 +878,23 @@ function RecentPanel({ station, accent, onPick }: { station: string; accent: str
 // only the first may fire it
 let lastWedgeAt = 0
 
+// 19/12: the torch turns itself on when the first frame is dark — 'off' once the phone's user switched it off
+const TORCH_AUTO_KEY = 'sjwd-torch-auto'
+const torchAutoAllowed = (): boolean => { try { return localStorage.getItem(TORCH_AUTO_KEY) !== 'off' } catch { return true } }
+/** the live frame is dark: its average brightness (a 32×18 copy) under 70 of 255 */
+function frameIsDark(video: HTMLVideoElement): boolean {
+  try {
+    const c = document.createElement('canvas'); c.width = 32; c.height = 18
+    const g = c.getContext('2d', { willReadFrequently: true })
+    if (!g || !video.videoWidth) return false
+    g.drawImage(video, 0, 0, 32, 18)
+    const d = g.getImageData(0, 0, 32, 18).data
+    let sum = 0
+    for (let i = 1; i < d.length; i += 4) sum += d[i]
+    return sum / (d.length / 4) < 70
+  } catch { return false }
+}
+
 // the worker's preferred scanner zoom, remembered across scans/app restarts —
 // whoever always needs 4× on the windshield sticker sets it once
 const SCAN_ZOOM_KEY = 'sjwd-scan-zoom'
@@ -984,9 +1001,12 @@ function VinInputInner({
   camTitle = 'สแกน QR / Barcode VIN',
   camHint = 'จ่อกล้องไปที่ QR Code / Barcode บนรถ',
   autoFocus = true,
+  inputMode,
 }: {
   onScan: (vin: string) => void; accent?: string
   placeholder?: string; action?: string; camTitle?: string; camHint?: string; autoFocus?: boolean
+  /** 'numeric' opens the number pad (the DN's Gate-out: the last digits of a VIN are numbers) */
+  inputMode?: 'text' | 'numeric'
 }) {
   const [val, setVal] = useState('')
   const [camOpen, setCamOpen] = useState(false)
@@ -1042,6 +1062,8 @@ function VinInputInner({
   const [zoom, setZoom] = useState(1)
   const [torchCap, setTorchCap] = useState(false)
   const [torchOn, setTorchOn] = useState(false)
+  // 19/12: the torch turned itself on because the frame was dark (shown, so nobody hunts for the switch)
+  const [torchAuto, setTorchAuto] = useState(false)
   // digital zoom — iPhones whose Safari can't drive the lens zoom get a slider
   // that crops the DECODED frame instead (and scales the preview to match), so
   // a tiny windshield QR still fills the decoder's view
@@ -1063,7 +1085,11 @@ function VinInputInner({
     if (!t) return
     const on = !torchOn
     t.applyConstraints({ advanced: [{ torch: on } as MediaTrackConstraintSet] })
-      .then(() => setTorchOn(on)).catch(() => {})
+      .then(() => {
+        setTorchOn(on); setTorchAuto(false)
+        // switched off by hand = this phone does not want it; switched on by hand = auto again next time
+        try { localStorage.setItem(TORCH_AUTO_KEY, on ? 'on' : 'off') } catch { /* private mode */ }
+      }).catch(() => {})
   }
 
   const go = (raw?: string) => {
@@ -1194,7 +1220,7 @@ function VinInputInner({
 
   // the tap that opens the camera unlocks sound — iOS plays the scan beep only once a tap has
   const openCamera = () => { primeScanBeep(); setCamErr(''); setCamInfo(''); setScanHint(''); restartedRef.current = false; setCamOpen(true) }
-  const closeCamera = (warm = false) => { stopScan(warm); setScanHint(''); setCamOpen(false) }
+  const closeCamera = (warm = false) => { stopScan(warm); setScanHint(''); setCamOpen(false); setTorchAuto(false) }
 
   // จอดับ / สลับแอป / ย่อเบราว์เซอร์ขณะกล้องเปิด → ปล่อยกล้องจริงทันที (บางเครื่อง
   // สายภาพที่ค้างอยู่ตอนจอดับจะกลับมาเป็นภาพดำ และกล้องที่เปิดทิ้งไว้กินแบตเตอรี่/ร้อน)
@@ -1266,6 +1292,11 @@ function VinInputInner({
         // nudge continuous autofocus — ignored where unsupported, but stops some
         // devices from locking focus at the wrong distance
         track.applyConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] }).catch(() => {})
+        // 19/12: a dark frame (night at the gate) turns the torch on by itself — unless this phone switched it off
+        if (caps.torch && torchAutoAllowed() && frameIsDark(video)) {
+          track.applyConstraints({ advanced: [{ torch: true } as MediaTrackConstraintSet] })
+            .then(() => { if (trackRef.current === track) { setTorchOn(true); setTorchAuto(true) } }).catch(() => {})
+        }
         // start at the zoom the worker used LAST time (remembered), capped —
         // เครื่อง RAM น้อยไม่ซูมเอง (ดู LOW_END_DEVICE) แถบเลื่อนยังใช้ได้ตามปกติ
         if (hasZoom && !LOW_END_DEVICE) {
@@ -1608,11 +1639,20 @@ function VinInputInner({
           )}
           <div className="px-4 pt-2 pb-1 text-center text-white/60 text-[13px] shrink-0">
             {camHint}{zoomCap || digitalZoom ? ' · เลื่อนซูมถ้าโค้ดเล็ก' : ''}
+            {torchAuto && <span className="block text-[12px] mt-0.5" data-torch-auto style={{ color: '#fbbf24' }}>มืด · เปิดไฟฉายให้อัตโนมัติ (แตะ "ไฟฉาย" เพื่อปิด) · ถ้าเห็นแสงสะท้อนเป็นแถบขาว เอียงมือถือเล็กน้อย</span>}
           </div>
           {/* thumb-reach close bar — one tap to leave, no stretching to the top */}
-          <div className="px-4 pt-1 shrink-0" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 12px)' }}>
+          <div className="px-4 pt-1 shrink-0 grid grid-cols-2 gap-2" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 12px)' }}>
+            {/* 19/12: the phone's own camera (flash, night mode) when the live view will not read — the photo is
+                read the same way, enhanced for the dark. The live camera is let go first: some phones cannot
+                open their camera app while this page still holds the camera */}
+            <button onClick={() => { closeCamera(); photoRef.current?.click() }} data-scan-photo
+              className="py-3.5 rounded-2xl text-[15px] font-bold flex items-center justify-center gap-2"
+              style={{ background: 'rgba(255,255,255,0.16)', color: '#fff' }}>
+              <Camera size={18} /> ถ่ายรูปแทน
+            </button>
             <button onClick={() => closeCamera()}
-              className="w-full py-3.5 rounded-2xl text-[15px] font-bold text-white flex items-center justify-center gap-2"
+              className="py-3.5 rounded-2xl text-[15px] font-bold text-white flex items-center justify-center gap-2"
               style={{ background: '#dc2626' }}>
               <X size={18} strokeWidth={3} /> ปิดกล้อง
             </button>
@@ -1631,6 +1671,7 @@ function VinInputInner({
         <div className="flex gap-2">
           <input
             ref={ref}
+            inputMode={inputMode}
             className="flex-1 h-[54px] text-[18px] text-center rounded-2xl outline-none uppercase"
             style={{
               background: '#fff', border: `2px solid ${accent}`,
@@ -5683,6 +5724,13 @@ function GateOutView({ day }: { day: string }) {
     if (!dn) return
     // the DN barcode shot into this field switches to that Note
     if (trackingRows.some(r => normGroup(r.cells[GROUP_KEY]) === normGroup(v))) { onScanDn(v); return }
+    // 19/12: inside a DN a few last digits are enough — they are matched against THIS DN's cars first (6–7 cars,
+    // where 3–4 digits are already unique), so a code that will not scan at night is typed in a second
+    if (/^\d{3,8}$/.test(v) && !trackingRows.some(x => x.vin === v)) {
+      const inDn = dnCars.filter(c => c.vin.endsWith(v))
+      if (inDn.length === 1) { onScan(inDn[0].vin); return }
+      if (inDn.length > 1) { toast('err', `ใน DN นี้มี ${inDn.length} คันที่ลงท้าย ${v} — พิมพ์เพิ่มอีกตัว`); return }
+    }
     let r = trackingRows.find(x => x.vin === v)
     if (!r && v.length <= 8) {
       const hits = trackingRows.filter(x => x.vin.endsWith(v))
@@ -5985,8 +6033,9 @@ function GateOutView({ day }: { day: string }) {
             <VinInput
               onScan={onScan}
               accent="#64748b"
-              placeholder="VIN / 5 ตัวท้าย…"
+              placeholder="สแกน หรือพิมพ์ 4 ตัวท้าย VIN"
               action="สแกน / ค้นหา VIN"
+              inputMode="numeric"
             />
           </div>
 

@@ -24,6 +24,9 @@ export interface ScanDecoder {
   dispose: () => void
 }
 
+import { readWithNight } from './nightEnhance'
+
+let turn = 0
 const OPTS = { formats: ['QRCode', 'Code128', 'Code39', 'EAN13', 'DataMatrix'], tryHarder: true, maxNumberOfSymbols: 1 } as const
 const WORKER_READY_MS = 8000
 
@@ -101,7 +104,7 @@ async function createWasmDecoder(): Promise<ScanDecoder | null> {
     await readBarcodes(new ImageData(2, 2), OPTS as never).catch(() => {}) // warm the module
     return {
       kind: 'wasm',
-      decode: async (img) => (await readBarcodes(img, OPTS as never))[0]?.text ?? null,
+      decode: async (img) => readWithNight(img, async (x) => (await readBarcodes(x, OPTS as never))[0]?.text ?? null, ++turn),
       dispose: () => {},
     }
   } catch (e) {
@@ -126,11 +129,11 @@ async function createJsDecoder(): Promise<ScanDecoder> {
   const ctx = canvas.getContext('2d')!
   return {
     kind: 'js',
-    decode: async (img) => {
-      canvas.width = img.width; canvas.height = img.height
-      ctx.putImageData(img, 0, 0)
+    decode: async (img) => readWithNight(img, async (x) => {
+      canvas.width = x.width; canvas.height = x.height
+      ctx.putImageData(x, 0, 0)
       try { return reader.decodeFromCanvas(canvas).getText() } catch { return null }
-    },
+    }, ++turn),
     dispose: () => {},
   }
 }

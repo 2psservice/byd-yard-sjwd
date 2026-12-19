@@ -19,6 +19,7 @@
  */
 import { readBarcodes, prepareZXingModule } from 'zxing-wasm/reader'
 import wasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url'
+import { readWithNight } from './nightEnhance'
 
 prepareZXingModule({ overrides: { locateFile: (p: string, prefix: string) => (p.endsWith('.wasm') ? wasmUrl : prefix + p) } })
 const OPTS = { formats: ['QRCode', 'Code128', 'Code39', 'EAN13', 'DataMatrix'], tryHarder: true, maxNumberOfSymbols: 1 } as const
@@ -27,6 +28,7 @@ const port = self as unknown as { postMessage: (msg: unknown) => void; onmessage
 const hasOffscreen = typeof OffscreenCanvas !== 'undefined'
 let canvas: OffscreenCanvas | null = null
 let ctx: OffscreenCanvasRenderingContext2D | null = null
+let turn = 0
 
 ;(async () => {
   // อุ่นโมดูลตั้งแต่ตอนเปิด worker — เฟรมแรกจริงจะได้ไม่ต้องรอโหลด wasm
@@ -80,7 +82,9 @@ port.onmessage = async (e: MessageEvent<Msg>) => {
     port.postMessage({ type: 'result', id, text: null, err: String((err as Error)?.message ?? err) })
     return
   }
-  try { text = (await readBarcodes(img, OPTS as never))[0]?.text ?? null }
+  // 19/12: a dim / grainy night frame gets a second look, enhanced (lib/nightEnhance) — one pass per frame,
+  // alternating, so a slow phone decodes at most twice
+  try { text = await readWithNight(img, async (x) => (await readBarcodes(x, OPTS as never))[0]?.text ?? null, ++turn) }
   catch { /* decoder hiccup — caller tries the next frame */ }
   port.postMessage({ type: 'result', id, text })
 }
